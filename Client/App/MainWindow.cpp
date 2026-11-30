@@ -3,8 +3,10 @@
 #include <QPushButton>
 #include <QThread>
 #include <QCoreApplication>
+#include <QSet>
 #include "../MCP/MCPWorker.h"
 #include "../MCP/MCPState.h"
+#include "../../Shared/JsonKeys.h"
 #include <kvs/EventTimer>
 #include <kvs/PointImporter>
 #include <kvs/PolygonImporter>
@@ -237,27 +239,73 @@ void MainWindow::initializeMCP()
     m_mcp_widget->appendEntry( "error", "MCP currently supports the normal screen only" );
 #else
     m_mcp_thread = new QThread( this );
-    m_mcp_worker = new MCPWorker;
+    const auto& handlers = mcpCommandHandlers();
+    m_mcp_worker = new MCPWorker( QSet<QString>( handlers.keyBegin(), handlers.keyEnd() ) );
     m_mcp_worker->moveToThread( m_mcp_thread );
     connect( m_mcp_thread, &QThread::started, m_mcp_worker, &MCPWorker::start );
     connect( m_mcp_thread, &QThread::finished, m_mcp_worker, &QObject::deleteLater );
     connect( m_mcp_worker, &MCPWorker::logEntry, m_mcp_widget,
              &MCPWidget::appendEntry, Qt::QueuedConnection );
-    connect( m_mcp_worker, &MCPWorker::stateRequested, this,
-        [this]( const QString& requestId )
-        {
-            if( !m_mcp_worker ) return;
-            const auto state = MCPState::collect( m_screen, m_compositor, *m_viz_mode,
-                                                  m_object_editor, m_time_step_control_tool_bar );
-            // Only Qt value types cross threads. No scene/GUI pointers escape.
-            QMetaObject::invokeMethod( m_mcp_worker, "complete", Qt::QueuedConnection,
-                Q_ARG( QString, requestId ), Q_ARG( QVariantMap, state ) );
-        }, Qt::QueuedConnection );
+    connect( this, &MainWindow::mcpCommandCompleted, m_mcp_worker,
+             &MCPWorker::complete, Qt::QueuedConnection );
+    connect( m_mcp_worker, &MCPWorker::commandRequested, this,
+             &MainWindow::handleMCPCommand, Qt::QueuedConnection );
     connect( QCoreApplication::instance(), &QCoreApplication::aboutToQuit,
              this, &MainWindow::stopMCP );
     m_mcp_thread->start();
 #endif
 }
+
+#ifndef OPENXR_SCREEN
+// MCPコマンド名とGUIハンドラーの対応表を返す。
+const QHash<QString, MainWindow::MCPCommandHandler>& MainWindow::mcpCommandHandlers()
+{
+    static const QHash<QString, MCPCommandHandler> handlers{
+        { QString::fromUtf8( Protocol::Events::McpGetState ), &MainWindow::handleMCPGetState },
+        { QString::fromUtf8( Protocol::Events::McpSetRepetitionLevel ), &MainWindow::handleMCPSetRepetitionLevel }
+    };
+    return handlers;
+}
+
+// コマンド名と引数を受け取り、GUIスレッドで処理し、要求IDとともに結果を通知する。
+void MainWindow::handleMCPCommand( const QString& requestId, const QString& command,
+                                   const QJsonObject& arguments )
+{
+    if( !m_mcp_worker ) return;
+
+    const auto handler = mcpCommandHandlers().value( command );
+    const auto response = handler
+        ? (this->*handler)( arguments )
+        : MCPCommandResult{ {}, "unsupported_command", "Unknown MCP command" };
+    // Only Qt value types cross threads. No scene/GUI pointers escape.
+    emit mcpCommandCompleted( requestId, response.result, response.code, response.message );
+}
+
+// 現在の画面と描画設定の状態を取得し、応答結果として返す。
+MainWindow::MCPCommandResult MainWindow::handleMCPGetState( const QJsonObject& )
+{
+    return { MCPState::collect( m_screen, m_compositor, *m_viz_mode,
+                                m_object_editor, m_time_step_control_tool_bar ), {}, {} };
+}
+
+// 引数のリピートレベルを適用し、適用後の値またはエラーを返す。
+MainWindow::MCPCommandResult MainWindow::handleMCPSetRepetitionLevel( const QJsonObject& arguments )
+{
+    const auto repetitionLevelKey = QString::fromUtf8( Protocol::Key::McpRepetitionLevel );
+    const int repetitionLevel = arguments.value( repetitionLevelKey ).toInt( -1 );
+    using ApplyResult = RepetitionLevelControl::ApplyResult;
+    const auto applied = m_repetition_level_control->applyRepetitionLevel( repetitionLevel );
+    if( applied == ApplyResult::Applied )
+    {
+        return { { { repetitionLevelKey, static_cast<int>( m_compositor->repetitionLevel() ) } }, {}, {} };
+    }
+    if( applied == ApplyResult::InvalidLevel )
+    {
+        return { {}, "invalid_arguments", "repetition_level must be an integer in the repetition control's range" };
+    }
+    return { {}, "permission_denied", "Repetition level control is disabled for this client" };
+}
+#endif
 
 void MainWindow::stopMCP()
 {

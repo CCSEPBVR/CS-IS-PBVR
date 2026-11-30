@@ -1,4 +1,4 @@
-# PBVR file protocol version 1 / get_state
+# PBVR file protocol version 1
 
 ## 通信と寿命
 
@@ -12,7 +12,7 @@ UTF-8（BOMなし）JSON Linesで、LFまでが1レコードです。CRLFもJSON
 要求例（UUIDは毎回新しく作成）：
 
 ```json
-{"version":1,"request_id":"c7909ee0-56e0-4de6-b07c-00f4777cabd3","command":"get_state"}
+{"version":1,"request_id":"c7909ee0-56e0-4de6-b07c-00f4777cabd3","Command":"GetState"}
 ```
 
 成功例（resultの完全仕様は後述）：
@@ -24,25 +24,35 @@ UTF-8（BOMなし）JSON Linesで、LFまでが1レコードです。CRLFもJSON
 失敗例：
 
 ```json
-{"version":1,"request_id":"bad-command-1","session_id":"6b9b4189-f3eb-44b8-b783-fbc44c862443","ok":false,"error":{"code":"unsupported_command","message":"Only get_state is supported"}}
+{"version":1,"request_id":"bad-command-1","session_id":"6b9b4189-f3eb-44b8-b783-fbc44c862443","ok":false,"error":{"code":"unsupported_command","message":"Unknown MCP command"}}
 ```
 
 | キー | 型・意味 |
 |---|---|
 | version | 数値1（Pythonは整数1を送信、PBVRは数値として1との一致を確認） |
 | request_id | 空でない文字列。PythonはUUID v4。照合にはこのIDだけを使う |
-| command | 文字列。get_stateのみ。追加の要求フィールドは無視 |
+| Command | 文字列。`GetState` または `SetRepetitionLevel` |
+| Arguments | `GetState`では省略可。`SetRepetitionLevel`ではリピートレベルを含むオブジェクト（例 `{"RepetitionLevel":8}`） |
 | session_id | PBVRのMCPWorker生成ごとに一意なUUID文字列（通常PBVR起動1回に1つ） |
 | ok | boolean |
 | result / error | 成功時result object、失敗時error objectのいずれか |
 
 PBVRがIDを取り出せない不正JSON/要求のエラーではrequest_idはnullです。
 エラーコードはinvalid_json、invalid_request、unsupported_version、unsupported_command、
-duplicate_requestです。同一PBVRセッション中のID再利用は処理せずエラーとします。
+duplicate_request、invalid_arguments、permission_deniedです。同一PBVRセッション中のID再利用は処理せずエラーとします。
+同一セッションで`request_id`が重複した場合、`invalid_request`より`duplicate_request`が優先されます。
+初回の要求が`invalid_request`でも、PBVRが空でない文字列の`request_id`を読み取れた場合は、そのIDを記録します。
 重複IDの集合はセッション終了まで保持します。再起動をまたぐ永続ID台帳は設けません。
+プロトコルバージョンは引き続き`1`です。未使用の`request_id`を持つ旧形式のファイル要求で、
+`command`キーが使われ、必須の`Command`キーがない場合、PBVRは`invalid_request`を返します。
 
-Pythonのget_stateは上記の**応答エンベロープ全体**をdictとしてMCPへ返します。
+PythonのMCPツール`get_state`は`GetState`を送り、上記の**応答エンベロープ全体**をdictとして返します。
 PBVRからの失敗はok:false、Pythonの設定・I/O・不正応答・期限超過はMCPツールの例外として返ります。
+MCPツール`set_repetition_level`は公開引数`repetition_level`を`Arguments.RepetitionLevel`に変換して`SetRepetitionLevel`を送ります。
+GUIスレッドがRepetition Level Controlの入力範囲と操作可否を確認し、Applyを実行します。
+リピートレベルは、描画結果を平均化してノイズを低減するための描画の繰り返し回数を指す。
+ファイル応答の`result.RepetitionLevel`にはコンポジタから読み戻した値が入ります。Pythonはこの値を
+`{"repetition_level":8}`の形式でMCPへ返し、PBVRが拒否した場合はエラーコードとメッセージをツールエラーとして返します。
 タイムアウトは応答が期限までに観測できなかったことだけを意味します。
 ロック取得後の送信から待機終了までを1要求として直列化し、待ち行列の待ち時間は期限に含みません。
 キャンセル時も実行中のファイル処理の終了を待ってからロックを解放します。
@@ -54,8 +64,7 @@ CancelScope内でファイル処理タスクをasyncio.shieldで待ちます。�
 ただし、実行中のOSファイルI/Oを即時に中断する保証はありません。
 送信直前の確認で通知を検知すれば要求は書き込みません。その確認とwrite/flushとの間に
 通知が届く競合では送信され得ます。送信済み要求の削除・取り消し・再送はしません。
-MCPホストのキャンセルはPBVRでの操作取り消しを意味せず、将来追加する色変更等も送信後は
-キャンセル後にPBVRが実行し得ます。今回は取り消し要求も追加ツールも定義しません。
+送信済みの`set_repetition_level`は、MCPホストでのキャンセル後にもPBVRで実行されることがあります。
 キャンセルした要求の遅延応答も、後続要求とはrequest_idで区別します。
 
 PBVRは監視開始時のcommand.txt末尾を読み取り開始位置とします。
@@ -87,9 +96,11 @@ Pythonは要求前のstructured.log末尾から追尾し、IDの異なる応答�
 
 ## GUIスナップショット
 
-ファイルI/O、要求解析、コマンド判定、JSON応答化は専用QThreadです。
-stateRequestedをGUIへキュー接続し、GUIで下記をまとめてQVariantMap/Listへコピーします。
-GUIからcompleteをワーカーへキュー渡しします。GUI/シーンのポインターは渡しません。
+ファイルI/O、要求解析、JSON応答化は専用QThreadです。
+ワーカーは起動時にGUIの対応表からコマンド名を受け取り、未登録コマンドには`unsupported_command`を返します。
+登録済みの要求はcommandRequestedでGUIへキュー渡しし、GUIでコマンド名に対応するハンドラーを実行します。
+`GetState`のハンドラーは下記をまとめてQVariantMap/Listへコピーします。
+GUIのmcpCommandCompletedをワーカーのcompleteへキュー接続します。GUI/シーンのポインターは渡しません。
 GUIが重い処理中なら取得も待ちます。取得後の描画完了は待ちません。
 GUI入力欄の未適用値は読みません。データ要求や設定変更を起こしません。
 

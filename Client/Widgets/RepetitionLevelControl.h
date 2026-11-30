@@ -29,6 +29,9 @@ public:
         QWidget *parent = nullptr );
     ~RepetitionLevelControl();
 
+    enum class ApplyResult { Applied, InvalidLevel, Disabled };
+    ApplyResult applyRepetitionLevel( int level );
+
 signals:
     void shading( kvs::RendererBase* rendererBase );
 

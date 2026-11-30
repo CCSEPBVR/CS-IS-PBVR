@@ -1,8 +1,11 @@
 #include "MCPWorker.h"
 #include "MCPProtocol.h"
+#include "../../Shared/JsonKeys.h"
 #include <QUuid>
 
-MCPWorker::MCPWorker( QObject* parent ) : QObject( parent ),
+// GUIの対応表から得たコマンド名の集合を保持する。
+MCPWorker::MCPWorker( const QSet<QString>& supportedCommands, QObject* parent ) : QObject( parent ),
+    m_supported_commands( supportedCommands ),
     m_session( QUuid::createUuid().toString( QUuid::WithoutBraces ) ) {}
 
 void MCPWorker::start()
@@ -43,10 +46,12 @@ void MCPWorker::respond( const QJsonValue& id, const QVariantMap& state,
     emit logEntry( "response", QString::fromUtf8( line ).trimmed() );
 }
 
-void MCPWorker::complete( const QString& requestId, const QVariantMap& state )
+void MCPWorker::complete( const QString& requestId, const QVariantMap& result,
+                          const QString& code, const QString& message )
 {
     if( !m_running || requestId != m_active ) return;
-    respond( requestId, state );
+    if( !code.isEmpty() ) emit logEntry( "error", code + ": " + message );
+    respond( requestId, result, code, message );
     m_active.clear();
 }
 
@@ -82,6 +87,9 @@ void MCPWorker::poll()
             { code = "duplicate_request"; message = "request_id already received in this session"; }
             else m_seen.insert( requestId );
         }
+        const auto command = request.value( QString::fromUtf8( Protocol::Key::McpCommand ) ).toString();
+        if( code.isEmpty() && !m_supported_commands.contains( command ) )
+        { code = "unsupported_command"; message = "Unknown MCP command"; }
         if( !code.isEmpty() )
         {
             emit logEntry( "error", code + ": " + message );
@@ -89,6 +97,7 @@ void MCPWorker::poll()
             continue;
         }
         m_active = requestId;
-        emit stateRequested( requestId );
+        const auto arguments = request.value( QString::fromUtf8( Protocol::Key::McpArguments ) ).toObject();
+        emit commandRequested( requestId, command, arguments );
     }
 }

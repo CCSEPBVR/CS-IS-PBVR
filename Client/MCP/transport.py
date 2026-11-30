@@ -45,12 +45,12 @@ class FileTransport:
             raise ValueError("PBVR_CTRL_DIR is required (no fallback directory)")
         return cls(Path(raw), float(os.environ.get("PBVR_MCP_TIMEOUT_SECONDS", "120")))
 
-    async def request(self, command: str) -> dict:
+    async def request(self, command: str, arguments: dict | None = None) -> dict:
         # The lock includes the complete wait, and remains held after cancellation
         # until the file worker exits. Thus cancellation cannot overlap requests.
         async with self._lock:
             cancelled = threading.Event()
-            task = asyncio.create_task(asyncio.to_thread(self._request, command, cancelled))
+            task = asyncio.create_task(asyncio.to_thread(self._request, command, cancelled, arguments))
             try:
                 return await asyncio.shield(task)
             except asyncio.CancelledError:
@@ -73,10 +73,12 @@ class FileTransport:
                         pass  # Retrieve worker errors; caller remains cancelled.
                 raise
 
-    def _request(self, command: str, cancelled: threading.Event) -> dict:
+    def _request(self, command: str, cancelled: threading.Event, arguments: dict | None = None) -> dict:
         _check_cancelled(cancelled)
         request_id = str(uuid.uuid4())
-        request = {"version": VERSION, "request_id": request_id, "command": command}
+        request = {"version": VERSION, "request_id": request_id, "Command": command}
+        if arguments is not None:
+            request["Arguments"] = arguments
         log_path = self.directory / "structured.log"
         # PBVR normally creates the log first. Creating an empty log is safe when
         # PBVR has not started; that case will simply time out.

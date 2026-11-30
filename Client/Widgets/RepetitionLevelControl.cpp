@@ -42,6 +42,19 @@ void RepetitionLevelControl::onUpdateCurrentRepetitionLevel()
     ui->dispCurrentRepetitionLevel->setText( QString::number( currentRepetitionLevel ) );
 }
 
+// 指定値と操作可否を確認し、GUIのApplyと同じ経路でリピートレベルを設定して成否を返す。
+RepetitionLevelControl::ApplyResult RepetitionLevelControl::applyRepetitionLevel( int level )
+{
+    if( level < ui->spinBoxNewRepetitionLevel->minimum() || level > ui->spinBoxNewRepetitionLevel->maximum() )
+        return ApplyResult::InvalidLevel;
+    if( !ui->applyPushButton->isEnabled() || ( m_web_sockets && m_web_sockets->isConnected() && !m_is_operator ) )
+        return ApplyResult::Disabled;
+
+    ui->spinBoxNewRepetitionLevel->setValue( level );
+    onApply();
+    return ApplyResult::Applied;
+}
+
 void RepetitionLevelControl::onReceiveRepetitionLevelParameter( const QJsonObject& payload )
 {
     const QString repeatLevelKey = QString::fromUtf8( Protocol::Key::RepeatLevel );

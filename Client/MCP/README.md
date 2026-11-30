@@ -1,10 +1,10 @@
-# PBVR MCP（get_stateのみ）
+# PBVR MCP
 
 ChatGPT Work（デスクトップアプリ内）またはClaude Desktop → MCP stdio → `server.py` → `command.txt` → Client →
 `structured.log` → Python → 接続元アプリの構成です。PythonはPBVRを起動しません。
 PBVRは利用者が手動起動します。通信フォルダーごとにPBVR・Python各1インスタンスを前提とします。
 
-公開MCPツールは`get_state`のみです。状態取得では設定変更、データ要求、粒子再生成を行いません。
+`get_state` は適用済みの状態を取得します。`set_repetition_level` はGUIのApplyと同じ経路でリピートレベルを設定し、適用後の値を返します。
 要求・応答はUTF-8のJSON Linesで、`request_id`により照合します。自動再送は行いません。
 
 通常画面版のWindows・macOS Clientを対象とします。ローカル接続では接続元アプリとPBVRを同一端末で起動します。
@@ -25,9 +25,8 @@ macOSの設定画面・接続、および第5節のその他の検証項目は�
   通常は残りのタイムアウトいっぱいまで待ちません。実行中のOSファイルI/Oの即時中断は保証しません。
 - ファイル処理スレッドが送信直前の確認でキャンセルを検知した場合、要求を追記しません。
   その確認とwrite/flushの間の通知は送信と競合し、要求が追記される可能性があります。
-  送信済み要求は削除・取り消し・再送しません。接続元アプリのキャンセルはPBVRの操作取り消しでは
-  ありません。将来、色変更等を追加した場合も、送信済み操作はキャンセル後に実行され得ます。
-  今回、取り消しプロトコルや追加の公開ツールは実装していません。遅延応答はrequest_idで区別します。
+  送信済みの`set_repetition_level`はキャンセル後にPBVRで適用されることがあります。
+  遅延応答はrequest_idで区別します。
 - Object Editorの最後の行が削除されると、PBVRのGUI処理が読み込み世代を無効化し、
   TimeStepControlToolBarの保持ステップを値なしに戻し、Current Time Step表示を空にします。
   再生タイマーも停止するため、別データを登録しただけでは自動取得しません。
@@ -44,13 +43,14 @@ macOSの設定画面・接続、および第5節のその他の検証項目は�
 
 | ファイル | 役割 |
 |---|---|
-| server.py | stdioでget_stateだけを公開するFastMCPエントリーポイント |
+| server.py | MCPツールの引数・戻り値を定義し、stdioで公開するFastMCPエントリーポイント |
 | transport.py | 一意ID付き要求の追記、応答追尾、排他、期限管理 |
 | remote_mcp/ | Windows側のWebSocket中継と依存定義 |
 | remote_mcp.windows.example.json | s86のClaude Codeから接続するためのWindows側中継設定例 |
 | MCPFileChannel.h/.cpp | ワーカースレッド専用のファイル読み書き・履歴整合性確認 |
-| MCPProtocol.h/.cpp | 要求解析、対応コマンド判定、JSON応答生成 |
-| MCPWorker.h/.cpp | ファイル監視タイマー、順次受付、GUIへの状態取得依頼 |
+| MCPProtocol.h/.cpp | 要求形式の解析・検証、JSON応答生成 |
+| MCPWorker.h/.cpp | ファイル監視、順次受付、未登録コマンドへのエラー応答、登録済み要求のGUIへの通知 |
+| ../App/MainWindow.h/.cpp | MCPコマンド名とGUIハンドラーの対応表、GUIスレッドでの要求処理 |
 | MCPState.h/.cpp | GUIスレッドで適用済み状態をQt値型へコピー |
 | ../Widgets/MCPWidget.h/.cpp/.ui | 最新10件の表示専用ドック |
 | PROTOCOL.md | ファイル通信とget_stateのキー・型・取得元・単位 |
@@ -187,7 +187,7 @@ macOS用の設定値も併記しますが、画面名・配置および接続は
 
    ```toml
    tool_timeout_sec = 180
-   enabled_tools = ["get_state"]
+   enabled_tools = ["get_state", "set_repetition_level"]
    ```
 
    `[mcp_servers.pbvr.env]`の項目として書かず、`[mcp_servers.pbvr]`内に配置してください。
@@ -313,9 +313,11 @@ WindowsのChatGPT WorkでのSTDIO接続と`get_state`取得は利用者が確認
 
 1. 両プロセスに同じ既存の絶対通信パスを設定し、PBVR→接続元アプリの順で起動する。
    macOSではMCP受付がWindows専用エラーにならないこと、日本語・空白を含むパスでも接続できることを確認する。
-2. 公開ツールが`get_state`だけであることを確認し、明示的に呼び出す。
+2. 公開ツールに`get_state`と`set_repetition_level`が表示されることを確認し、`get_state`を呼び出す。
    `ok:true`、空データでは`objects:[]`・`current_time_step:null`を確認する。
    データ登録後もGUIの適用済み状態と応答を照合し、取得が設定変更やデータ要求を起こさないことを確認する。
+   現在のリピートレベルを控え、`set_repetition_level`に`{"repetition_level":8}`を渡す。
+   応答の`repetition_level`、GUIの現在値、続けて呼んだ`get_state`の`result.repetition_level`が8で一致することを確認し、元の値に戻す。
 3. ClaudeとChatGPTを前節どおり切り替え、どちらからも状態取得できることを確認する。
 4. PBVRを停止して状態取得を要求し、Pythonの応答待ち期限で失敗し、自動再送しないことを確認する。
    PBVRを再起動してから新しい要求を1回送り、古い応答と混同しないことを確認する。
@@ -333,10 +335,14 @@ macOSではデバイス番号とinodeで同一性を判定し、書き込み後�
 
 ## 未対応事項
 
-操作コマンド、画像取得、転送関数詳細、OpenXR、Windows・macOS以外のPBVR側ファイル通信、
+リピートレベル以外の設定変更、画像取得、転送関数詳細、OpenXR、Windows・macOS以外のPBVR側ファイル通信、
 複数インスタンス、自動ローテーションには対応していません。
 データ読み込み中の色・不透明度Applyによる設定と描画データの混在は、別途対応が必要です。
-将来の操作コマンドはMCPProtocolの受付とGUI処理、Python側ツールを追加する形で拡張できます。
+
+操作コマンドを追加するときは、`Shared/JsonKeys.h` の `Protocol::Events` にコマンド名を定義し、
+`MainWindow` にGUIハンドラーを実装して `mcpCommandHandlers()` の対応表に登録します。
+ワーカーは起動時に対応表からコマンド名を受け取り、未登録コマンドの判定に使います。
+MCPホストに公開するツールは `server.py` に `@mcp.tool()` で登録します。
 
 ## s86からのリモート接続
 

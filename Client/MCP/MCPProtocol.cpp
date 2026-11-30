@@ -1,4 +1,5 @@
 #include "MCPProtocol.h"
+#include "../../Shared/JsonKeys.h"
 #include <QJsonDocument>
 
 QJsonObject MCPProtocol::parse( const QByteArray& line, QString& code, QString& message )
@@ -7,16 +8,15 @@ QJsonObject MCPProtocol::parse( const QByteArray& line, QString& code, QString& 
     QJsonParseError parseError;
     const auto doc = QJsonDocument::fromJson( line, &parseError );
     QJsonObject request = doc.object();
+    const auto command = request.value( QString::fromUtf8( Protocol::Key::McpCommand ) );
     if( invalidUtf8 || parseError.error != QJsonParseError::NoError || !doc.isObject() )
     { code = "invalid_json"; message = "Expected a UTF-8 JSON object"; }
     else if( !request.value( "request_id" ).isString() ||
              request.value( "request_id" ).toString().isEmpty() ||
-             !request.value( "command" ).isString() )
-    { code = "invalid_request"; message = "Nonempty request_id and command strings are required"; }
+             !command.isString() )
+    { code = "invalid_request"; message = "Nonempty request_id and Command strings are required"; }
     else if( !request.value( "version" ).isDouble() || request.value( "version" ).toDouble() != Version )
     { code = "unsupported_version"; message = "Expected version 1"; }
-    else if( request.value( "command" ).toString() != "get_state" )
-    { code = "unsupported_command"; message = "Only get_state is supported"; }
     return request;
 }
 

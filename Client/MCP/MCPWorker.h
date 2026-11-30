@@ -1,5 +1,6 @@
 #pragma once
 #include <QObject>
+#include <QJsonObject>
 #include <QJsonValue>
 #include <QSet>
 #include <QTimer>
@@ -11,13 +12,15 @@ class MCPWorker : public QObject
 {
     Q_OBJECT
 public:
-    explicit MCPWorker( QObject* parent = nullptr );
+    explicit MCPWorker( const QSet<QString>& supportedCommands, QObject* parent = nullptr );
 public slots:
     void start();
     void stop();
-    void complete( const QString& requestId, const QVariantMap& state );
+    void complete( const QString& requestId, const QVariantMap& result,
+                   const QString& code, const QString& message );
 signals:
-    void stateRequested( const QString& requestId );
+    // 要求ID、コマンド名、引数をGUIスレッドへ通知する。
+    void commandRequested( const QString& requestId, const QString& command, const QJsonObject& arguments );
     void logEntry( const QString& kind, const QString& text );
 private slots:
     void poll();
@@ -28,6 +31,7 @@ private:
     QTimer* m_timer = nullptr;
     std::unique_ptr<MCPFileChannel> m_channel;
     QByteArray m_pending;
+    const QSet<QString> m_supported_commands;
     QSet<QString> m_seen;
     QString m_active;
     QString m_session;

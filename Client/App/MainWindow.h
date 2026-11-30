@@ -2,6 +2,9 @@
 #define MAINWINDOW_H
 
 #include <QMainWindow>
+#include <QHash>
+#include <QJsonObject>
+#include <QVariantMap>
 #include <QFileDialog>
 
 #include <kvs/ColorMapBar>
@@ -55,6 +58,8 @@ public:
     ~MainWindow();
 
 signals:
+    void mcpCommandCompleted( const QString& requestId, const QVariantMap& result,
+                              const QString& code, const QString& message );
     void screenInitialized();
     void updateInitialRepetitionLevel();
     void load( const QString& filePath ); // KPI
@@ -150,6 +155,21 @@ private:
     void initializeVolumeTransform();
     void initializeMCP();
     void stopMCP();
+
+#ifndef OPENXR_SCREEN
+    struct MCPCommandResult
+    {
+        QVariantMap result;
+        QString code;
+        QString message;
+    };
+
+    using MCPCommandHandler = MCPCommandResult (MainWindow::*)( const QJsonObject& );
+    static const QHash<QString, MCPCommandHandler>& mcpCommandHandlers();
+    void handleMCPCommand( const QString& requestId, const QString& command, const QJsonObject& arguments );
+    MCPCommandResult handleMCPGetState( const QJsonObject& );
+    MCPCommandResult handleMCPSetRepetitionLevel( const QJsonObject& arguments );
+#endif
 
     void initializeShaderAndFonts();
 

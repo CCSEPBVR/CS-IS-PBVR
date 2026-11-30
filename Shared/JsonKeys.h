@@ -132,6 +132,11 @@ inline constexpr std::string_view MemberOutput              = "MemberOutput";
 // Repetition Level Control
 inline constexpr std::string_view RepeatLevel               = "RepeatLevel";
 
+// MCPファイル通信
+inline constexpr std::string_view McpCommand                = "Command";
+inline constexpr std::string_view McpArguments              = "Arguments";
+inline constexpr std::string_view McpRepetitionLevel        = "RepetitionLevel";
+
 // GlyphEditor
 inline constexpr std::string_view Type                      = "Type"; // FIXME:リモートファイルダイアログと重複している。
 inline constexpr std::string_view ScaleFactor               = "ScaleFactor";
@@ -208,6 +213,8 @@ inline constexpr std::string_view MaxLimit                  = "MaxLimit";
 
 namespace Events
 {
+inline constexpr std::string_view McpGetState                   = "GetState";
+inline constexpr std::string_view McpSetRepetitionLevel         = "SetRepetitionLevel";
 inline constexpr std::string_view Join                          = "Join";
 inline constexpr std::string_view Left                          = "Left";
 inline constexpr std::string_view ID                            = "ID";
