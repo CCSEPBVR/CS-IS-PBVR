@@ -5,6 +5,8 @@ ChatGPT Work（デスクトップアプリ内）またはClaude Desktop → MCP 
 PBVRは利用者が手動起動します。通信フォルダーごとにPBVR・Python各1インスタンスを前提とします。
 
 `get_state` は適用済みの状態を取得します。`set_repetition_level` はGUIのApplyと同じ経路でリピートレベルを設定し、適用後の値を返します。
+`connect` は初回導通の前に PBVR サーバへ接続します。`ip_address` を省略すると Communication 画面の設定済みアドレスを使います。
+IPv4 または IPv6 アドレスを指定すると、今回の接続だけホスト部分を置き換えます。両方の WebSocket が接続済みなら `connected: true` を返します。
 `get_screenshot` は引数なしでPBVRの可視化領域を撮影し、PNG画像を1件返します。通信サイズに応じて画像を縮小し、
 メニューやドックは画像の範囲外です。撮影は進行中のデータ読み込みやタイムステップ変更の完了を待ちません。
 要求・応答はUTF-8のJSON Linesで、`request_id`により照合します。自動再送は行いません。
@@ -28,6 +30,7 @@ macOSの設定画面・接続、および第5節のその他の検証項目は�
 - ファイル処理スレッドが送信直前の確認でキャンセルを検知した場合、要求を追記しません。
   その確認とwrite/flushの間の通知は送信と競合し、要求が追記される可能性があります。
   送信済みの`set_repetition_level`はキャンセル後にPBVRで適用されることがあります。
+  送信済みの`connect`もキャンセル後に接続が確立することがあります。
   遅延応答はrequest_idで区別します。
 - Object Editorの最後の行が削除されると、PBVRのGUI処理が読み込み世代を無効化し、
   TimeStepControlToolBarの保持ステップを値なしに戻し、Current Time Step表示を空にします。
@@ -190,7 +193,7 @@ macOS用の設定値も併記しますが、画面名・配置および接続は
 
    ```toml
    tool_timeout_sec = 180
-   enabled_tools = ["get_state", "get_screenshot", "set_repetition_level"]
+   enabled_tools = ["get_state", "get_screenshot", "set_repetition_level", "connect"]
    ```
 
    `[mcp_servers.pbvr.env]`の項目として書かず、`[mcp_servers.pbvr]`内に配置してください。
@@ -317,13 +320,16 @@ WindowsのChatGPT WorkでのSTDIO接続と`get_state`取得は利用者が確認
 
 1. 両プロセスに同じ既存の絶対通信パスを設定し、PBVR→接続元アプリの順で起動する。
    macOSではMCP受付がWindows専用エラーにならないこと、日本語・空白を含むパスでも接続できることを確認する。
-2. 公開ツールに`get_state`、`get_screenshot`、`set_repetition_level`が表示されることを確認し、`get_state`を呼び出す。
+2. 公開ツールに`get_state`、`get_screenshot`、`set_repetition_level`、`connect`が表示されることを確認し、`get_state`を呼び出す。
    `ok:true`、空データでは`objects:[]`・`current_time_step:null`を確認する。
    データ登録後もGUIの適用済み状態と応答を照合し、取得が設定変更やデータ要求を起こさないことを確認する。
    現在のリピートレベルを控え、`set_repetition_level`に`{"repetition_level":8}`を渡す。
    応答の`repetition_level`、GUIの現在値、続けて呼んだ`get_state`の`result.repetition_level`が8で一致することを確認し、元の値に戻す。
    `get_screenshot`を引数なしで呼び出し、ホストが受け取ったPNG画像とPBVRの可視化領域を照合する。
    大きな画像では必要に応じて縮小され、ドックに要求ID・寸法・PNGのバイト数、`structured.log`に画像データが記録されることを確認する。
+   PBVR サーバを起動し、未接続の状態から`connect`を引数なしで呼び出して`{"connected":true}`を確認する。
+   切断後、同じサーバの IP を`ip_address`で指定し、同じ成功応答と画面のアドレス入力欄が保持されることを確認する。
+   切断後に接続できない IP を指定し、`connected: false`と理由が返り、再接続できることを確認する。
 3. ClaudeとChatGPTを前節どおり切り替え、どちらからも状態取得できることを確認する。
 4. PBVRを停止して状態取得を要求し、Pythonの応答待ち期限で失敗し、自動再送しないことを確認する。
    PBVRを再起動してから新しい要求を1回送り、古い応答と混同しないことを確認する。

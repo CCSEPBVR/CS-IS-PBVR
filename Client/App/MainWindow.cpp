@@ -250,6 +250,8 @@ void MainWindow::initializeMCP()
              &MCPWorker::complete, Qt::QueuedConnection );
     connect( m_mcp_worker, &MCPWorker::commandRequested, this,
              &MainWindow::handleMCPCommand, Qt::QueuedConnection );
+    connect( m_communication, &Communication::serverConnectionFinished, this,
+             &MainWindow::onMCPServerConnectionFinished );
     connect( QCoreApplication::instance(), &QCoreApplication::aboutToQuit,
              this, &MainWindow::stopMCP );
     m_mcp_thread->start();
@@ -263,6 +265,7 @@ const QHash<QString, MainWindow::MCPCommandHandler>& MainWindow::mcpCommandHandl
     static const QHash<QString, MCPCommandHandler> handlers{
         { QString::fromUtf8( Protocol::Events::McpGetState ), &MainWindow::handleMCPGetState },
         { QString::fromUtf8( Protocol::Events::McpGetScreenshot ), &MainWindow::handleMCPGetScreenshot },
+        { QString::fromUtf8( Protocol::Events::McpConnect ), &MainWindow::handleMCPConnect },
         { QString::fromUtf8( Protocol::Events::McpSetRepetitionLevel ), &MainWindow::handleMCPSetRepetitionLevel }
     };
     return handlers;
@@ -276,21 +279,22 @@ void MainWindow::handleMCPCommand( const QString& requestId, const QString& comm
 
     const auto handler = mcpCommandHandlers().value( command );
     const auto response = handler
-        ? (this->*handler)( arguments )
+        ? (this->*handler)( requestId, arguments )
         : MCPCommandResult{ {}, "unsupported_command", "Unknown MCP command" };
+    if( response.deferred ) return;
     // Only Qt value types cross threads. No scene/GUI pointers escape.
     emit mcpCommandCompleted( requestId, response.result, response.code, response.message, response.screenshot );
 }
 
 // 現在の画面と描画設定の状態を取得し、応答結果として返す。
-MainWindow::MCPCommandResult MainWindow::handleMCPGetState( const QJsonObject& )
+MainWindow::MCPCommandResult MainWindow::handleMCPGetState( const QString&, const QJsonObject& )
 {
     return { MCPState::collect( m_screen, m_compositor, *m_viz_mode,
                                 m_object_editor, m_time_step_control_tool_bar ), {}, {} };
 }
 
 // GUIスレッドで可視化領域を撮影し、画像または取得エラーを返す。
-MainWindow::MCPCommandResult MainWindow::handleMCPGetScreenshot( const QJsonObject& )
+MainWindow::MCPCommandResult MainWindow::handleMCPGetScreenshot( const QString&, const QJsonObject& )
 {
     if( !m_screen || !m_screen->isValid() )
     {
@@ -306,7 +310,7 @@ MainWindow::MCPCommandResult MainWindow::handleMCPGetScreenshot( const QJsonObje
 }
 
 // 引数のリピートレベルを適用し、適用後の値またはエラーを返す。
-MainWindow::MCPCommandResult MainWindow::handleMCPSetRepetitionLevel( const QJsonObject& arguments )
+MainWindow::MCPCommandResult MainWindow::handleMCPSetRepetitionLevel( const QString&, const QJsonObject& arguments )
 {
     const auto repetitionLevelKey = QString::fromUtf8( Protocol::Key::McpRepetitionLevel );
     const int repetitionLevel = arguments.value( repetitionLevelKey ).toInt( -1 );
@@ -322,6 +326,39 @@ MainWindow::MCPCommandResult MainWindow::handleMCPSetRepetitionLevel( const QJso
     }
     return { {}, "permission_denied", "Repetition level control is disabled for this client" };
 }
+
+// 任意の接続先 IP を検証し、要求 ID を保持して接続結果の通知を待つ。
+MainWindow::MCPCommandResult MainWindow::handleMCPConnect( const QString& requestId, const QJsonObject& arguments )
+{
+    const auto ipAddress = arguments.value( QString::fromUtf8( Protocol::Key::McpIpAddress ) );
+    if( !arguments.isEmpty() &&
+        ( arguments.size() != 1 || !ipAddress.isString() || ipAddress.toString().isEmpty() ) )
+    {
+        return { {}, "invalid_arguments", "Connect accepts only an optional non-empty ip_address string." };
+    }
+
+    m_mcp_connection_request_id = requestId;
+    m_communication->connectToServer( ipAddress.toString() );
+    MCPCommandResult response;
+    response.deferred = true;
+    return response;
+}
+
+// 接続結果を元の MCP 要求に対応付けてワーカーへ返す。
+void MainWindow::onMCPServerConnectionFinished( bool connected, const QString& code, const QString& message )
+{
+    if( !m_mcp_worker || m_mcp_connection_request_id.isEmpty() ) return;
+
+    const QString requestId = m_mcp_connection_request_id;
+    m_mcp_connection_request_id.clear();
+    QVariantMap result;
+    if( code.isEmpty() )
+    {
+        result.insert( QString::fromUtf8( Protocol::Key::McpConnected ), connected );
+        if( !connected ) result.insert( QString::fromUtf8( Protocol::Key::McpConnectionReason ), message );
+    }
+    emit mcpCommandCompleted( requestId, result, code, code.isEmpty() ? QString{} : message, {} );
+}
 #endif
 
 void MainWindow::stopMCP()
@@ -335,6 +372,9 @@ void MainWindow::stopMCP()
         m_mcp_thread->wait();
     }
     m_mcp_worker = nullptr;
+#ifndef OPENXR_SCREEN
+    m_mcp_connection_request_id.clear();
+#endif
 }
 
 void MainWindow::onUpdateFocus( kvs::Vec3 resultMinObjectCoords, kvs::Vec3 resultMaxObjectCoords )

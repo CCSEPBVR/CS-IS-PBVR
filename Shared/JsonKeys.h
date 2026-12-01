@@ -135,6 +135,9 @@ inline constexpr std::string_view RepeatLevel               = "RepeatLevel";
 // MCPファイル通信
 inline constexpr std::string_view McpCommand                = "Command";
 inline constexpr std::string_view McpArguments              = "Arguments";
+inline constexpr std::string_view McpIpAddress              = "IpAddress";
+inline constexpr std::string_view McpConnected              = "Connected";
+inline constexpr std::string_view McpConnectionReason       = "Reason";
 inline constexpr std::string_view McpRepetitionLevel        = "RepetitionLevel";
 inline constexpr std::string_view McpImageData              = "ImageData";
 inline constexpr std::string_view McpImageWidth             = "Width";
@@ -218,6 +221,7 @@ namespace Events
 {
 inline constexpr std::string_view McpGetState                   = "GetState";
 inline constexpr std::string_view McpGetScreenshot              = "GetScreenshot";
+inline constexpr std::string_view McpConnect                    = "Connect";
 inline constexpr std::string_view McpSetRepetitionLevel         = "SetRepetitionLevel";
 inline constexpr std::string_view Join                          = "Join";
 inline constexpr std::string_view Left                          = "Left";

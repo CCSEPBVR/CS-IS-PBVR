@@ -1,4 +1,60 @@
 """CommunicationのMCPツール定義。"""
+import json
+from typing import Annotated
+
+from mcp.server.fastmcp import FastMCP
+from mcp.types import CallToolResult, TextContent
+from pydantic import Field
+from typing_extensions import NotRequired, TypedDict
+
+from transport import FileTransport
+
+
+class ConnectResult(TypedDict):
+    """サーバへの接続状態と、接続に失敗した場合の理由。"""
+
+    connected: bool
+    reason: NotRequired[str]
+
+
+def register_tools(mcp: FastMCP, transport: FileTransport) -> None:
+    """mcp に接続ツールを登録し、transport で PBVR に要求を送る。"""
+
+    @mcp.tool()
+    async def connect(
+        ip_address: Annotated[
+            str,
+            Field(strict=True, min_length=1, description="接続先の IPv4 または IPv6 アドレス"),
+        ] | None = None,
+    ) -> Annotated[CallToolResult, ConnectResult]:
+        """
+        処理内容：PBVR サーバに接続する。ip_address を省略すると Communication 画面の設定済みアドレスを使用する。
+        LLM向け説明：初回導通の前にサーバに接続する必要がある。IP を指定した場合は設定済みアドレスのホスト部分を今回の接続だけで置き換える。
+        完了条件(同期)：要求に対応する応答を受け取り、バイナリ用とテキスト用の WebSocket が両方接続済みかを返す。接続できなかった場合は理由も返す。
+        R/W(副作用)：W
+        """
+        arguments = {} if ip_address is None else {"IpAddress": ip_address}
+        response = await transport.request("Connect", arguments=arguments)
+        if not response["ok"]:
+            error = response["error"]
+            raise RuntimeError(f"{error['code']}: {error['message']}")
+
+        connected = response["result"].get("Connected")
+        reason = response["result"].get("Reason")
+        result: ConnectResult
+        if connected is True:
+            result = {"connected": True}
+        elif connected is False and isinstance(reason, str) and reason:
+            result = {"connected": False, "reason": reason}
+        else:
+            raise RuntimeError("Invalid PBVR connection response")
+
+        # FastMCP の既定の変換で省略した reason が null になるため、応答を直接組み立てる。
+        return CallToolResult(
+            content=[TextContent(type="text", text=json.dumps(result, ensure_ascii=False))],
+            structuredContent=dict(result),
+        )
+
 
 # MCPツールの記入例。
 # 公開名、説明、型・制約、ファイル通信のコマンド名とキーを実際の仕様に置き換える。

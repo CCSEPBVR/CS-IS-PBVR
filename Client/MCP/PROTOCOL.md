@@ -31,8 +31,8 @@ UTF-8（BOMなし）JSON Linesで、LFまでが1レコードです。CRLFもJSON
 |---|---|
 | version | 数値1（Pythonは整数1を送信、PBVRは数値として1との一致を確認） |
 | request_id | 空でない文字列。PythonはUUID v4。照合にはこのIDだけを使う |
-| Command | 文字列。`GetState`、`GetScreenshot`、`SetRepetitionLevel` のいずれか |
-| Arguments | `GetState`では省略可。`GetScreenshot`では省略するか空のオブジェクトを指定。`SetRepetitionLevel`ではリピートレベルを含むオブジェクト（例 `{"RepetitionLevel":8}`） |
+| Command | 文字列。`GetState`、`GetScreenshot`、`SetRepetitionLevel`、`Connect` のいずれか |
+| Arguments | `GetState`では省略可。`GetScreenshot`では省略するか空のオブジェクトを指定。`SetRepetitionLevel`ではリピートレベルを含むオブジェクト（例 `{"RepetitionLevel":8}`）。`Connect`では省略可。指定方法は下記を参照 |
 | session_id | PBVRのMCPWorker生成ごとに一意なUUID文字列（通常PBVR起動1回に1つ） |
 | ok | boolean |
 | result / error | 成功時result object、失敗時error objectのいずれか |
@@ -65,6 +65,7 @@ CancelScope内でファイル処理タスクをasyncio.shieldで待ちます。�
 送信直前の確認で通知を検知すれば要求は書き込みません。その確認とwrite/flushとの間に
 通知が届く競合では送信され得ます。送信済み要求の削除・取り消し・再送はしません。
 送信済みの`set_repetition_level`は、MCPホストでのキャンセル後にもPBVRで実行されることがあります。
+送信済みの`connect`も、MCPホストでのキャンセル後に接続が確立することがあります。
 キャンセルした要求の遅延応答も、後続要求とはrequest_idで区別します。
 
 PBVRは監視開始時のcommand.txt末尾を読み取り開始位置とします。
@@ -102,6 +103,27 @@ MCPの`content`に`type: "image"`、`mimeType: "image/png"`の要素を1件返�
 | `screenshot_too_large` | 縮小しても応答が1 MiBに収まらない |
 
 PBVRの失敗応答は、エラーコードとメッセージを含むMCPツールエラーとして返ります。
+
+## `Connect`
+
+```json
+{"version":1,"request_id":"a64848bb-376a-4836-a817-66f85c9a3209","Command":"Connect","Arguments":{"IpAddress":"192.0.2.10"}}
+```
+
+`Arguments`の省略または空のオブジェクトを指定すると、Communication 画面に設定済みのアドレスを使います。
+`IpAddress`には IPv4 または IPv6 アドレスを指定でき、今回の接続に使う URL のホスト部分を置き換えます。
+すでに接続済みの場合は、IP の省略または指定先が同一なら現在の接続状態を返します。
+
+接続試行は GUI スレッドで行います。バイナリ用とテキスト用の WebSocket が両方接続済みになった時点で、同じ `request_id` に `ok:true` と `result.Connected:true` を返します。
+接続できない場合は `ok:true` と `result.Connected:false`、理由を示す `result.Reason`（文字列）を返します。
+接続待ちのタイムアウトは GUI での試行開始から 15 秒です。失敗時は今回の試行で開いたソケットを中断します。
+Python の `connect` は `Connected` を `connected` に、失敗時は `Reason` を `reason` に変換します。
+
+| エラーコード | 条件 |
+|---|---|
+| `invalid_arguments` | 引数の構造または IP アドレスが不正 |
+| `already_connected` | 接続済みの状態で別の接続先を指定した |
+| `connection_in_progress` | GUI で開始した接続試行が進行中 |
 
 ## ファイル異常
 

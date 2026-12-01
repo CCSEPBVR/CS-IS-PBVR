@@ -164,14 +164,18 @@ private:
         QString code;
         QString message;
         QImage screenshot{};
+        bool deferred = false;
     };
 
-    using MCPCommandHandler = MCPCommandResult (MainWindow::*)( const QJsonObject& );
+    using MCPCommandHandler = MCPCommandResult (MainWindow::*)( const QString&, const QJsonObject& );
     static const QHash<QString, MCPCommandHandler>& mcpCommandHandlers();
     void handleMCPCommand( const QString& requestId, const QString& command, const QJsonObject& arguments );
-    MCPCommandResult handleMCPGetState( const QJsonObject& );
-    MCPCommandResult handleMCPGetScreenshot( const QJsonObject& );
-    MCPCommandResult handleMCPSetRepetitionLevel( const QJsonObject& arguments );
+    MCPCommandResult handleMCPGetState( const QString&, const QJsonObject& );
+    MCPCommandResult handleMCPGetScreenshot( const QString&, const QJsonObject& );
+    MCPCommandResult handleMCPSetRepetitionLevel( const QString&, const QJsonObject& arguments );
+    MCPCommandResult handleMCPConnect( const QString& requestId, const QJsonObject& arguments );
+    void onMCPServerConnectionFinished( bool connected, const QString& code, const QString& message );
+    QString m_mcp_connection_request_id;
 #endif
 
     void initializeShaderAndFonts();

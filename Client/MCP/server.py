@@ -3,7 +3,7 @@ import logging
 
 from mcp.server.fastmcp import FastMCP
 
-from tools import main_window, repetition_level_control
+from tools import communication, main_window, repetition_level_control
 from transport import FileTransport
 
 
@@ -13,6 +13,7 @@ transport = FileTransport.from_environment()
 
 main_window.register_tools(mcp, transport)
 repetition_level_control.register_tools(mcp, transport)
+communication.register_tools(mcp, transport)
 
 
 if __name__ == "__main__":

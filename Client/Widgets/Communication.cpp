@@ -6,6 +6,8 @@
 #include <QPalette>
 #endif
 #include <QDebug>
+#include <QHostAddress>
+#include <QUrlQuery>
 
 Communication::Communication( kvs::qt::jaea::Screen* screen, WebSocketPair* webSockets, Viz::Mode* vizMode, QWidget* parent )
     : QDockWidget( parent )
@@ -54,6 +56,23 @@ Communication::Communication( kvs::qt::jaea::Screen* screen, WebSocketPair* webS
     connect( m_web_sockets->text()                 ,&QWebSocket::connected            , this, &Communication::onTextWebSocketConnected );         // 接続成功(テキスト)
     connect( m_web_sockets->text()                 ,&QWebSocket::disconnected         , this, &Communication::onTextWebSocketDisconnected );      // 接続切断(テキスト)
     connect( m_web_sockets->text()                 ,&QWebSocket::textMessageReceived  , this, &Communication::onTextWebSocketMessageReceived );   // メッセージ受信(テキスト)
+
+    m_connection_timer.setSingleShot( true );
+    m_connection_timer.setInterval( k_connection_timeout_ms );
+    connect( &m_connection_timer, &QTimer::timeout, this, [this]() {
+        finishServerConnection( false, "The server connection timed out." );
+    } );
+#if QT_VERSION >= QT_VERSION_CHECK( 6, 5, 0 )
+    const auto socketError = &QWebSocket::errorOccurred;
+#else
+    const auto socketError = QOverload<QAbstractSocket::SocketError>::of( &QWebSocket::error );
+#endif
+    for( auto* socket : { m_web_sockets->binary(), m_web_sockets->text() } )
+    {
+        connect( socket, socketError, this, [this]() {
+            scheduleConnectionFailure( "A server WebSocket failed to connect." );
+        } );
+    }
 
     m_share_polygon_object = createDummyPolygonObject( "sharePolygonObject" );
     auto* renderer = new kvs::StochasticPolygonRenderer();
@@ -228,10 +247,15 @@ void Communication::webSocketConnected()
         ui->connectPushButton                 ->setEnabled( false );
         ui->disconnectPushButton              ->setEnabled( true );
     }
+    else if( m_connection_timer.isActive() )
+    {
+        finishServerConnection( true, {} );
+    }
 }
 
 void Communication::webSocketDisconnected()
 {
+    scheduleConnectionFailure( "A server WebSocket disconnected during connection." );
     if( !m_web_sockets->isConnected() )
     {
         if ( m_netcdf_auxiliary_dialog ) m_netcdf_auxiliary_dialog->close();
@@ -257,8 +281,8 @@ void Communication::webSocketDisconnected()
         ui->transferFunctionFilePathPushButton->setEnabled( true );
 
         ui->addressLineEdit                   ->setEnabled( true );
-        ui->connectPushButton                 ->setEnabled( true );
-        ui->disconnectPushButton              ->setEnabled( false );
+        ui->connectPushButton                 ->setEnabled( !m_connection_timer.isActive() );
+        ui->disconnectPushButton              ->setEnabled( m_connection_timer.isActive() );
 
         ui->IDLineEdit->clear();
         ui->isOperatorLineEdit->clear();
@@ -565,24 +589,125 @@ void Communication::updateVizMode()
 
 void Communication::onConnectClicked()
 {
-    if( m_web_sockets->isConnected() )
+    connectToServer();
+}
+
+// 設定済みの接続先を使い、ipAddress が指定された場合はホスト部分を置き換えて接続する。
+// 結果は serverConnectionFinished で通知する。
+void Communication::connectToServer( const QString& ipAddress )
+{
+    if( m_connection_timer.isActive() )
     {
-        emit updateStatusBarMessage( "Already connected." );
+        emit serverConnectionFinished( false, "connection_in_progress", "A server connection is already in progress." );
         return;
     }
 
-    m_user_uuid = QUuid::createUuid().toString( QUuid::WithoutBraces );
-    const QString address       = ui->addressLineEdit->text().toUtf8().constData(); // FIXME:wssで接続できません。SSL対応が必要かもしれません
-    const QString binaryAddress = address + "/binary?uuid=" + m_user_uuid;
-    const QString textAddress   = address + "/text?uuid=" + m_user_uuid;
+    if( ipAddress.isEmpty() && m_web_sockets->isConnected() )
+    {
+        emit updateStatusBarMessage( "Already connected." );
+        emit serverConnectionFinished( true, {}, {} );
+        return;
+    }
 
-    emit updateStatusBarMessage( "Connecting to " + address );
-    if( m_web_sockets->binary() ) m_web_sockets->binary()->open( QUrl( binaryAddress ) );
-    if( m_web_sockets->text() )   m_web_sockets->text()  ->open( QUrl( textAddress ) );
+    QUrl address( ui->addressLineEdit->text(), QUrl::StrictMode ); // FIXME:wssで接続できません。SSL対応が必要かもしれません
+    if( !ipAddress.isEmpty() )
+    {
+        QHostAddress ip;
+        if( !ip.setAddress( ipAddress ) || ipAddress != ipAddress.trimmed() ||
+            ( ip.protocol() == QAbstractSocket::IPv4Protocol && ip.toString() != ipAddress ) )
+        {
+            emit serverConnectionFinished( false, "invalid_arguments", "ip_address must be an IPv4 or IPv6 address." );
+            return;
+        }
+        address.setHost( ip.toString() );
+    }
+
+    if( m_web_sockets->isConnected() )
+    {
+        if( address == m_connection_address )
+        {
+            emit serverConnectionFinished( true, {}, {} );
+        }
+        else
+        {
+            emit serverConnectionFinished( false, "already_connected", "Already connected to a different server address." );
+        }
+        return;
+    }
+
+    if( !address.isValid() || address.host().isEmpty() ||
+        ( address.scheme() != "ws" && address.scheme() != "wss" ) )
+    {
+        const QString message = "The configured server address is invalid.";
+        emit updateStatusBarMessage( message );
+        emit serverConnectionFinished( false, {}, message );
+        return;
+    }
+
+    for( auto* socket : { m_web_sockets->binary(), m_web_sockets->text() } )
+    {
+        if( socket->state() != QAbstractSocket::UnconnectedState ) socket->abort();
+    }
+
+    m_user_uuid = QUuid::createUuid().toString( QUuid::WithoutBraces );
+    m_connection_address = address;
+    QUrlQuery query( address );
+    query.removeAllQueryItems( "uuid" );
+    query.addQueryItem( "uuid", m_user_uuid );
+    address.setQuery( query );
+    QUrl binaryAddress = address;
+    QUrl textAddress = address;
+    const QString path = address.path( QUrl::FullyEncoded );
+    binaryAddress.setPath( path + "/binary", QUrl::StrictMode );
+    textAddress.setPath( path + "/text", QUrl::StrictMode );
+
+    ui->connectPushButton->setEnabled( false );
+    ui->disconnectPushButton->setEnabled( true );
+    m_connection_timer.start();
+    emit updateStatusBarMessage( "Connecting to " + m_connection_address.toDisplayString( QUrl::RemoveUserInfo ) );
+    m_web_sockets->binary()->open( binaryAddress );
+    if( m_connection_timer.isActive() ) m_web_sockets->text()->open( textAddress );
+}
+
+// ソケットの通知処理が終わった後、同じ接続試行が継続中の場合だけ失敗を処理する。
+void Communication::scheduleConnectionFailure( const QString& message )
+{
+    if( !m_connection_timer.isActive() ) return;
+
+    const QString attempt = m_user_uuid;
+    QTimer::singleShot( 0, this, [this, attempt, message]() {
+        if( m_connection_timer.isActive() && m_user_uuid == attempt )
+        {
+            finishServerConnection( false, message );
+        }
+    } );
+}
+
+// 接続試行を完了する。失敗時は両ソケットを中断してから結果を通知する。
+void Communication::finishServerConnection( bool connected, const QString& message )
+{
+    m_connection_timer.stop();
+    if( !connected )
+    {
+        m_user_uuid.clear();
+        m_connection_address.clear();
+        m_web_sockets->binary()->abort();
+        m_web_sockets->text()->abort();
+        ui->connectPushButton->setEnabled( true );
+        ui->disconnectPushButton->setEnabled( false );
+        emit updateStatusBarMessage( message );
+    }
+    emit serverConnectionFinished( connected, {}, message );
 }
 
 void Communication::onDisconnectClicked()
 {
+    if( m_connection_timer.isActive() )
+    {
+        finishServerConnection( false, "The server connection was canceled." );
+        return;
+    }
+
     if( !m_web_sockets->isConnected() )
     {
         emit updateStatusBarMessage( k_not_connected_text );

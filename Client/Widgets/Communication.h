@@ -3,6 +3,8 @@
 
 #include <QDockWidget>
 #include <QFileDialog>
+#include <QTimer>
+#include <QUrl>
 
 #include <kvs/StochasticPolygonRenderer>
 #include "Screen.h" // <kvs/qt/Screen>
@@ -36,11 +38,14 @@ public:
     explicit Communication( kvs::qt::jaea::Screen* screen, WebSocketPair* webSockets, Viz::Mode* vizMode, QWidget *parent = nullptr );
     ~Communication();
 
+    void connectToServer( const QString& ipAddress = {} );
+
 signals:
     void updateStatusBarMessage( const QString& message );
     void updateServerState( const bool serverState );     // true: 接続中 , false: 未接続
     void updateOperatorState( const bool operatorState ); // true: 権限有り, false: 権限無し
     void textMessageSent( const QString& message );
+    void serverConnectionFinished( bool connected, const QString& code, const QString& message );
 
     // NOTE:バイナリソケット用
     void unpack( const QByteArray& binary );
@@ -75,6 +80,7 @@ public slots:
 
 private:
     static constexpr const char* k_not_connected_text = "Not connected.";
+    static constexpr int k_connection_timeout_ms = 15000;
 
     Ui::Communication *ui;
 
@@ -84,6 +90,8 @@ private:
     Viz::Mode* m_viz_mode           = nullptr;
 
     QString m_user_uuid;
+    QUrl m_connection_address;
+    QTimer m_connection_timer;
     int m_user_id                   = -1;
     bool m_is_operator              = true;
 
@@ -97,6 +105,8 @@ private:
 
     void webSocketConnected();
     void webSocketDisconnected();
+    void finishServerConnection( bool connected, const QString& message );
+    void scheduleConnectionFailure( const QString& message );
 
     void updateVizMode();
     void setSettingsEnabled( bool enabled );
