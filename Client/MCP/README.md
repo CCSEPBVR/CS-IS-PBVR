@@ -45,7 +45,8 @@ macOSの設定画面・接続、および第5節のその他の検証項目は�
 
 | ファイル | 役割 |
 |---|---|
-| server.py | MCPツールの引数・戻り値を定義し、stdioで公開するFastMCPエントリーポイント |
+| server.py | 共有の通信経路を初期化し、MCPツールを登録してstdioで公開するFastMCPエントリーポイント |
+| tools/ | メイン画面・機能ウィジェット・ツールバーごとのMCPツール定義と記入例 |
 | transport.py | 一意ID付き要求の追記、応答追尾、排他、期限管理 |
 | remote_mcp/ | Windows側のWebSocket中継と依存定義 |
 | remote_mcp.windows.example.json | s86のClaude Codeから接続するためのWindows側中継設定例 |
@@ -347,7 +348,8 @@ macOSではデバイス番号とinodeで同一性を判定し、書き込み後�
 操作コマンドを追加するときは、`Shared/JsonKeys.h` の `Protocol::Events` にコマンド名を定義し、
 `MainWindow` にGUIハンドラーを実装して `mcpCommandHandlers()` の対応表に登録します。
 ワーカーは起動時に対応表からコマンド名を受け取り、未登録コマンドの判定に使います。
-MCPホストに公開するツールは `server.py` に `@mcp.tool()` で登録します。
+MCPホストに公開するツールは、`tools/` 内で操作対象に対応するファイルの `register_tools(mcp, transport)` 内に `@mcp.tool()` で定義します。画面全体に関わるツールの定義先は `tools/main_window.py` です。
+各ファイルのコメントアウトされた記入例を使えます。そのファイルに最初のツールを追加するときは、`server.py` にモジュールのインポートと `register_tools(mcp, transport)` の呼び出しを追加します。
 公開説明の記入欄と実装・確認手順は [MCPツール追加テンプレート](TOOL_ADDITION_TEMPLATE.md) を参照してください。
 
 ## s86からのリモート接続

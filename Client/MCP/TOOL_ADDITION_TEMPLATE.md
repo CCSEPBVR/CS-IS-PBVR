@@ -1,6 +1,6 @@
 # PBVR MCP ツール追加テンプレート
 
-追加するツールごとに「着手前の記入欄」を埋め、既存の PBVR 操作と照合してから実装する。公開仕様は [`server.py`](server.py) の型注釈、docstring、Pydantic モデルで管理する。追加対象は依頼で指定された機能から決める。
+追加するツールごとに「着手前の記入欄」を埋め、既存の PBVR 操作と照合してから実装する。公開仕様は `tools/` 内の該当ファイルの型注釈、docstring、Pydantic モデルで管理する。追加対象は依頼で指定された機能から決める。
 
 ## 着手前の記入欄
 
@@ -26,7 +26,7 @@
 1. `git status` と関連差分を確認し、リポジトリ直下と変更対象に適用される `AGENTS.md` を読む。既存の GUI 操作をたどり、入力制約、操作可否、状態の読み取り元を確認する。
 2. PBVR 側に新しいファイルコマンドが必要なら、[`Shared/JsonKeys.h`](../../Shared/JsonKeys.h) の `Protocol::Events` にコマンド名を定義し、引数や結果に必要な共有キーを `Protocol::Key` で管理する。要求と応答は [`PROTOCOL.md`](PROTOCOL.md) のバージョン 1 の形式に合わせる。
 3. 新しいファイルコマンドの GUI ハンドラーを [`MainWindow.h`](../App/MainWindow.h) と [`MainWindow.cpp`](../App/MainWindow.cpp) に追加し、`mcpCommandHandlers()` に登録する。GUI スレッドで引数と操作可否を検証し、既存の取得・適用処理を再利用する。結果は既存の `mcpCommandCompleted` 経由で返す。ワーカーの受付対象も対応表から決まる。
-4. [`server.py`](server.py) に `@mcp.tool()` で公開関数を登録し、記入欄の「処理内容」「LLM向け説明」「完了条件(同期)」「R/W(副作用)」を docstring に反映する。型注釈と必要な Pydantic 制約で公開スキーマを定義し、`transport.request()` の前後で公開名とファイル通信名を変換する。設定系の失敗をツールエラーにする場合は、`set_repetition_level` と同様に PBVR のエラーコードとメッセージを返す。
+4. 操作対象に対応する `tools/` 内のファイルを選び、コメントアウトされた記入例を使って `register_tools(mcp, transport)` 内に `@mcp.tool()` で公開関数を定義する。そのファイルの初回登録時は [`server.py`](server.py) にモジュールのインポートと登録関数の呼び出しを追加する。記入欄の「処理内容」「LLM向け説明」「完了条件(同期)」「R/W(副作用)」を docstring に反映する。型注釈と必要な Pydantic 制約で公開スキーマを定義し、`transport.request()` の前後で公開名とファイル通信名を変換する。設定系の失敗をツールエラーにする場合は、[`set_repetition_level`](tools/repetition_level_control.py) と同様に PBVR のエラーコードとメッセージを返す。
 5. ファイルコマンドを追加した場合は [`PROTOCOL.md`](PROTOCOL.md) に要求と応答を記載する。配布する公開ツール一覧に追加する場合は、[`README.md`](README.md) と Windows・macOS の設定例の `enabled_tools` も確認する。
 
 ## 静的確認と利用者による実機確認
