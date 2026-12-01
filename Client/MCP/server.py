@@ -12,33 +12,71 @@ logging.basicConfig(level=logging.INFO)  # MCPのstdioを保つためログは�
 mcp = FastMCP("PBVR")
 transport = FileTransport.from_environment()
 
-
+# 値の型と制約をまとめた定義
 RepetitionLevel = Annotated[int, Field(strict=True, ge=1, le=1024)]
 
-
+# MCP ツールが成功時にデータを返す前に値を検証するためのクラス
 class SetRepetitionLevelResult(BaseModel):
-    """リピートレベルの設定結果。"""
-
-    repetition_level: RepetitionLevel = Field(description="PBVRが実際に適用したリピートレベル")
-
+    repetition_level: RepetitionLevel = Field(description="適用後のリピートレベル")
 
 @mcp.tool()
 async def get_state() -> dict:
-    """適用済みの状態を取得し、PBVRの応答を返す。
-
-    データ要求や描画待機は行わない。GUIの処理状況によって応答は遅れる。
     """
-    return await transport.request("GetState")
+    処理内容：クライアントのすべてのパラメータの取得を目指す。現時点では、取得に対応している項目をまとめて返す。
+    LLM向け説明：現在の取得対象はカメラ、ビューポートの寸法、リピートレベル、適用済みタイムステップ、登録済みオブジェクトの情報など。
+    完了条件(同期)：要求に対応する成功応答を受け取り、応答に現時点で取得対象としている情報が含まれていること。
+    R/W(副作用)：R
+    """
 
+    # NOTE: 今後の取得候補はカラーマップ、不透明度マップ、フレーム数、
+    # ボリュームデータのパス、伝達関数ファイルのパス。
+    return await transport.request("GetState")
 
 @mcp.tool()
 async def set_repetition_level(repetition_level: RepetitionLevel) -> SetRepetitionLevelResult:
-    """指定したリピートレベルを適用し、再描画を要求して適用後の値を返す。"""
+    """
+    処理内容：リピートレベルを適用し、再描画を要求する。
+    LLM向け説明：可視化画像のノイズを低減するためのパラメータ。値が大きいほど画質が滑らかになる。
+    完了条件(同期)：要求に対応する成功応答を受け取り、応答に適用後のリピートレベルが含まれていること。
+    描画完了は待たず、適用後の値を返す。
+    R/W(副作用)：W
+    """
     response = await transport.request("SetRepetitionLevel", arguments={"RepetitionLevel": repetition_level})
     if not response["ok"]:
         error = response["error"]
         raise RuntimeError(f"{error['code']}: {error['message']}")
     return SetRepetitionLevelResult(repetition_level=response["result"].get("RepetitionLevel"))
+
+# MCPツールの記入例。
+# 公開名、説明、型・制約、ファイル通信のコマンド名とキーを実際の仕様に置き換える。
+#
+# 値の型と制約をまとめた定義
+# ExampleValue = Annotated[int, Field(strict=True, ge=1, le=100, description="設定値")]
+#
+# MCP ツールが成功時にデータを返す前に値を検証するためのクラス
+# class SetExampleValueResult(BaseModel):
+#     example_value: ExampleValue = Field(description="適用後の値") # メンバ変数
+#
+# @mcp.tool()
+# async def set_example_value(example_value: ExampleValue) -> SetExampleValueResult:
+#     """
+#     処理内容：
+#     LLM向け説明：
+#     完了条件(同期)：
+#     R/W(副作用)：
+#     """
+#
+#     SetExampleValue:コマンド名、command.txtに記述されるもの
+#     arguments:引数の辞書
+#     ExampleValue:辞書のキー
+#     example_value:辞書の値
+#     response = await transport.request("SetExampleValue", arguments={"ExampleValue": example_value})
+#
+#     if not response["ok"]:
+#         error = response["error"]
+#         raise RuntimeError(f"{error['code']}: {error['message']}")
+#
+#     return SetExampleValueResult(example_value=response["result"].get("ExampleValue"))
 
 
 if __name__ == "__main__":

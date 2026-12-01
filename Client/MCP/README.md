@@ -343,6 +343,7 @@ macOSではデバイス番号とinodeで同一性を判定し、書き込み後�
 `MainWindow` にGUIハンドラーを実装して `mcpCommandHandlers()` の対応表に登録します。
 ワーカーは起動時に対応表からコマンド名を受け取り、未登録コマンドの判定に使います。
 MCPホストに公開するツールは `server.py` に `@mcp.tool()` で登録します。
+公開説明の記入欄と実装・確認手順は [MCPツール追加テンプレート](TOOL_ADDITION_TEMPLATE.md) を参照してください。
 
 ## s86からのリモート接続
 
