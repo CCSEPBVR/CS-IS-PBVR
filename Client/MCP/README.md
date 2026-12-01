@@ -352,6 +352,17 @@ MCPホストに公開するツールは、`tools/` 内で操作対象に対応�
 各ファイルのコメントアウトされた記入例を使えます。そのファイルに最初のツールを追加するときは、`server.py` にモジュールのインポートと `register_tools(mcp, transport)` の呼び出しを追加します。
 公開説明の記入欄と実装・確認手順は [MCPツール追加テンプレート](TOOL_ADDITION_TEMPLATE.md) を参照してください。
 
+## MCPツール定義表の更新
+
+公開仕様は [`tools/`](tools/) の定義で管理します。ツールを追加・変更・削除したときは、
+[`server.py`](server.py) の登録先と各ツールの型注釈、戻り値モデル、docstring を確認し、
+必要に応じて Excel の一覧を手動で更新します。通信仕様の詳細は [`PROTOCOL.md`](PROTOCOL.md) を参照してください。
+Excel は `MCPツール定義表_yyyymmddhhmm.xlsx` というファイル名で `generated/` に保存し、ローカルで管理します。
+`yyyymmddhhmm` には、保存時の日本時間の年月日と時分を12桁で記入します。時刻は24時間表記です。
+一覧シートの上部には、参照した Git ブランチ名とコミットの完全な SHA を記載します。
+作成・更新時に `git branch --show-current` と `git rev-parse HEAD` で確認し、表に反映した定義に
+未コミットの変更が含まれる場合は、その旨も併記します。
+
 ## s86からのリモート接続
 
 WebSocket中継を使います。Claude Codeはs86側の中継にstdioで接続し、Windows側の中継がSSHローカルポート転送を経由して接続します。Windows側の中継は、このリポジトリの`server.py`をstdioの子プロセスとして起動します。通信ファイルはWindows上のPBVRと`server.py`の間で使います。
