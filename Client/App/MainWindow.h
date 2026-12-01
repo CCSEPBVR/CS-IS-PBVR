@@ -3,6 +3,7 @@
 
 #include <QMainWindow>
 #include <QHash>
+#include <QImage>
 #include <QJsonObject>
 #include <QVariantMap>
 #include <QFileDialog>
@@ -59,7 +60,7 @@ public:
 
 signals:
     void mcpCommandCompleted( const QString& requestId, const QVariantMap& result,
-                              const QString& code, const QString& message );
+                              const QString& code, const QString& message, const QImage& screenshot );
     void screenInitialized();
     void updateInitialRepetitionLevel();
     void load( const QString& filePath ); // KPI
@@ -162,12 +163,14 @@ private:
         QVariantMap result;
         QString code;
         QString message;
+        QImage screenshot{};
     };
 
     using MCPCommandHandler = MCPCommandResult (MainWindow::*)( const QJsonObject& );
     static const QHash<QString, MCPCommandHandler>& mcpCommandHandlers();
     void handleMCPCommand( const QString& requestId, const QString& command, const QJsonObject& arguments );
     MCPCommandResult handleMCPGetState( const QJsonObject& );
+    MCPCommandResult handleMCPGetScreenshot( const QJsonObject& );
     MCPCommandResult handleMCPSetRepetitionLevel( const QJsonObject& arguments );
 #endif
 

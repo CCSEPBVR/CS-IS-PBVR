@@ -1,6 +1,7 @@
 #include "MCPWorker.h"
 #include "MCPProtocol.h"
 #include "../../Shared/JsonKeys.h"
+#include <QBuffer>
 #include <QUuid>
 
 // GUIの対応表から得たコマンド名の集合を保持する。
@@ -40,18 +41,81 @@ void MCPWorker::fail( const QString& message )
 void MCPWorker::respond( const QJsonValue& id, const QVariantMap& state,
                          const QString& code, const QString& message )
 {
-    const auto line = MCPProtocol::response( id, m_session, state, code, message );
+    appendResponse( MCPProtocol::response( id, m_session, state, code, message ) );
+}
+
+// 応答行を通信ログに追記し、要約があればドックに表示する。
+void MCPWorker::appendResponse( const QByteArray& line, const QString& summary )
+{
     QString error;
     if( !m_channel->append( line, error ) ) { fail( error ); return; }
-    emit logEntry( "response", QString::fromUtf8( line ).trimmed() );
+    emit logEntry( "response", summary.isEmpty() ? QString::fromUtf8( line ).trimmed() : summary );
+}
+
+// 撮影画像をPNGに変換し、要求IDに対応する画像応答またはエラーを返す。
+void MCPWorker::respondScreenshot( const QString& requestId, const QImage& screenshot )
+{
+    // Base64だけで応答上限を超えるPNGはJSON化せずに縮小する。
+    constexpr int maxPngSize = MCPProtocol::MaxResponseLineSize / 4 * 3;
+    QImage image = screenshot;
+    int longEdge = qMax( image.width(), image.height() );
+    QString code = "screenshot_too_large";
+    QString message = "The screenshot response exceeds 1 MiB";
+    while( true )
+    {
+        QByteArray png;
+        QBuffer buffer( &png );
+        if( !buffer.open( QIODevice::WriteOnly ) || !image.save( &buffer, "PNG" ) || png.isEmpty() )
+        {
+            code = "screenshot_encode_failed";
+            message = "Failed to encode the screenshot as PNG";
+            break;
+        }
+
+        if( png.size() <= maxPngSize )
+        {
+            const QVariantMap result{
+                { QString::fromUtf8( Protocol::Key::McpImageData ), QString::fromLatin1( png.toBase64() ) },
+                { QString::fromUtf8( Protocol::Key::McpImageWidth ), image.width() },
+                { QString::fromUtf8( Protocol::Key::McpImageHeight ), image.height() }
+            };
+            const auto line = MCPProtocol::response( requestId, m_session, result );
+            if( line.size() - 1 <= MCPProtocol::MaxResponseLineSize )
+            {
+                const auto summary = QStringLiteral( "Screenshot %1x%2, %3 PNG bytes (request_id=%4)" )
+                    .arg( image.width() ).arg( image.height() ).arg( png.size() ).arg( requestId );
+                appendResponse( line, summary );
+                return;
+            }
+        }
+        if( longEdge == 1 ) break;
+
+        // 縮小のたびに元画像を使い、縦横比と画質を保つ。
+        longEdge -= qMax( 1, longEdge / 4 );
+        const auto size = screenshot.size().scaled( QSize( longEdge, longEdge ), Qt::KeepAspectRatio );
+        image = screenshot.scaled( size.expandedTo( QSize( 1, 1 ) ), Qt::IgnoreAspectRatio, Qt::SmoothTransformation );
+        if( image.isNull() )
+        {
+            code = "screenshot_encode_failed";
+            message = "Failed to resize the screenshot";
+            break;
+        }
+    }
+
+    emit logEntry( "error", code + ": " + message );
+    respond( requestId, {}, code, message );
 }
 
 void MCPWorker::complete( const QString& requestId, const QVariantMap& result,
-                          const QString& code, const QString& message )
+                          const QString& code, const QString& message, const QImage& screenshot )
 {
     if( !m_running || requestId != m_active ) return;
-    if( !code.isEmpty() ) emit logEntry( "error", code + ": " + message );
-    respond( requestId, result, code, message );
+    if( !screenshot.isNull() ) respondScreenshot( requestId, screenshot );
+    else
+    {
+        if( !code.isEmpty() ) emit logEntry( "error", code + ": " + message );
+        respond( requestId, result, code, message );
+    }
     m_active.clear();
 }
 

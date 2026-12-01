@@ -262,6 +262,7 @@ const QHash<QString, MainWindow::MCPCommandHandler>& MainWindow::mcpCommandHandl
 {
     static const QHash<QString, MCPCommandHandler> handlers{
         { QString::fromUtf8( Protocol::Events::McpGetState ), &MainWindow::handleMCPGetState },
+        { QString::fromUtf8( Protocol::Events::McpGetScreenshot ), &MainWindow::handleMCPGetScreenshot },
         { QString::fromUtf8( Protocol::Events::McpSetRepetitionLevel ), &MainWindow::handleMCPSetRepetitionLevel }
     };
     return handlers;
@@ -278,7 +279,7 @@ void MainWindow::handleMCPCommand( const QString& requestId, const QString& comm
         ? (this->*handler)( arguments )
         : MCPCommandResult{ {}, "unsupported_command", "Unknown MCP command" };
     // Only Qt value types cross threads. No scene/GUI pointers escape.
-    emit mcpCommandCompleted( requestId, response.result, response.code, response.message );
+    emit mcpCommandCompleted( requestId, response.result, response.code, response.message, response.screenshot );
 }
 
 // 現在の画面と描画設定の状態を取得し、応答結果として返す。
@@ -286,6 +287,22 @@ MainWindow::MCPCommandResult MainWindow::handleMCPGetState( const QJsonObject& )
 {
     return { MCPState::collect( m_screen, m_compositor, *m_viz_mode,
                                 m_object_editor, m_time_step_control_tool_bar ), {}, {} };
+}
+
+// GUIスレッドで可視化領域を撮影し、画像または取得エラーを返す。
+MainWindow::MCPCommandResult MainWindow::handleMCPGetScreenshot( const QJsonObject& )
+{
+    if( !m_screen || !m_screen->isValid() )
+    {
+        return { {}, "screen_unavailable", "The visualization screen is not initialized" };
+    }
+
+    const auto screenshot = m_screen->grabFramebuffer();
+    if( screenshot.isNull() )
+    {
+        return { {}, "screenshot_capture_failed", "Failed to capture the visualization screen" };
+    }
+    return { {}, {}, {}, screenshot };
 }
 
 // 引数のリピートレベルを適用し、適用後の値またはエラーを返す。

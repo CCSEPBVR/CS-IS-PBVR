@@ -5,6 +5,8 @@ ChatGPT Work（デスクトップアプリ内）またはClaude Desktop → MCP 
 PBVRは利用者が手動起動します。通信フォルダーごとにPBVR・Python各1インスタンスを前提とします。
 
 `get_state` は適用済みの状態を取得します。`set_repetition_level` はGUIのApplyと同じ経路でリピートレベルを設定し、適用後の値を返します。
+`get_screenshot` は引数なしでPBVRの可視化領域を撮影し、PNG画像を1件返します。通信サイズに応じて画像を縮小し、
+メニューやドックは画像の範囲外です。撮影は進行中のデータ読み込みやタイムステップ変更の完了を待ちません。
 要求・応答はUTF-8のJSON Linesで、`request_id`により照合します。自動再送は行いません。
 
 通常画面版のWindows・macOS Clientを対象とします。ローカル接続では接続元アプリとPBVRを同一端末で起動します。
@@ -49,11 +51,11 @@ macOSの設定画面・接続、および第5節のその他の検証項目は�
 | remote_mcp.windows.example.json | s86のClaude Codeから接続するためのWindows側中継設定例 |
 | MCPFileChannel.h/.cpp | ワーカースレッド専用のファイル読み書き・履歴整合性確認 |
 | MCPProtocol.h/.cpp | 要求形式の解析・検証、JSON応答生成 |
-| MCPWorker.h/.cpp | ファイル監視、順次受付、未登録コマンドへのエラー応答、登録済み要求のGUIへの通知 |
+| MCPWorker.h/.cpp | ファイル監視、順次受付、GUIへの要求通知、スクリーンショットのPNG変換と応答 |
 | ../App/MainWindow.h/.cpp | MCPコマンド名とGUIハンドラーの対応表、GUIスレッドでの要求処理 |
 | MCPState.h/.cpp | GUIスレッドで適用済み状態をQt値型へコピー |
 | ../Widgets/MCPWidget.h/.cpp/.ui | 最新10件の表示専用ドック |
-| PROTOCOL.md | ファイル通信とget_stateのキー・型・取得元・単位 |
+| PROTOCOL.md | ファイル通信、状態取得とスクリーンショットの応答仕様 |
 | chatgpt_mcp.windows.example.toml | Windows用のChatGPT MCP設定例 |
 | chatgpt_mcp.macos.example.toml | macOS用のChatGPT MCP設定例 |
 
@@ -187,7 +189,7 @@ macOS用の設定値も併記しますが、画面名・配置および接続は
 
    ```toml
    tool_timeout_sec = 180
-   enabled_tools = ["get_state", "set_repetition_level"]
+   enabled_tools = ["get_state", "get_screenshot", "set_repetition_level"]
    ```
 
    `[mcp_servers.pbvr.env]`の項目として書かず、`[mcp_servers.pbvr]`内に配置してください。
@@ -283,7 +285,8 @@ GUIが重い処理中であれば状態取得もGUIの順番を待ちます。�
 自動再送はなく、遅れて届いた応答はrequest_idが異なる次の要求に採用しません。
 
 MCPドックは起動時非表示で、未表示・閉じた状態でも監視・ログ更新を続けます。
-コマンド・書き込み成功応答・エラーを合計最新10件保持し、JSON応答全体が1件です。
+コマンド・書き込み成功応答・エラーを合計最新10件保持します。スクリーンショットの成功応答は
+要求ID、画像の寸法、PNGのバイト数を表示し、画像データを含むJSON応答は`structured.log`に残ります。
 閉じる操作は非表示にするだけです。PBVR終了時は監視タイマーとファイルを閉じ、
 スレッドの終了を待ってから描画オブジェクトを破棄します。
 接続状態表示・ハートビート・接続監視は設けていません。
@@ -313,11 +316,13 @@ WindowsのChatGPT WorkでのSTDIO接続と`get_state`取得は利用者が確認
 
 1. 両プロセスに同じ既存の絶対通信パスを設定し、PBVR→接続元アプリの順で起動する。
    macOSではMCP受付がWindows専用エラーにならないこと、日本語・空白を含むパスでも接続できることを確認する。
-2. 公開ツールに`get_state`と`set_repetition_level`が表示されることを確認し、`get_state`を呼び出す。
+2. 公開ツールに`get_state`、`get_screenshot`、`set_repetition_level`が表示されることを確認し、`get_state`を呼び出す。
    `ok:true`、空データでは`objects:[]`・`current_time_step:null`を確認する。
    データ登録後もGUIの適用済み状態と応答を照合し、取得が設定変更やデータ要求を起こさないことを確認する。
    現在のリピートレベルを控え、`set_repetition_level`に`{"repetition_level":8}`を渡す。
    応答の`repetition_level`、GUIの現在値、続けて呼んだ`get_state`の`result.repetition_level`が8で一致することを確認し、元の値に戻す。
+   `get_screenshot`を引数なしで呼び出し、ホストが受け取ったPNG画像とPBVRの可視化領域を照合する。
+   大きな画像では必要に応じて縮小され、ドックに要求ID・寸法・PNGのバイト数、`structured.log`に画像データが記録されることを確認する。
 3. ClaudeとChatGPTを前節どおり切り替え、どちらからも状態取得できることを確認する。
 4. PBVRを停止して状態取得を要求し、Pythonの応答待ち期限で失敗し、自動再送しないことを確認する。
    PBVRを再起動してから新しい要求を1回送り、古い応答と混同しないことを確認する。
@@ -335,7 +340,7 @@ macOSではデバイス番号とinodeで同一性を判定し、書き込み後�
 
 ## 未対応事項
 
-リピートレベル以外の設定変更、画像取得、転送関数詳細、OpenXR、Windows・macOS以外のPBVR側ファイル通信、
+リピートレベル以外の設定変更、転送関数詳細、OpenXR、Windows・macOS以外のPBVR側ファイル通信、
 複数インスタンス、自動ローテーションには対応していません。
 データ読み込み中の色・不透明度Applyによる設定と描画データの混在は、別途対応が必要です。
 

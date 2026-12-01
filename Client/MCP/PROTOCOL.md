@@ -31,14 +31,14 @@ UTF-8（BOMなし）JSON Linesで、LFまでが1レコードです。CRLFもJSON
 |---|---|
 | version | 数値1（Pythonは整数1を送信、PBVRは数値として1との一致を確認） |
 | request_id | 空でない文字列。PythonはUUID v4。照合にはこのIDだけを使う |
-| Command | 文字列。`GetState` または `SetRepetitionLevel` |
-| Arguments | `GetState`では省略可。`SetRepetitionLevel`ではリピートレベルを含むオブジェクト（例 `{"RepetitionLevel":8}`） |
+| Command | 文字列。`GetState`、`GetScreenshot`、`SetRepetitionLevel` のいずれか |
+| Arguments | `GetState`では省略可。`GetScreenshot`では省略するか空のオブジェクトを指定。`SetRepetitionLevel`ではリピートレベルを含むオブジェクト（例 `{"RepetitionLevel":8}`） |
 | session_id | PBVRのMCPWorker生成ごとに一意なUUID文字列（通常PBVR起動1回に1つ） |
 | ok | boolean |
 | result / error | 成功時result object、失敗時error objectのいずれか |
 
 PBVRがIDを取り出せない不正JSON/要求のエラーではrequest_idはnullです。
-エラーコードはinvalid_json、invalid_request、unsupported_version、unsupported_command、
+共通および設定系のエラーコードはinvalid_json、invalid_request、unsupported_version、unsupported_command、
 duplicate_request、invalid_arguments、permission_deniedです。同一PBVRセッション中のID再利用は処理せずエラーとします。
 同一セッションで`request_id`が重複した場合、`invalid_request`より`duplicate_request`が優先されます。
 初回の要求が`invalid_request`でも、PBVRが空でない文字列の`request_id`を読み取れた場合は、そのIDを記録します。
@@ -72,6 +72,36 @@ PBVRは監視開始時のcommand.txt末尾を読み取り開始位置としま�
 Pythonは要求前のstructured.log末尾から追尾し、IDの異なる応答を無視します。
 自動再送はありません。PBVR再起動時に取り逃がした要求はタイムアウトします。
 次に利用者が明示的に呼び出すget_stateは新しいIDになり、新セッションの応答を受け取れます。
+
+## `GetScreenshot`
+
+```json
+{"version":1,"request_id":"61a7a5b9-f746-469e-92cb-a96a371ea369","Command":"GetScreenshot"}
+```
+
+GUIスレッドで可視化領域を撮影し、MCPワーカーでPNGへの変換とBase64化を行います。成功応答の`result`には次の値が入ります。
+
+| キー | 型・意味 |
+|---|---|
+| `ImageData` | 標準Base64の文字列。PNG画像のバイト列をエンコードしたもの |
+| `Width` | 画像の横幅（ピクセル単位の正の整数） |
+| `Height` | 画像の高さ（ピクセル単位の正の整数） |
+
+応答全体が1 MiB（末尾のLFを除く）を超える場合は、縦横比を保って段階的に縮小します。寸法は返した画像の値です。
+画像データを含む成功応答を`structured.log`へ追記します。MCPドックには要求ID、寸法、PNGのバイト数を表示します。
+送信済みの要求は、MCPホストでのキャンセル後にも撮影とログへの追記が行われることがあります。
+Pythonの`get_screenshot`は要求IDが一致する成功応答からBase64とPNGのシグネチャを確認し、
+MCPの`content`に`type: "image"`、`mimeType: "image/png"`の要素を1件返します。
+
+| エラーコード | 条件 |
+|---|---|
+| `invalid_arguments` | `Arguments`に空のオブジェクト以外の値を指定した |
+| `screen_unavailable` | 可視化領域のOpenGLが未初期化、または利用できない |
+| `screenshot_capture_failed` | 可視化領域の撮影に失敗した |
+| `screenshot_encode_failed` | PNGへの変換、または画像の縮小に失敗した |
+| `screenshot_too_large` | 縮小しても応答が1 MiBに収まらない |
+
+PBVRの失敗応答は、エラーコードとメッセージを含むMCPツールエラーとして返ります。
 
 ## ファイル異常
 

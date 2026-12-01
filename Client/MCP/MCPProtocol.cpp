@@ -17,6 +17,12 @@ QJsonObject MCPProtocol::parse( const QByteArray& line, QString& code, QString& 
     { code = "invalid_request"; message = "Nonempty request_id and Command strings are required"; }
     else if( !request.value( "version" ).isDouble() || request.value( "version" ).toDouble() != Version )
     { code = "unsupported_version"; message = "Expected version 1"; }
+    else if( command.toString() == QString::fromUtf8( Protocol::Events::McpGetScreenshot ) )
+    {
+        const auto arguments = request.value( QString::fromUtf8( Protocol::Key::McpArguments ) );
+        if( !arguments.isUndefined() && ( !arguments.isObject() || !arguments.toObject().isEmpty() ) )
+        { code = "invalid_arguments"; message = "GetScreenshot does not accept arguments"; }
+    }
     return request;
 }
 

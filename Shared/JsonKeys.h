@@ -136,6 +136,9 @@ inline constexpr std::string_view RepeatLevel               = "RepeatLevel";
 inline constexpr std::string_view McpCommand                = "Command";
 inline constexpr std::string_view McpArguments              = "Arguments";
 inline constexpr std::string_view McpRepetitionLevel        = "RepetitionLevel";
+inline constexpr std::string_view McpImageData              = "ImageData";
+inline constexpr std::string_view McpImageWidth             = "Width";
+inline constexpr std::string_view McpImageHeight            = "Height";
 
 // GlyphEditor
 inline constexpr std::string_view Type                      = "Type"; // FIXME:リモートファイルダイアログと重複している。
@@ -214,6 +217,7 @@ inline constexpr std::string_view MaxLimit                  = "MaxLimit";
 namespace Events
 {
 inline constexpr std::string_view McpGetState                   = "GetState";
+inline constexpr std::string_view McpGetScreenshot              = "GetScreenshot";
 inline constexpr std::string_view McpSetRepetitionLevel         = "SetRepetitionLevel";
 inline constexpr std::string_view Join                          = "Join";
 inline constexpr std::string_view Left                          = "Left";

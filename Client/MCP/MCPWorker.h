@@ -1,5 +1,6 @@
 #pragma once
 #include <QObject>
+#include <QImage>
 #include <QJsonObject>
 #include <QJsonValue>
 #include <QSet>
@@ -17,7 +18,7 @@ public slots:
     void start();
     void stop();
     void complete( const QString& requestId, const QVariantMap& result,
-                   const QString& code, const QString& message );
+                   const QString& code, const QString& message, const QImage& screenshot );
 signals:
     // 要求ID、コマンド名、引数をGUIスレッドへ通知する。
     void commandRequested( const QString& requestId, const QString& command, const QJsonObject& arguments );
@@ -28,6 +29,8 @@ private:
     void fail( const QString& message );
     void respond( const QJsonValue& id, const QVariantMap& state,
                   const QString& code = {}, const QString& message = {} );
+    void respondScreenshot( const QString& requestId, const QImage& screenshot );
+    void appendResponse( const QByteArray& line, const QString& summary = {} );
     QTimer* m_timer = nullptr;
     std::unique_ptr<MCPFileChannel> m_channel;
     QByteArray m_pending;
