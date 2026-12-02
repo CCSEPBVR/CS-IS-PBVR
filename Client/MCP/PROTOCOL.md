@@ -31,8 +31,8 @@ UTF-8（BOMなし）JSON Linesで、LFまでが1レコードです。CRLFもJSON
 |---|---|
 | version | 数値1（Pythonは整数1を送信、PBVRは数値として1との一致を確認） |
 | request_id | 空でない文字列。PythonはUUID v4。照合にはこのIDだけを使う |
-| Command | 文字列。`GetState`、`GetScreenshot`、`SetRepetitionLevel`、`Connect` のいずれか |
-| Arguments | `GetState`では省略可。`GetScreenshot`では省略するか空のオブジェクトを指定。`SetRepetitionLevel`ではリピートレベルを含むオブジェクト（例 `{"RepetitionLevel":8}`）。`Connect`では省略可。指定方法は下記を参照 |
+| Command | 文字列。`GetState`、`GetScreenshot`、`SetRepetitionLevel`、`Connect`、`Disconnect` のいずれか |
+| Arguments | `GetState`では省略可。`GetScreenshot`と`Disconnect`では省略するか空のオブジェクトを指定。`SetRepetitionLevel`ではリピートレベルを含むオブジェクト（例 `{"RepetitionLevel":8}`）。`Connect`では省略可。指定方法は下記を参照 |
 | session_id | PBVRのMCPWorker生成ごとに一意なUUID文字列（通常PBVR起動1回に1つ） |
 | ok | boolean |
 | result / error | 成功時result object、失敗時error objectのいずれか |
@@ -66,6 +66,7 @@ CancelScope内でファイル処理タスクをasyncio.shieldで待ちます。�
 通知が届く競合では送信され得ます。送信済み要求の削除・取り消し・再送はしません。
 送信済みの`set_repetition_level`は、MCPホストでのキャンセル後にもPBVRで実行されることがあります。
 送信済みの`connect`も、MCPホストでのキャンセル後に接続が確立することがあります。
+送信済みの`disconnect`は、MCPホストでのキャンセル後にも切断が完了することがあります。
 キャンセルした要求の遅延応答も、後続要求とはrequest_idで区別します。
 
 PBVRは監視開始時のcommand.txt末尾を読み取り開始位置とします。
@@ -124,6 +125,22 @@ Python の `connect` は `Connected` を `connected` に、失敗時は `Reason`
 | `invalid_arguments` | 引数の構造または IP アドレスが不正 |
 | `already_connected` | 接続済みの状態で別の接続先を指定した |
 | `connection_in_progress` | GUI で開始した接続試行が進行中 |
+| `disconnection_in_progress` | GUI で開始した切断が進行中 |
+
+## `Disconnect`
+
+```json
+{"version":1,"request_id":"39c3944c-f8d8-4137-a177-b8a48e433a90","Command":"Disconnect"}
+```
+
+GUI の Disconnect ボタンと同じ処理で切断します。バイナリ用とテキスト用の WebSocket が両方未接続で、GUI 側の切断後処理が済んだ時点で、同じ `request_id` に `ok:true` と `result.Disconnected:true` を返します。すでに切断済みの場合も成功します。GUI から開始された接続試行が進行中なら取り消し、切断が進行中ならその完了を待ちます。
+
+Python の `disconnect` は成功応答を `{"disconnected":true}` に変換します。
+
+| エラーコード | 条件 |
+|---|---|
+| `invalid_arguments` | `Arguments` に空のオブジェクト以外を指定した |
+| `disconnection_timeout` | 切断開始から 15 秒以内に完了を確認できなかった。タイムアウト時は両方のソケットを中断する |
 
 ## ファイル異常
 

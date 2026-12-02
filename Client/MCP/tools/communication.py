@@ -1,6 +1,6 @@
 """CommunicationのMCPツール定義。"""
 import json
-from typing import Annotated
+from typing import Annotated, Literal
 
 from mcp.server.fastmcp import FastMCP
 from mcp.types import CallToolResult, TextContent
@@ -17,8 +17,14 @@ class ConnectResult(TypedDict):
     reason: NotRequired[str]
 
 
+class DisconnectResult(TypedDict):
+    """PBVR サーバとの切断が完了したことを示す。"""
+
+    disconnected: Literal[True]
+
+
 def register_tools(mcp: FastMCP, transport: FileTransport) -> None:
-    """mcp に接続ツールを登録し、transport で PBVR に要求を送る。"""
+    """mcp に接続・切断ツールを登録し、transport で PBVR に要求を送る。"""
 
     @mcp.tool()
     async def connect(
@@ -54,6 +60,23 @@ def register_tools(mcp: FastMCP, transport: FileTransport) -> None:
             content=[TextContent(type="text", text=json.dumps(result, ensure_ascii=False))],
             structuredContent=dict(result),
         )
+
+    @mcp.tool()
+    async def disconnect() -> DisconnectResult:
+        """
+        処理内容：PBVR サーバとの接続を切断する。すでに切断済みの場合も成功する。
+        LLM向け説明：CS・ISモード、サンプリングタイプ、ボリュームデータファイルパス、伝達関数ファイルパスを変更する前に使用する。
+        完了条件(同期)：要求に対応する成功応答を受け取り、両方の WebSocket が切断済みであることを返す。
+        R/W(副作用)：W
+        """
+        response = await transport.request("Disconnect")
+        if not response["ok"]:
+            error = response["error"]
+            raise RuntimeError(f"{error['code']}: {error['message']}")
+
+        if response["result"].get("Disconnected") is not True:
+            raise RuntimeError("Invalid PBVR disconnection response")
+        return {"disconnected": True}
 
 
 # MCPツールの記入例。

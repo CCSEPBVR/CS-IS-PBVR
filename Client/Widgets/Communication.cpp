@@ -62,6 +62,17 @@ Communication::Communication( kvs::qt::jaea::Screen* screen, WebSocketPair* webS
     connect( &m_connection_timer, &QTimer::timeout, this, [this]() {
         finishServerConnection( false, "The server connection timed out." );
     } );
+
+    m_disconnection_timer.setSingleShot( true );
+    m_disconnection_timer.setInterval( k_disconnection_timeout_ms );
+    connect( &m_disconnection_timer, &QTimer::timeout, this, [this]() {
+        m_web_sockets->binary()->abort();
+        m_web_sockets->text()->abort();
+        ui->connectPushButton->setEnabled( true );
+        const QString message = "The server disconnection timed out.";
+        emit updateStatusBarMessage( message );
+        emit serverDisconnectionFinished( "disconnection_timeout", message );
+    } );
 #if QT_VERSION >= QT_VERSION_CHECK( 6, 5, 0 )
     const auto socketError = &QWebSocket::errorOccurred;
 #else
@@ -255,6 +266,9 @@ void Communication::webSocketConnected()
 
 void Communication::webSocketDisconnected()
 {
+    const bool disconnecting = m_disconnection_timer.isActive();
+    if( disconnecting && !m_web_sockets->isDisconnected() ) return;
+
     scheduleConnectionFailure( "A server WebSocket disconnected during connection." );
     if( !m_web_sockets->isConnected() )
     {
@@ -287,6 +301,12 @@ void Communication::webSocketDisconnected()
         ui->IDLineEdit->clear();
         ui->isOperatorLineEdit->clear();
         ui->textBrowser->clear();
+    }
+
+    if( disconnecting )
+    {
+        m_disconnection_timer.stop();
+        emit serverDisconnectionFinished( {}, {} );
     }
 }
 
@@ -596,6 +616,12 @@ void Communication::onConnectClicked()
 // 結果は serverConnectionFinished で通知する。
 void Communication::connectToServer( const QString& ipAddress )
 {
+    if( m_disconnection_timer.isActive() )
+    {
+        emit serverConnectionFinished( false, "disconnection_in_progress", "A server disconnection is in progress." );
+        return;
+    }
+
     if( m_connection_timer.isActive() )
     {
         emit serverConnectionFinished( false, "connection_in_progress", "A server connection is already in progress." );
@@ -702,21 +728,33 @@ void Communication::finishServerConnection( bool connected, const QString& messa
 
 void Communication::onDisconnectClicked()
 {
+    disconnectFromServer();
+}
+
+// 接続試行を取り消すか両ソケットを閉じ、切断結果を通知する。
+// すでに切断処理中の場合も同じ完了通知を使う。
+void Communication::disconnectFromServer()
+{
+    if( m_disconnection_timer.isActive() ) return;
+
     if( m_connection_timer.isActive() )
     {
         finishServerConnection( false, "The server connection was canceled." );
-        return;
     }
 
-    if( !m_web_sockets->isConnected() )
+    if( m_web_sockets->isDisconnected() )
     {
-        emit updateStatusBarMessage( k_not_connected_text );
+        emit serverDisconnectionFinished( {}, {} );
         return;
     }
 
     m_user_uuid.clear();
+    ui->connectPushButton->setEnabled( false );
+    ui->disconnectPushButton->setEnabled( false );
+    m_disconnection_timer.start();
     emit updateStatusBarMessage( "Disconnect." );
     m_web_sockets->closeAll();
+    if( m_disconnection_timer.isActive() && m_web_sockets->isDisconnected() ) webSocketDisconnected();
 }
 
 void Communication::onModeClicked()

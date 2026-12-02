@@ -252,6 +252,8 @@ void MainWindow::initializeMCP()
              &MainWindow::handleMCPCommand, Qt::QueuedConnection );
     connect( m_communication, &Communication::serverConnectionFinished, this,
              &MainWindow::onMCPServerConnectionFinished );
+    connect( m_communication, &Communication::serverDisconnectionFinished, this,
+             &MainWindow::onMCPServerDisconnectionFinished );
     connect( QCoreApplication::instance(), &QCoreApplication::aboutToQuit,
              this, &MainWindow::stopMCP );
     m_mcp_thread->start();
@@ -266,6 +268,7 @@ const QHash<QString, MainWindow::MCPCommandHandler>& MainWindow::mcpCommandHandl
         { QString::fromUtf8( Protocol::Events::McpGetState ), &MainWindow::handleMCPGetState },
         { QString::fromUtf8( Protocol::Events::McpGetScreenshot ), &MainWindow::handleMCPGetScreenshot },
         { QString::fromUtf8( Protocol::Events::McpConnect ), &MainWindow::handleMCPConnect },
+        { QString::fromUtf8( Protocol::Events::McpDisconnect ), &MainWindow::handleMCPDisconnect },
         { QString::fromUtf8( Protocol::Events::McpSetRepetitionLevel ), &MainWindow::handleMCPSetRepetitionLevel }
     };
     return handlers;
@@ -359,6 +362,28 @@ void MainWindow::onMCPServerConnectionFinished( bool connected, const QString& c
     }
     emit mcpCommandCompleted( requestId, result, code, code.isEmpty() ? QString{} : message, {} );
 }
+
+// 切断結果を通知で受け取るため、元の MCP 要求 ID を保持して切断を開始する。
+MainWindow::MCPCommandResult MainWindow::handleMCPDisconnect( const QString& requestId, const QJsonObject& )
+{
+    m_mcp_disconnection_request_id = requestId;
+    m_communication->disconnectFromServer();
+    MCPCommandResult response;
+    response.deferred = true;
+    return response;
+}
+
+// 切断完了またはエラーを元の MCP 要求 ID とともにワーカーへ返す。
+void MainWindow::onMCPServerDisconnectionFinished( const QString& code, const QString& message )
+{
+    if( !m_mcp_worker || m_mcp_disconnection_request_id.isEmpty() ) return;
+
+    const QString requestId = m_mcp_disconnection_request_id;
+    m_mcp_disconnection_request_id.clear();
+    QVariantMap result;
+    if( code.isEmpty() ) result.insert( QString::fromUtf8( Protocol::Key::McpDisconnected ), true );
+    emit mcpCommandCompleted( requestId, result, code, message, {} );
+}
 #endif
 
 void MainWindow::stopMCP()
@@ -374,6 +399,7 @@ void MainWindow::stopMCP()
     m_mcp_worker = nullptr;
 #ifndef OPENXR_SCREEN
     m_mcp_connection_request_id.clear();
+    m_mcp_disconnection_request_id.clear();
 #endif
 }
 

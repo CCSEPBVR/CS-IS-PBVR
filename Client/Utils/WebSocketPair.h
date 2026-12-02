@@ -42,6 +42,13 @@ public:
         return isSocketConnected( m_binary_socket ) && isSocketConnected( m_text_socket );
     }
 
+    // バイナリ用とテキスト用の両ソケットが未接続なら true を返す。
+    bool isDisconnected() const
+    {
+        return m_binary_socket->state() == QAbstractSocket::UnconnectedState &&
+               m_text_socket->state() == QAbstractSocket::UnconnectedState;
+    }
+
     void closeAll()
     {
         if( m_binary_socket ) m_binary_socket->close();
