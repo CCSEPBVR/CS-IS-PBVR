@@ -10,11 +10,11 @@ from typing_extensions import NotRequired, TypedDict
 from transport import FileTransport
 
 
-TimeStepButton = Literal["first", "previous", "reverse", "play", "next", "last", "keepLast", "jump", "loop"]
+PlayBackControlToolBarButton = Literal["first", "previous", "reverse", "play", "next", "last", "keepLast", "jump", "loop"]
 
 
-class ControlTimeStepResult(TypedDict):
-    button: TimeStepButton
+class OperatePlayBackControlToolBarResult(TypedDict):
+    button: PlayBackControlToolBarButton
     time_step: NotRequired[int]
     checked: NotRequired[bool]
 
@@ -23,9 +23,11 @@ def register_tools(mcp: FastMCP, transport: FileTransport) -> None:
     """mcp にタイムステップ操作を登録し、transport で GUI に要求を送る。"""
 
     @mcp.tool()
-    async def control_time_step(button: TimeStepButton) -> Annotated[CallToolResult, ControlTimeStepResult]:
+    async def operate_play_back_control_tool_bar(
+        button: PlayBackControlToolBarButton,
+    ) -> Annotated[CallToolResult, OperatePlayBackControlToolBarResult]:
         """
-        処理内容：Time Step Control Tool Bar に対応する GUI ボタンを押す。
+        処理内容：再生コントロールツールバーで指定された GUI ボタンを押す。
         LLM向け説明：
           first / last は Min 欄で選べる最小値 / Max 欄で選べる最大値を表示する。
           previous / next は Next Time Step を基準に 1 ステップ戻る / 進む。
@@ -46,7 +48,7 @@ def register_tools(mcp: FastMCP, transport: FileTransport) -> None:
         完了条件(同期)：モード切り替えは適用後の checked を返す。単発操作は要求したデータの適用後に time_step を返す。
         R/W(副作用)：W
         """
-        response = await transport.request("ControlTimeStep", arguments={"Button": button})
+        response = await transport.request("OperatePlayBackControlToolBar", arguments={"Button": button})
         if not response["ok"]:
             error = response["error"]
             raise RuntimeError(f"{error['code']}: {error['message']}")
@@ -55,7 +57,7 @@ def register_tools(mcp: FastMCP, transport: FileTransport) -> None:
         if payload.get("Button") != button:
             raise RuntimeError("Invalid PBVR time step control response")
 
-        result: ControlTimeStepResult = {"button": button}
+        result: OperatePlayBackControlToolBarResult = {"button": button}
         if button in ("reverse", "play", "keepLast", "loop"):
             checked = payload.get("Checked")
             if not isinstance(checked, bool):

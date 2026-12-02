@@ -31,8 +31,8 @@ UTF-8（BOMなし）JSON Linesで、LFまでが1レコードです。CRLFもJSON
 |---|---|
 | version | 数値1（Pythonは整数1を送信、PBVRは数値として1との一致を確認） |
 | request_id | 空でない文字列。PythonはUUID v4。照合にはこのIDだけを使う |
-| Command | 文字列。`GetState`、`GetScreenshot`、`SetRepetitionLevel`、`ControlTimeStep`、`Connect`、`Initialize`、`Disconnect` のいずれか |
-| Arguments | `GetState`では省略可。`GetScreenshot`と`Disconnect`では省略するか空のオブジェクトを指定。`SetRepetitionLevel`ではリピートレベルを含むオブジェクト（例 `{"RepetitionLevel":8}`）。`ControlTimeStep`では `Button` が必須。`Connect`と`Initialize`では省略可。指定方法は下記を参照 |
+| Command | 文字列。`GetState`、`GetScreenshot`、`SetRepetitionLevel`、`OperatePlayBackControlToolBar`、`Connect`、`Initialize`、`Disconnect` のいずれか |
+| Arguments | `GetState`では省略可。`GetScreenshot`と`Disconnect`では省略するか空のオブジェクトを指定。`SetRepetitionLevel`ではリピートレベルを含むオブジェクト（例 `{"RepetitionLevel":8}`）。`OperatePlayBackControlToolBar`では `Button` が必須。`Connect`と`Initialize`では省略可。指定方法は下記を参照 |
 | session_id | PBVRのMCPWorker生成ごとに一意なUUID文字列（通常PBVR起動1回に1つ） |
 | ok | boolean |
 | result / error | 成功時result object、失敗時error objectのいずれか |
@@ -106,13 +106,13 @@ MCPの`content`に`type: "image"`、`mimeType: "image/png"`の要素を1件返�
 
 PBVRの失敗応答は、エラーコードとメッセージを含むMCPツールエラーとして返ります。
 
-## `ControlTimeStep`
+## `OperatePlayBackControlToolBar`
 
 ```json
-{"version":1,"request_id":"154f29bd-e0a8-4046-9e73-455c9999d1e8","Command":"ControlTimeStep","Arguments":{"Button":"jump"}}
+{"version":1,"request_id":"154f29bd-e0a8-4046-9e73-455c9999d1e8","Command":"OperatePlayBackControlToolBar","Arguments":{"Button":"jump"}}
 ```
 
-MCP ツール `control_time_step` は公開引数 `button` を `Arguments.Button` に変換し、現行 GUI のボタン操作を実行します。
+MCP ツール `operate_play_back_control_tool_bar` は公開引数 `button` を `Arguments.Button` に変換し、現行 GUI のボタン操作を実行します。
 
 | `Button` | 完了条件 | ファイル応答の `result` 例 | MCP 応答例 |
 |---|---|---|---|

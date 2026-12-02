@@ -259,16 +259,16 @@ void MainWindow::initializeMCP()
              &MainWindow::onMCPInitializationFinished );
     connect( m_time_step_control_tool_bar, &TimeStepControlToolBar::dataRequestCompleted, this,
              [this]( int timeStep ) {
-                 finishMCPTimeStepControl( { { QString::fromUtf8( Protocol::Key::TimeStep ), timeStep } } );
+                 finishMCPPlayBackControlToolBarOperation( { { QString::fromUtf8( Protocol::Key::TimeStep ), timeStep } } );
              } );
     connect( m_object_editor, &ObjectEditor::dataRequestDiscarded, this, [this]() {
-        finishMCPTimeStepControl( {}, "data_request_discarded", "The time step data request was discarded." );
+        finishMCPPlayBackControlToolBarOperation( {}, "data_request_discarded", "The time step data request was discarded." );
     } );
-    m_mcp_time_step_timer.setSingleShot( true );
+    m_mcp_play_back_control_timer.setSingleShot( true );
     // Python 側の既定の応答期限より先に、GUI 側の待機を終了する。
-    m_mcp_time_step_timer.setInterval( 110000 );
-    connect( &m_mcp_time_step_timer, &QTimer::timeout, this, [this]() {
-        finishMCPTimeStepControl( {}, "time_step_timeout", "Timed out waiting for the requested time step to be applied." );
+    m_mcp_play_back_control_timer.setInterval( 110000 );
+    connect( &m_mcp_play_back_control_timer, &QTimer::timeout, this, [this]() {
+        finishMCPPlayBackControlToolBarOperation( {}, "time_step_timeout", "Timed out waiting for the requested time step to be applied." );
     } );
     connect( QCoreApplication::instance(), &QCoreApplication::aboutToQuit,
              this, &MainWindow::stopMCP );
@@ -287,7 +287,7 @@ const QHash<QString, MainWindow::MCPCommandHandler>& MainWindow::mcpCommandHandl
         { QString::fromUtf8( Protocol::Events::Initialize ), &MainWindow::handleMCPInitialize },
         { QString::fromUtf8( Protocol::Events::McpDisconnect ), &MainWindow::handleMCPDisconnect },
         { QString::fromUtf8( Protocol::Events::McpSetRepetitionLevel ), &MainWindow::handleMCPSetRepetitionLevel },
-        { QString::fromUtf8( Protocol::Events::McpControlTimeStep ), &MainWindow::handleMCPControlTimeStep }
+        { QString::fromUtf8( Protocol::Events::McpOperatePlayBackControlToolBar ), &MainWindow::handleMCPOperatePlayBackControlToolBar }
     };
     return handlers;
 }
@@ -349,7 +349,7 @@ MainWindow::MCPCommandResult MainWindow::handleMCPSetRepetitionLevel( const QStr
 }
 
 // 指定された GUI ボタンを押し、切り替え結果を返すか、単発操作のデータ適用を待つ。
-MainWindow::MCPCommandResult MainWindow::handleMCPControlTimeStep( const QString& requestId, const QJsonObject& arguments )
+MainWindow::MCPCommandResult MainWindow::handleMCPOperatePlayBackControlToolBar( const QString& requestId, const QJsonObject& arguments )
 {
     const auto buttonKey = QString::fromUtf8( Protocol::Key::McpButton );
     const auto name = arguments.value( buttonKey ).toString();
@@ -374,9 +374,9 @@ MainWindow::MCPCommandResult MainWindow::handleMCPControlTimeStep( const QString
     }
 
     // 先行するデータ要求がない状態で待機を登録し、クリック中の破棄通知も受け取る。
-    m_mcp_time_step_request_id = requestId;
-    m_mcp_time_step_button = name;
-    m_mcp_time_step_timer.start();
+    m_mcp_play_back_control_request_id = requestId;
+    m_mcp_play_back_control_button = name;
+    m_mcp_play_back_control_timer.start();
     button->click();
 
     MCPCommandResult response;
@@ -385,18 +385,18 @@ MainWindow::MCPCommandResult MainWindow::handleMCPControlTimeStep( const QString
 }
 
 // 待機中の単発操作に、適用済みステップまたはエラーを一度だけ返す。
-void MainWindow::finishMCPTimeStepControl( QVariantMap result, const QString& code, const QString& message )
+void MainWindow::finishMCPPlayBackControlToolBarOperation( QVariantMap result, const QString& code, const QString& message )
 {
-    if( !m_mcp_worker || m_mcp_time_step_request_id.isEmpty() ) return;
+    if( !m_mcp_worker || m_mcp_play_back_control_request_id.isEmpty() ) return;
 
-    m_mcp_time_step_timer.stop();
-    const auto requestId = m_mcp_time_step_request_id;
-    m_mcp_time_step_request_id.clear();
+    m_mcp_play_back_control_timer.stop();
+    const auto requestId = m_mcp_play_back_control_request_id;
+    m_mcp_play_back_control_request_id.clear();
     if( code.isEmpty() )
     {
-        result.insert( QString::fromUtf8( Protocol::Key::McpButton ), m_mcp_time_step_button );
+        result.insert( QString::fromUtf8( Protocol::Key::McpButton ), m_mcp_play_back_control_button );
     }
-    m_mcp_time_step_button.clear();
+    m_mcp_play_back_control_button.clear();
     emit mcpCommandCompleted( requestId, result, code, message, {} );
 }
 
@@ -541,9 +541,9 @@ void MainWindow::stopMCP()
 #ifndef OPENXR_SCREEN
     m_mcp_connection_request_id.clear();
     m_mcp_disconnection_request_id.clear();
-    m_mcp_time_step_timer.stop();
-    m_mcp_time_step_request_id.clear();
-    m_mcp_time_step_button.clear();
+    m_mcp_play_back_control_timer.stop();
+    m_mcp_play_back_control_request_id.clear();
+    m_mcp_play_back_control_button.clear();
 #endif
 }
 

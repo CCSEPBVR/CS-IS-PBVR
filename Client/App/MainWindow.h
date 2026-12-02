@@ -174,8 +174,8 @@ private:
     MCPCommandResult handleMCPGetState( const QString&, const QJsonObject& );
     MCPCommandResult handleMCPGetScreenshot( const QString&, const QJsonObject& );
     MCPCommandResult handleMCPSetRepetitionLevel( const QString&, const QJsonObject& arguments );
-    MCPCommandResult handleMCPControlTimeStep( const QString& requestId, const QJsonObject& arguments );
-    void finishMCPTimeStepControl( QVariantMap result, const QString& code = {}, const QString& message = {} );
+    MCPCommandResult handleMCPOperatePlayBackControlToolBar( const QString& requestId, const QJsonObject& arguments );
+    void finishMCPPlayBackControlToolBarOperation( QVariantMap result, const QString& code = {}, const QString& message = {} );
     MCPCommandResult handleMCPConnect( const QString& requestId, const QJsonObject& arguments );
     void onMCPServerConnectionFinished( bool connected, const QString& code, const QString& message );
     MCPCommandResult handleMCPInitialize( const QString& requestId, const QJsonObject& arguments );
@@ -185,9 +185,9 @@ private:
     void onMCPServerDisconnectionFinished( const QString& code, const QString& message );
     QString m_mcp_connection_request_id;
     QString m_mcp_disconnection_request_id;
-    QString m_mcp_time_step_request_id;
-    QString m_mcp_time_step_button;
-    QTimer m_mcp_time_step_timer;
+    QString m_mcp_play_back_control_request_id;
+    QString m_mcp_play_back_control_button;
+    QTimer m_mcp_play_back_control_timer;
 #endif
 
     void initializeShaderAndFonts();
