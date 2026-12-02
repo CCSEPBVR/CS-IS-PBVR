@@ -73,6 +73,14 @@ Communication::Communication( kvs::qt::jaea::Screen* screen, WebSocketPair* webS
         emit updateStatusBarMessage( message );
         emit serverDisconnectionFinished( "disconnection_timeout", message );
     } );
+    m_mcp_initialization_timer.setSingleShot( true );
+    m_mcp_initialization_timer.setTimerType( Qt::PreciseTimer );
+    m_mcp_initialization_timer.setInterval( k_mcp_initialization_timeout_ms );
+    connect( &m_mcp_initialization_timer, &QTimer::timeout, this, [this]() {
+        // 遅れて届く結果を処理できるよう、要求は応答または切断まで保持する。
+        emit mcpInitializationFinished( m_mcp_initialize_request_id, {}, "initialization_timeout",
+            "No initialization response arrived in time. The server may still be processing the request." );
+    } );
 #if QT_VERSION >= QT_VERSION_CHECK( 6, 5, 0 )
     const auto socketError = &QWebSocket::errorOccurred;
 #else
@@ -274,6 +282,8 @@ void Communication::webSocketDisconnected()
     {
         if ( m_netcdf_auxiliary_dialog ) m_netcdf_auxiliary_dialog->close();
         m_pending_initialize = QJsonObject{};
+        m_initialized = false;
+        finishMCPInitialization( {}, "server_disconnected", "The server disconnected during initialization." );
         *m_viz_mode = Viz::Mode::Local;
         m_user_id = -1;
         m_is_operator = true;
@@ -293,6 +303,7 @@ void Communication::webSocketDisconnected()
         ui->volumeDataFilePathPushButton      ->setEnabled( true );
         ui->transferFunctionFilePathLineEdit  ->setEnabled( true );
         ui->transferFunctionFilePathPushButton->setEnabled( true );
+        ui->settingApplyPushButton           ->setEnabled( true );
 
         ui->addressLineEdit                   ->setEnabled( true );
         ui->connectPushButton                 ->setEnabled( !m_connection_timer.isActive() );
@@ -345,7 +356,7 @@ void Communication::receiveID( const QJsonObject& payload )
 
 void Communication::receiveOperator( const QJsonObject& payload )
 {
-    const auto kVizMode    = QString::fromUtf8( "VizMode" );
+    const auto kVizMode    = QString::fromUtf8( Protocol::Key::VizMode );
     const auto kUserID     = QString::fromUtf8( Protocol::Key::UserID );
     const auto kIsOperator = QString::fromUtf8( Protocol::Key::IsOperator );
 
@@ -798,7 +809,7 @@ void Communication::onTransferFunctionFilePathClicked()
 
 void Communication::onSettingsApplyClicked()
 {
-    if( m_web_sockets->isConnected() )
+    if( m_web_sockets->isConnected() && !m_initialized && m_pending_initialize.isEmpty() )
     {
         // NOTE:モードが選択されていない場合は警告
         if( !ui->localVizRadioButton             ->isChecked() &&
@@ -813,43 +824,103 @@ void Communication::onSettingsApplyClicked()
         else if( ui->remoteVizClientServerRadioButton->isChecked() ) *m_viz_mode = Viz::Mode::RemoteClientAndServer;
         else if( ui->remoteVizInsituRadioButton->isChecked() )       *m_viz_mode = Viz::Mode::RemoteInSitu;
 
-        SamplingType samplingType;
-        if( ui->uniformRadioButton->isChecked() )         samplingType = SamplingType::Uniform;
-        else if( ui->metropolisRadioButton->isChecked() ) samplingType = SamplingType::Metropolis;
-        else if( ui->rejectionRadioButton->isChecked() )  samplingType = SamplingType::Rejection;
-
-        QString pointObjectUUID = QUuid::createUuid().toString( QUuid::WithoutBraces );
-        QString glyphObjectUUID = QUuid::createUuid().toString( QUuid::WithoutBraces );
-
-        const bool is_client_server_mode = ui->localVizRadioButton->isChecked() || ui->remoteVizClientServerRadioButton->isChecked();
-
-        const ObjectInfoExtractor::Format pointObjectFormat =
-            is_client_server_mode ?
-                ObjectInfoExtractor::Format::ClientServerPointObject :
-                ObjectInfoExtractor::Format::InsituServerPointObject;
-
-        const ObjectInfoExtractor::Format glyphObjectFormat = ObjectInfoExtractor::Format::ServerGlyphObject;
-
-        QJsonArray uuidArray;
-        uuidArray.append( pointObjectUUID );
-        uuidArray.append( glyphObjectUUID );
-
-        QJsonArray formatArray;
-        formatArray.append( pointObjectFormat );
-        formatArray.append( glyphObjectFormat );
-
-        m_pending_initialize = QJsonObject{
-                           { QString::fromUtf8( Protocol::Key::Event)                    , QString::fromUtf8(Protocol::Events::Initialize) },
-                           { "VizMode"                                                   , static_cast<int>( *m_viz_mode ) },
-                           { "SamplingType"                                              , static_cast<int>( samplingType ) },
-                           { QString::fromUtf8( Protocol::Key::VolumeDataFilePath )      , ui->volumeDataFilePathLineEdit->text() },
-                           { QString::fromUtf8( Protocol::Key::TransferFunctionFilePath ), ui->transferFunctionFilePathLineEdit->text() },
-                           { QString::fromUtf8( Protocol::Key::UUID )                    , uuidArray },
-                           { QString::fromUtf8( Protocol::Key::Format )                  , formatArray },
-                           { QString::fromUtf8( Protocol::Key::RequestId )               , QUuid::createUuid().toString( QUuid::WithoutBraces ) },
-                           };
-        sendPendingInitialize();
+        startInitialize( *m_viz_mode, selectedSamplingType(), ui->volumeDataFilePathLineEdit->text(),
+                         ui->transferFunctionFilePathLineEdit->text() );
     }
+}
+
+// 画面で選択されたサンプリングタイプを返す。未選択の場合は Uniform を返す。
+Communication::SamplingType Communication::selectedSamplingType() const
+{
+    if( ui->metropolisRadioButton->isChecked() ) return SamplingType::Metropolis;
+    if( ui->rejectionRadioButton->isChecked() ) return SamplingType::Rejection;
+    return SamplingType::Uniform;
+}
+
+// 接続状態を確認し、省略された設定を画面から補って MCP の初回導通を開始する。
+// requestedVolumePath と requestedTransferFunctionPath は、空文字列で引数の省略を表す。
+void Communication::initializeFromMCP( const QString& requestId, std::optional<Viz::Mode> requestedMode,
+                                       std::optional<SamplingType> requestedSamplingType,
+                                       const QString& requestedVolumePath, const QString& requestedTransferFunctionPath )
+{
+    if( !m_web_sockets->isConnected() || m_connection_timer.isActive() || m_disconnection_timer.isActive() )
+    {
+        emit mcpInitializationFinished( requestId, {}, "not_connected", "Connect to the PBVR server before initializing." );
+        return;
+    }
+    if( m_initialized )
+    {
+        emit mcpInitializationFinished( requestId, {}, "already_initialized", "This connection is already initialized." );
+        return;
+    }
+    if( !m_pending_initialize.isEmpty() )
+    {
+        emit mcpInitializationFinished( requestId, {}, "initialization_in_progress", "Initialization is already in progress." );
+        return;
+    }
+
+    const QString volumePath = requestedVolumePath.isEmpty() ?
+        ui->volumeDataFilePathLineEdit->text() : requestedVolumePath;
+    if( volumePath.trimmed().isEmpty() )
+    {
+        emit mcpInitializationFinished( requestId, {}, "invalid_arguments",
+            "Specify volume_data_file_path or set the volume data file path in the Communication panel." );
+        return;
+    }
+
+    const auto mode = requestedMode.value_or( ui->remoteVizInsituRadioButton->isChecked() ?
+        Viz::Mode::RemoteInSitu : Viz::Mode::RemoteClientAndServer );
+    const auto samplingType = requestedSamplingType.value_or( selectedSamplingType() );
+    QString transferFunctionPath = requestedTransferFunctionPath.isEmpty() ?
+        ui->transferFunctionFilePathLineEdit->text() : requestedTransferFunctionPath;
+    if( transferFunctionPath.trimmed().isEmpty() ) transferFunctionPath.clear();
+
+    ui->remoteVizClientServerRadioButton->setChecked( mode == Viz::Mode::RemoteClientAndServer );
+    ui->remoteVizInsituRadioButton->setChecked( mode == Viz::Mode::RemoteInSitu );
+    ui->uniformRadioButton->setChecked( samplingType == SamplingType::Uniform );
+    ui->metropolisRadioButton->setChecked( samplingType == SamplingType::Metropolis );
+    ui->rejectionRadioButton->setChecked( samplingType == SamplingType::Rejection );
+    ui->volumeDataFilePathLineEdit->setText( volumePath );
+    ui->transferFunctionFilePathLineEdit->setText( transferFunctionPath );
+
+    m_mcp_initialize_request_id = requestId;
+    m_mcp_initialization_timer.start();
+    startInitialize( mode, samplingType, volumePath, transferFunctionPath );
+}
+
+// 指定された導通設定と、新規オブジェクトおよび応答照合用の UUID をサーバへ送る。
+void Communication::startInitialize( Viz::Mode mode, SamplingType samplingType,
+                                     const QString& volumePath, const QString& transferFunctionPath )
+{
+    const auto pointObjectFormat = mode == Viz::Mode::RemoteInSitu ?
+        ObjectInfoExtractor::Format::InsituServerPointObject :
+        ObjectInfoExtractor::Format::ClientServerPointObject;
+    const QJsonArray uuids{ QUuid::createUuid().toString( QUuid::WithoutBraces ),
+                            QUuid::createUuid().toString( QUuid::WithoutBraces ) };
+    const QJsonArray formats{ pointObjectFormat, ObjectInfoExtractor::Format::ServerGlyphObject };
+    m_pending_initialize = QJsonObject{
+        { QString::fromUtf8( Protocol::Key::Event ), QString::fromUtf8( Protocol::Events::Initialize ) },
+        { QString::fromUtf8( Protocol::Key::VizMode ), static_cast<int>( mode ) },
+        { QString::fromUtf8( Protocol::Key::SamplingType ), static_cast<int>( samplingType ) },
+        { QString::fromUtf8( Protocol::Key::VolumeDataFilePath ), volumePath },
+        { QString::fromUtf8( Protocol::Key::TransferFunctionFilePath ), transferFunctionPath },
+        { QString::fromUtf8( Protocol::Key::UUID ), uuids },
+        { QString::fromUtf8( Protocol::Key::Format ), formats },
+        { QString::fromUtf8( Protocol::Key::RequestId ), QUuid::createUuid().toString( QUuid::WithoutBraces ) }
+    };
+    setSettingsEnabled( false );
+    sendPendingInitialize();
+}
+
+// 待機中の MCP 要求に結果を通知し、タイムアウト済みの要求は通知せずに破棄する。
+void Communication::finishMCPInitialization( const QString& pointObjectUuid, const QString& code,
+                                             const QString& message )
+{
+    const QString requestId = m_mcp_initialize_request_id;
+    m_mcp_initialize_request_id.clear();
+    if( !m_mcp_initialization_timer.isActive() ) return;
+    m_mcp_initialization_timer.stop();
+    emit mcpInitializationFinished( requestId, pointObjectUuid, code, message );
 }
 
 void Communication::sendPendingInitialize()
@@ -857,7 +928,19 @@ void Communication::sendPendingInitialize()
     if ( m_pending_initialize.isEmpty() || !m_web_sockets->isConnected() ) return;
     const QString message = QString::fromUtf8(
         QJsonDocument( m_pending_initialize ).toJson( QJsonDocument::Compact ) );
-    m_web_sockets->text()->sendTextMessage( message );
+    if( m_web_sockets->text()->sendTextMessage( message ) <= 0 )
+    {
+        const QString error = "Failed to send the initialization request.";
+        if( m_netcdf_auxiliary_dialog ) m_netcdf_auxiliary_dialog->setError( error );
+        else
+        {
+            m_pending_initialize = QJsonObject{};
+            setSettingsEnabled( !m_initialized );
+        }
+        emit updateStatusBarMessage( error );
+        finishMCPInitialization( {}, "initialization_send_failed", error );
+        return;
+    }
     emit textMessageSent( message );
 }
 
@@ -873,6 +956,7 @@ void Communication::setSettingsEnabled( bool enabled )
     ui->volumeDataFilePathPushButton->setEnabled( enabled );
     ui->transferFunctionFilePathLineEdit->setEnabled( enabled );
     ui->transferFunctionFilePathPushButton->setEnabled( enabled );
+    ui->settingApplyPushButton->setEnabled( enabled && !m_initialized );
     ui->addressLineEdit->setEnabled( enabled );
     ui->connectPushButton->setEnabled( enabled && !m_web_sockets->isConnected() );
     ui->disconnectPushButton->setEnabled( m_web_sockets->isConnected() );
@@ -1068,10 +1152,26 @@ void Communication::onTextWebSocketMessageReceived( const QString& receivedMessa
     else if( event == QString::fromUtf8( Protocol::Events::SharePoint ) )       receiveSharePoint( obj );
     else if( event == QString::fromUtf8( Protocol::Events::Initialize ) )
     {
+        const QString requestIdKey = QString::fromUtf8( Protocol::Key::RequestId );
+        const QString requestId = obj.value( requestIdKey ).toString();
+        const bool matchesPending = !m_pending_initialize.isEmpty() &&
+            ( requestId == m_pending_initialize.value( requestIdKey ).toString() ||
+              ( requestId.isEmpty() && m_mcp_initialize_request_id.isEmpty() ) );
+        const bool isMCPResponse = matchesPending && !m_mcp_initialize_request_id.isEmpty();
         const QString status = obj.value(
             QString::fromUtf8( Protocol::Key::Status ) ).toString();
         const QString message = obj.value(
             QString::fromUtf8( Protocol::Key::Message ) ).toString();
+        if( isMCPResponse && status != QStringLiteral( "ReadyVolume" ) )
+        {
+            m_pending_initialize = QJsonObject{};
+            setSettingsEnabled( !m_initialized );
+            const QString error = message.isEmpty() ? QStringLiteral( "The server did not initialize the volume." ) : message;
+            emit updateStatusBarMessage( error );
+            finishMCPInitialization( {}, "initialization_failed", error );
+            return;
+        }
+        if( !matchesPending && !status.isEmpty() && status != QStringLiteral( "ReadyVolume" ) ) return;
         if ( status == QStringLiteral( "NeedsCamConnectivity" ) )
         {
             showNetcdfAuxiliaryDialog(
@@ -1105,24 +1205,16 @@ void Communication::onTextWebSocketMessageReceived( const QString& receivedMessa
             return;
         }
         if ( !status.isEmpty() && status != QStringLiteral( "ReadyVolume" ) ) return;
-        if ( m_netcdf_auxiliary_dialog ) m_netcdf_auxiliary_dialog->close();
-        m_pending_initialize = QJsonObject{};
-        ui->localVizRadioButton               ->setEnabled( false );
-        ui->remoteVizClientServerRadioButton  ->setEnabled( false );
-        ui->remoteVizInsituRadioButton        ->setEnabled( false );
-
-        ui->uniformRadioButton                ->setEnabled( false );
-        ui->metropolisRadioButton             ->setEnabled( false );
-        ui->rejectionRadioButton              ->setEnabled( false );
-
-        ui->volumeDataFilePathLineEdit        ->setEnabled( false );
-        ui->volumeDataFilePathPushButton      ->setEnabled( false );
-        ui->transferFunctionFilePathLineEdit  ->setEnabled( false );
-        ui->transferFunctionFilePathPushButton->setEnabled( false );
-
-        ui->addressLineEdit                   ->setEnabled( false );
-        ui->connectPushButton                 ->setEnabled( false );
-        ui->disconnectPushButton              ->setEnabled( true );
+        QString pointObjectUuid;
+        if( matchesPending )
+        {
+            const auto uuids = m_pending_initialize.value( QString::fromUtf8( Protocol::Key::UUID ) ).toArray();
+            pointObjectUuid = uuids.at( 0 ).toString();
+            if ( m_netcdf_auxiliary_dialog ) m_netcdf_auxiliary_dialog->close();
+            m_pending_initialize = QJsonObject{};
+        }
+        m_initialized = true;
+        setSettingsEnabled( false );
 
         const QString kGlyphParameter            = QString::fromUtf8( Protocol::Key::GlyphParameter );
         const QString kPlotOverLineParameter     = QString::fromUtf8( Protocol::Key::PlotOverLineParameter );
@@ -1155,6 +1247,7 @@ void Communication::onTextWebSocketMessageReceived( const QString& receivedMessa
             repetitionLevelParameter.insert( kRepeatLevel, obj.value( kRepeatLevel ) );
             emit receiveRepetitionLevelParameter( repetitionLevelParameter );
         }
+        if( isMCPResponse ) finishMCPInitialization( pointObjectUuid, {}, {} );
     }
     else if( event == QString::fromUtf8( Protocol::Events::RequestDataAt ) )
     {

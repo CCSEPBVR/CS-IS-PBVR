@@ -5,6 +5,7 @@
 #include <QFileDialog>
 #include <QTimer>
 #include <QUrl>
+#include <optional>
 
 #include <kvs/StochasticPolygonRenderer>
 #include "Screen.h" // <kvs/qt/Screen>
@@ -40,6 +41,9 @@ public:
 
     void connectToServer( const QString& ipAddress = {} );
     void disconnectFromServer();
+    void initializeFromMCP( const QString& requestId, std::optional<Viz::Mode> requestedMode,
+                            std::optional<SamplingType> requestedSamplingType,
+                            const QString& requestedVolumePath, const QString& requestedTransferFunctionPath );
 
 signals:
     void updateStatusBarMessage( const QString& message );
@@ -48,6 +52,8 @@ signals:
     void textMessageSent( const QString& message );
     void serverConnectionFinished( bool connected, const QString& code, const QString& message );
     void serverDisconnectionFinished( const QString& code, const QString& message );
+    void mcpInitializationFinished( const QString& requestId, const QString& pointObjectUuid,
+                                    const QString& code, const QString& message );
 
     // NOTE:バイナリソケット用
     void unpack( const QByteArray& binary );
@@ -84,6 +90,7 @@ private:
     static constexpr const char* k_not_connected_text = "Not connected.";
     static constexpr int k_connection_timeout_ms = 15000;
     static constexpr int k_disconnection_timeout_ms = 15000;
+    static constexpr int k_mcp_initialization_timeout_ms = 110000;
 
     Ui::Communication *ui;
 
@@ -105,6 +112,9 @@ private:
 
     QStandardItemModel* m_share_view_list_model = nullptr;
     QJsonObject m_pending_initialize;
+    QString m_mcp_initialize_request_id;
+    QTimer m_mcp_initialization_timer;
+    bool m_initialized = false;
     NetcdfAuxiliaryFileDialog* m_netcdf_auxiliary_dialog = nullptr;
 
     void webSocketConnected();
@@ -114,6 +124,11 @@ private:
 
     void updateVizMode();
     void setSettingsEnabled( bool enabled );
+    SamplingType selectedSamplingType() const;
+    void startInitialize( Viz::Mode mode, SamplingType samplingType,
+                          const QString& volumePath, const QString& transferFunctionPath );
+    void finishMCPInitialization( const QString& pointObjectUuid, const QString& code,
+                                  const QString& message );
     void sendPendingInitialize();
     void showNetcdfAuxiliaryDialog( NetcdfAuxiliaryFileDialog::Kind kind,
                                     const QString& error = QString() );

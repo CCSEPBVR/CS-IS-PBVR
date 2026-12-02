@@ -175,6 +175,9 @@ private:
     MCPCommandResult handleMCPSetRepetitionLevel( const QString&, const QJsonObject& arguments );
     MCPCommandResult handleMCPConnect( const QString& requestId, const QJsonObject& arguments );
     void onMCPServerConnectionFinished( bool connected, const QString& code, const QString& message );
+    MCPCommandResult handleMCPInitialize( const QString& requestId, const QJsonObject& arguments );
+    void onMCPInitializationFinished( const QString& requestId, const QString& pointObjectUuid,
+                                      const QString& code, const QString& message );
     MCPCommandResult handleMCPDisconnect( const QString& requestId, const QJsonObject& );
     void onMCPServerDisconnectionFinished( const QString& code, const QString& message );
     QString m_mcp_connection_request_id;

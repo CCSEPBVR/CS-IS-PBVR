@@ -17,6 +17,13 @@ class ConnectResult(TypedDict):
     reason: NotRequired[str]
 
 
+class InitializeResult(TypedDict):
+    """Object Editor に登録された Server Point Object の確認結果と UUID。"""
+
+    server_point_object_registered: Literal[True]
+    point_object_uuid: str
+
+
 class DisconnectResult(TypedDict):
     """PBVR サーバとの切断が完了したことを示す。"""
 
@@ -24,7 +31,7 @@ class DisconnectResult(TypedDict):
 
 
 def register_tools(mcp: FastMCP, transport: FileTransport) -> None:
-    """mcp に接続・切断ツールを登録し、transport で PBVR に要求を送る。"""
+    """mcp に接続・初回導通・切断ツールを登録し、transport で PBVR に要求を送る。"""
 
     @mcp.tool()
     async def connect(
@@ -60,6 +67,51 @@ def register_tools(mcp: FastMCP, transport: FileTransport) -> None:
             content=[TextContent(type="text", text=json.dumps(result, ensure_ascii=False))],
             structuredContent=dict(result),
         )
+
+    @mcp.tool()
+    async def initialize(
+        volume_data_file_path: Annotated[
+            str,
+            Field(strict=True, min_length=1, description="サーバ側のボリュームデータファイルパス。省略時は画面の設定を使う"),
+        ] | None = None,
+        mode: Literal["CS", "IS"] | None = None,
+        sampling_type: Literal["Uniform", "Metropolis", "Rejection"] | None = None,
+        transfer_function_file_path: Annotated[
+            str,
+            Field(strict=True, min_length=1, description="サーバ側の伝達関数 JSON ファイルパス"),
+        ] | None = None,
+    ) -> InitializeResult:
+        """
+        処理内容：接続済みの PBVR サーバで初回導通を行う。
+        LLM向け説明：先にサーバへ接続する。引数ごとに、明示した値を優先し、省略時は Communication 画面の設定を使う。全引数を省略して呼び出せる。
+        mode を省略して画面が Local Viz または未選択なら CS（Remote Viz (Client & Server)）を使用する。sampling_type を省略して画面が未選択なら Uniform を使用する。
+        volume_data_file_path を省略して画面も空欄の場合は、パスを指定するか画面で設定するようユーザーに案内する。IS は粒子をシミュレーション出力から取得し、ボリュームパスを登録情報に使う。
+        transfer_function_file_path を省略して画面も空欄なら、モードに応じた既定の伝達関数を使う。同じ接続で初回導通済みの場合はエラーを返す。
+        完了条件(同期)：要求に対応する成功応答を受け取り、Object Editor に今回の Server Point Object が登録されていることと、その UUID を返す。
+        R/W(副作用)：W
+        """
+        arguments = {
+            "VizMode": mode,
+            "SamplingType": sampling_type,
+            "VolumeDataFilePath": volume_data_file_path,
+            "TransferFunctionFilePath": transfer_function_file_path,
+        }
+        response = await transport.request(
+            "Initialize", arguments={key: value for key, value in arguments.items() if value is not None}
+        )
+        if not response["ok"]:
+            error = response["error"]
+            raise RuntimeError(f"{error['code']}: {error['message']}")
+
+        result = response["result"]
+        point_object_uuid = result.get("UUID")
+        if (
+            result.get("ServerPointObjectRegistered") is not True
+            or not isinstance(point_object_uuid, str)
+            or not point_object_uuid
+        ):
+            raise RuntimeError("Invalid PBVR initialization response")
+        return {"server_point_object_registered": True, "point_object_uuid": point_object_uuid}
 
     @mcp.tool()
     async def disconnect() -> DisconnectResult:

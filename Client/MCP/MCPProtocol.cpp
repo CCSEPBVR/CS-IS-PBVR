@@ -24,11 +24,12 @@ QJsonObject MCPProtocol::parse( const QByteArray& line, QString& code, QString& 
         if( !arguments.isUndefined() && ( !arguments.isObject() || !arguments.toObject().isEmpty() ) )
         { code = "invalid_arguments"; message = command.toString() + " does not accept arguments"; }
     }
-    else if( command.toString() == QString::fromUtf8( Protocol::Events::McpConnect ) )
+    else if( command.toString() == QString::fromUtf8( Protocol::Events::McpConnect ) ||
+             command.toString() == QString::fromUtf8( Protocol::Events::Initialize ) )
     {
         const auto arguments = request.value( QString::fromUtf8( Protocol::Key::McpArguments ) );
         if( !arguments.isUndefined() && !arguments.isObject() )
-        { code = "invalid_arguments"; message = "Connect arguments must be an object"; }
+        { code = "invalid_arguments"; message = command.toString() + " arguments must be an object"; }
     }
     return request;
 }

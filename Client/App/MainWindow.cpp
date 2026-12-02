@@ -4,6 +4,7 @@
 #include <QThread>
 #include <QCoreApplication>
 #include <QSet>
+#include <optional>
 #include "../MCP/MCPWorker.h"
 #include "../MCP/MCPState.h"
 #include "../../Shared/JsonKeys.h"
@@ -254,6 +255,8 @@ void MainWindow::initializeMCP()
              &MainWindow::onMCPServerConnectionFinished );
     connect( m_communication, &Communication::serverDisconnectionFinished, this,
              &MainWindow::onMCPServerDisconnectionFinished );
+    connect( m_communication, &Communication::mcpInitializationFinished, this,
+             &MainWindow::onMCPInitializationFinished );
     connect( QCoreApplication::instance(), &QCoreApplication::aboutToQuit,
              this, &MainWindow::stopMCP );
     m_mcp_thread->start();
@@ -268,6 +271,7 @@ const QHash<QString, MainWindow::MCPCommandHandler>& MainWindow::mcpCommandHandl
         { QString::fromUtf8( Protocol::Events::McpGetState ), &MainWindow::handleMCPGetState },
         { QString::fromUtf8( Protocol::Events::McpGetScreenshot ), &MainWindow::handleMCPGetScreenshot },
         { QString::fromUtf8( Protocol::Events::McpConnect ), &MainWindow::handleMCPConnect },
+        { QString::fromUtf8( Protocol::Events::Initialize ), &MainWindow::handleMCPInitialize },
         { QString::fromUtf8( Protocol::Events::McpDisconnect ), &MainWindow::handleMCPDisconnect },
         { QString::fromUtf8( Protocol::Events::McpSetRepetitionLevel ), &MainWindow::handleMCPSetRepetitionLevel }
     };
@@ -361,6 +365,77 @@ void MainWindow::onMCPServerConnectionFinished( bool connected, const QString& c
         if( !connected ) result.insert( QString::fromUtf8( Protocol::Key::McpConnectionReason ), message );
     }
     emit mcpCommandCompleted( requestId, result, code, code.isEmpty() ? QString{} : message, {} );
+}
+
+// MCP 引数を検証し、初回導通の結果を GUI から非同期で受け取る。
+MainWindow::MCPCommandResult MainWindow::handleMCPInitialize( const QString& requestId, const QJsonObject& arguments )
+{
+    const auto modeValue = arguments.value( QString::fromUtf8( Protocol::Key::VizMode ) );
+    const auto samplingValue = arguments.value( QString::fromUtf8( Protocol::Key::SamplingType ) );
+    const auto volumePath = arguments.value( QString::fromUtf8( Protocol::Key::VolumeDataFilePath ) );
+    const auto transferFunctionPath = arguments.value( QString::fromUtf8( Protocol::Key::TransferFunctionFilePath ) );
+    if( !volumePath.isUndefined() && ( !volumePath.isString() || volumePath.toString().trimmed().isEmpty() ) )
+        return { {}, "invalid_arguments", "Specify a non-empty volume_data_file_path or omit it to use the Communication setting." };
+
+    if( !transferFunctionPath.isUndefined() &&
+        ( !transferFunctionPath.isString() || transferFunctionPath.toString().trimmed().isEmpty() ) )
+        return { {}, "invalid_arguments", "Specify a non-empty transfer_function_file_path or omit it." };
+
+    const int knownArguments = !volumePath.isUndefined() + !modeValue.isUndefined() + !samplingValue.isUndefined() +
+                               !transferFunctionPath.isUndefined();
+    if( arguments.size() != knownArguments )
+        return { {}, "invalid_arguments", "Initialize received an unknown argument." };
+
+    std::optional<Viz::Mode> mode;
+    if( modeValue.toString() == QStringLiteral( "IS" ) ) mode = Viz::Mode::RemoteInSitu;
+    else if( modeValue.toString() == QStringLiteral( "CS" ) ) mode = Viz::Mode::RemoteClientAndServer;
+    else if( !modeValue.isUndefined() )
+        return { {}, "invalid_arguments", "mode must be CS or IS." };
+
+    std::optional<Communication::SamplingType> sampling;
+    if( samplingValue.toString() == QStringLiteral( "Metropolis" ) ) sampling = Communication::SamplingType::Metropolis;
+    else if( samplingValue.toString() == QStringLiteral( "Rejection" ) ) sampling = Communication::SamplingType::Rejection;
+    else if( samplingValue.toString() == QStringLiteral( "Uniform" ) ) sampling = Communication::SamplingType::Uniform;
+    else if( !samplingValue.isUndefined() )
+        return { {}, "invalid_arguments", "sampling_type must be Uniform, Metropolis, or Rejection." };
+
+    m_communication->initializeFromMCP( requestId, mode, sampling, volumePath.toString(),
+                                       transferFunctionPath.toString() );
+    MCPCommandResult response;
+    response.deferred = true;
+    return response;
+}
+
+// 成功応答に対応する UUID と形式のアイテムを Object Editor で確認し、MCP 要求の結果を返す。
+void MainWindow::onMCPInitializationFinished( const QString& requestId, const QString& pointObjectUuid,
+                                              const QString& code, const QString& message )
+{
+    if( !m_mcp_worker ) return;
+    if( !code.isEmpty() )
+    {
+        emit mcpCommandCompleted( requestId, {}, code, message, {} );
+        return;
+    }
+
+    // サーバは同じテキスト WebSocket で登録通知を成功応答より先に送り、登録は GUI スレッドで行われる。
+    for( const auto& item : m_object_editor->mcpObjects() )
+    {
+        const auto object = item.toMap();
+        if( object.value( "uuid" ).toString() != pointObjectUuid ) continue;
+        const auto format = object.value( "format" ).toInt();
+        if( format == ObjectInfoExtractor::Format::ClientServerPointObject ||
+            format == ObjectInfoExtractor::Format::InsituServerPointObject )
+        {
+            const QVariantMap result{
+                { QString::fromUtf8( Protocol::Key::McpServerPointObjectRegistered ), true },
+                { QString::fromUtf8( Protocol::Key::UUID ), pointObjectUuid }
+            };
+            emit mcpCommandCompleted( requestId, result, {}, {}, {} );
+            return;
+        }
+    }
+    emit mcpCommandCompleted( requestId, {}, "point_object_not_registered",
+                              "The server reported success, but Object Editor has no matching Server Point Object.", {} );
 }
 
 // 切断結果を通知で受け取るため、元の MCP 要求 ID を保持して切断を開始する。

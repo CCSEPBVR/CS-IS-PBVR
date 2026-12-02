@@ -31,8 +31,8 @@ UTF-8（BOMなし）JSON Linesで、LFまでが1レコードです。CRLFもJSON
 |---|---|
 | version | 数値1（Pythonは整数1を送信、PBVRは数値として1との一致を確認） |
 | request_id | 空でない文字列。PythonはUUID v4。照合にはこのIDだけを使う |
-| Command | 文字列。`GetState`、`GetScreenshot`、`SetRepetitionLevel`、`Connect`、`Disconnect` のいずれか |
-| Arguments | `GetState`では省略可。`GetScreenshot`と`Disconnect`では省略するか空のオブジェクトを指定。`SetRepetitionLevel`ではリピートレベルを含むオブジェクト（例 `{"RepetitionLevel":8}`）。`Connect`では省略可。指定方法は下記を参照 |
+| Command | 文字列。`GetState`、`GetScreenshot`、`SetRepetitionLevel`、`Connect`、`Initialize`、`Disconnect` のいずれか |
+| Arguments | `GetState`では省略可。`GetScreenshot`と`Disconnect`では省略するか空のオブジェクトを指定。`SetRepetitionLevel`ではリピートレベルを含むオブジェクト（例 `{"RepetitionLevel":8}`）。`Connect`と`Initialize`では省略可。指定方法は下記を参照 |
 | session_id | PBVRのMCPWorker生成ごとに一意なUUID文字列（通常PBVR起動1回に1つ） |
 | ok | boolean |
 | result / error | 成功時result object、失敗時error objectのいずれか |
@@ -66,6 +66,7 @@ CancelScope内でファイル処理タスクをasyncio.shieldで待ちます。�
 通知が届く競合では送信され得ます。送信済み要求の削除・取り消し・再送はしません。
 送信済みの`set_repetition_level`は、MCPホストでのキャンセル後にもPBVRで実行されることがあります。
 送信済みの`connect`も、MCPホストでのキャンセル後に接続が確立することがあります。
+送信済みの`initialize`は、MCPホストでのキャンセル後にも初回導通が完了することがあります。
 送信済みの`disconnect`は、MCPホストでのキャンセル後にも切断が完了することがあります。
 キャンセルした要求の遅延応答も、後続要求とはrequest_idで区別します。
 
@@ -126,6 +127,35 @@ Python の `connect` は `Connected` を `connected` に、失敗時は `Reason`
 | `already_connected` | 接続済みの状態で別の接続先を指定した |
 | `connection_in_progress` | GUI で開始した接続試行が進行中 |
 | `disconnection_in_progress` | GUI で開始した切断が進行中 |
+
+## `Initialize`
+
+接続済みの PBVR サーバで初回導通を行います。`Arguments` の各キーは省略でき、明示した値が Communication 画面の設定に優先します。`Arguments` を省略するか空のオブジェクトにすると、すべての項目に省略時の動作が適用されます。
+
+| 引数 | 指定できる値 | 省略時の動作 |
+|---|---|---|
+| `VizMode` | `CS`（Remote Viz (Client & Server)）または `IS` | 画面で IS を選択していれば `IS`。画面で CS、Local Viz を選択している場合や未選択の場合は `CS` |
+| `SamplingType` | `Uniform`、`Metropolis`、`Rejection` | 画面の選択を使う。未選択の場合は `Uniform` |
+| `VolumeDataFilePath` | CS ではサーバ側で読み込むファイルのパス。IS では Object Editor に登録するデータのパス。粒子はシミュレーション出力から取得する | 画面のパスを使う。画面も空欄の場合は、パスを指定するか画面で設定するよう案内する |
+| `TransferFunctionFilePath` | サーバ側の伝達関数 JSON のパス | 画面のパスを使う。画面も空欄の場合は、CS では成分数に応じた伝達関数を生成し、IS では既存のシミュレーション側の設定ファイルとフォールバックを使う |
+
+パスを引数で指定する場合は、空白以外の文字を含む文字列を渡してください。
+
+要求に対応するサーバの成功応答を受け、Object Editor に今回の UUID の Server Point Object が登録されたことを確認すると、`result.ServerPointObjectRegistered:true` と `result.UUID` を返します。Python の `initialize` はそれぞれ `server_point_object_registered` と `point_object_uuid` に変換します。
+
+| エラーコード | 条件 |
+|---|---|
+| `invalid_arguments` | ボリュームデータファイルパスが引数にも画面にもない、または引数が不正 |
+| `not_connected` | 接続が完了していない、または切断処理中 |
+| `already_initialized` | この接続で初回導通済み |
+| `initialization_in_progress` | 初回導通の要求が進行中 |
+| `initialization_send_failed` | 要求を送信できなかった |
+| `initialization_failed` | サーバがエラーを返した、または追加ファイルが必要と応答した |
+| `point_object_not_registered` | サーバは成功を返したが、今回の Server Point Object が Object Editor に見つからなかった |
+| `server_disconnected` | 初回導通を待機中に接続が切れた |
+| `initialization_timeout` | GUI 側で要求送信開始から 110 秒以内に応答を受け取れなかった |
+
+タイムアウト後もサーバで処理が続く場合があります。GUI は応答または切断まで同じ接続での重複送信を防ぎます。
 
 ## `Disconnect`
 

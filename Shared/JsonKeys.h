@@ -29,6 +29,8 @@ inline constexpr std::string_view Message                   = "Message";
 inline constexpr std::string_view RequiredFileType          = "RequiredFileType";
 
 // Initialize Parameter
+inline constexpr std::string_view VizMode                   = "VizMode";
+inline constexpr std::string_view SamplingType              = "SamplingType";
 inline constexpr std::string_view TransferFunctionParameter = "TransferFunctionParameter";
 inline constexpr std::string_view EnsembleTransferFunctionParameter = "EnsembleTransferFunctionParameter";
 inline constexpr std::string_view GlyphParameter            = "GlyphParameter";
@@ -138,6 +140,7 @@ inline constexpr std::string_view McpArguments              = "Arguments";
 inline constexpr std::string_view McpIpAddress              = "IpAddress";
 inline constexpr std::string_view McpConnected              = "Connected";
 inline constexpr std::string_view McpDisconnected           = "Disconnected";
+inline constexpr std::string_view McpServerPointObjectRegistered = "ServerPointObjectRegistered";
 inline constexpr std::string_view McpConnectionReason       = "Reason";
 inline constexpr std::string_view McpRepetitionLevel        = "RepetitionLevel";
 inline constexpr std::string_view McpImageData              = "ImageData";

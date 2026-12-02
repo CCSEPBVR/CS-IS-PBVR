@@ -852,8 +852,8 @@ void Server::initialize(uWS::WebSocket<false, true, PerSocket>* ws, const nlohma
 {
     // std::cout << "[Server] initialize" << std::endl;
 
-    int VizMode = received["VizMode"];    
-    SamplingType samplingType = static_cast<SamplingType>( received.at( "SamplingType" ).get<int>() );
+    int VizMode = received[Protocol::Key::VizMode];
+    SamplingType samplingType = static_cast<SamplingType>( received.at( Protocol::Key::SamplingType ).get<int>() );
 
     const std::string request_id =
         received.value( std::string( Protocol::Key::RequestId ), std::string() );
@@ -895,7 +895,8 @@ void Server::initialize(uWS::WebSocket<false, true, PerSocket>* ws, const nlohma
     std::vector<std::string> slacModeNativeFilePaths;
 
 #ifdef EXTEND_FILE_FORMAT
-    if ( volumeDataFileExtension == ".nc" || volumeDataFileExtension == ".ncdf" )
+    if ( pointObjectFormat == ObjectInfoExtractor::Format::ClientServerPointObject &&
+         ( volumeDataFileExtension == ".nc" || volumeDataFileExtension == ".ncdf" ) )
     {
         using kvs::ExtendedFileFormat::Netcdf;
         using kvs::ExtendedFileFormat::NetcdfFileInfo;
@@ -1044,7 +1045,7 @@ void Server::initialize(uWS::WebSocket<false, true, PerSocket>* ws, const nlohma
             std::cout << "INFO:If you want to use VTK file format, please rebuild the application." << std::endl;
             std::cout << "INFO:The build structions are available on the wiki." << std::endl;
             std::cout << "URL:https://github.com/CCSEPBVR/CS-IS-PBVR/wiki" << std::endl;
-            // FIXME:ファイル拡張子が対応していないことをクライアントに伝える
+            send_initialize_status( "Unsupported", "The server does not support the volume input format." );
             return;
         }
 #endif
@@ -1108,7 +1109,8 @@ void Server::initialize(uWS::WebSocket<false, true, PerSocket>* ws, const nlohma
         {
             std::cerr << "ERROR: The transfer function file doesn't exist.(rank:" << m_mpi_rank << ")" << std::endl;
             std::cerr << "INFO: transfer function file: " << transferFunctionNativeFilePath << "(rank:" << m_mpi_rank << ")" << std::endl;
-            isFileLoadSuccess = false;
+            send_initialize_status( "Error", "The transfer function file does not exist." );
+            return;
         }
 
         if ( isFileLoadSuccess )
@@ -1227,11 +1229,15 @@ void Server::initialize(uWS::WebSocket<false, true, PerSocket>* ws, const nlohma
     }
     else if (pointObjectFormat == ObjectInfoExtractor::Format::InsituServerPointObject)
     {
-        m_server_mode = ServerMode::IS;
-        m_pot_dataset_id.clear();
-        m_pot_observation = nullptr;
-        m_pot_samples = nlohmann::json::array();
-        m_pot_state = "idle";
+        if ( !transferFunctionNativeFilePath.empty() )
+        {
+            std::error_code error;
+            if ( !std::filesystem::is_regular_file( transferFunctionNativeFilePath, error ) )
+            {
+                send_initialize_status( "Error", "The IS transfer function file is not readable." );
+                return;
+            }
+        }
 
         ParticleMonitor particleMonitor;
         particleMonitor.check();
@@ -1248,32 +1254,66 @@ void Server::initialize(uWS::WebSocket<false, true, PerSocket>* ws, const nlohma
             counter++;
         }
 
-        if ( !SetDefaultParticleParameterIS(
-            *m_particle_property,
-            *m_multi_volume_property_list
-        ) )
+        MultiVolumePropertyList candidate_multi_volume_property_list;
+        ParticleProperty candidate_particle_property = *m_particle_property;
+        // 伝達関数の読み込みと書き出しが成功するまで、共有するカメラと合成器を変更しない。
+        vismodule::Camera candidate_camera;
+        candidate_camera.setWindowSize( m_particle_property->m_camera->windowWidth(),
+                                        m_particle_property->m_camera->windowHeight() );
+        TransferFunctionSynthesizer candidate_synthesizer( *m_particle_property->m_transfunc_synthesizer );
+        candidate_particle_property.m_camera = &candidate_camera;
+        candidate_particle_property.m_transfunc_synthesizer = &candidate_synthesizer;
+        if ( !SetDefaultParticleParameterIS( candidate_particle_property, candidate_multi_volume_property_list,
+                                            transferFunctionNativeFilePath ) )
         {
             std::cerr << "ERROR:Failed to initialize IS particle parameters." << std::endl;
+            send_initialize_status( "Error", "Failed to load the IS transfer function file." );
             return;
         }
 
         switch( samplingType )
         {
         case SamplingType::Uniform:
-            m_particle_property->m_sampling_method = 'u';
+            candidate_particle_property.m_sampling_method = 'u';
             break;
         case SamplingType::Metropolis:
-            m_particle_property->m_sampling_method = 'm';
+            candidate_particle_property.m_sampling_method = 'm';
             break;
         case SamplingType::Rejection:
-            m_particle_property->m_sampling_method = 'r';
+            candidate_particle_property.m_sampling_method = 'r';
             break;
         default:
             break;
         }
 
-        ParameterFileWriter ppw;
-        ppw.writeTF2Json(*m_particle_property);
+        try
+        {
+            ParameterFileWriter ppw;
+            ppw.writeTF2Json( candidate_particle_property );
+        }
+        catch ( const std::exception& error )
+        {
+            send_initialize_status( "Error", error.what() );
+            return;
+        }
+
+        candidate_particle_property.m_camera = m_particle_property->m_camera;
+        candidate_particle_property.m_transfunc_synthesizer = m_particle_property->m_transfunc_synthesizer;
+        candidate_particle_property.m_camera->setWindowSize( candidate_camera.windowWidth(),
+                                                            candidate_camera.windowHeight() );
+        auto* synthesizer = candidate_particle_property.m_transfunc_synthesizer;
+        synthesizer->setColorFunction( candidate_synthesizer.colorFunction() );
+        synthesizer->setOpacityFunction( candidate_synthesizer.opacityFunction() );
+        synthesizer->setColorVariable( candidate_synthesizer.colorVariable() );
+        synthesizer->setOpacityVariable( candidate_synthesizer.opacityVariable() );
+
+        std::swap( *m_multi_volume_property_list, candidate_multi_volume_property_list );
+        *m_particle_property = candidate_particle_property;
+        m_server_mode = ServerMode::IS;
+        m_pot_dataset_id.clear();
+        m_pot_observation = nullptr;
+        m_pot_samples = nlohmann::json::array();
+        m_pot_state = "idle";
 
         InitialStepIS(
             m_multi_volume_property_list->m_total_start_steps,
@@ -1299,7 +1339,7 @@ void Server::initialize(uWS::WebSocket<false, true, PerSocket>* ws, const nlohma
               << "] operator :" << ws->getUserData()->state->isOperator << std::endl;
     nlohmann::json operatorMsg;
     operatorMsg[Protocol::Key::Event] = Protocol::Events::Operator;
-    operatorMsg["VizMode"] = VizMode;
+    operatorMsg[Protocol::Key::VizMode] = VizMode;
     operatorMsg[Protocol::Key::UserID] = ws->getUserData()->state->userID;
     operatorMsg[Protocol::Key::IsOperator] = ws->getUserData()->state->isOperator;
     m_u_web_sockets.publish( k_text_topic, operatorMsg.dump(), uWS::OpCode::TEXT );
