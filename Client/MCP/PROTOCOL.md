@@ -31,8 +31,8 @@ UTF-8（BOMなし）JSON Linesで、LFまでが1レコードです。CRLFもJSON
 |---|---|
 | version | 数値1（Pythonは整数1を送信、PBVRは数値として1との一致を確認） |
 | request_id | 空でない文字列。PythonはUUID v4。照合にはこのIDだけを使う |
-| Command | 文字列。`GetState`、`GetScreenshot`、`SetRepetitionLevel`、`Connect`、`Initialize`、`Disconnect` のいずれか |
-| Arguments | `GetState`では省略可。`GetScreenshot`と`Disconnect`では省略するか空のオブジェクトを指定。`SetRepetitionLevel`ではリピートレベルを含むオブジェクト（例 `{"RepetitionLevel":8}`）。`Connect`と`Initialize`では省略可。指定方法は下記を参照 |
+| Command | 文字列。`GetState`、`GetScreenshot`、`SetRepetitionLevel`、`ControlTimeStep`、`Connect`、`Initialize`、`Disconnect` のいずれか |
+| Arguments | `GetState`では省略可。`GetScreenshot`と`Disconnect`では省略するか空のオブジェクトを指定。`SetRepetitionLevel`ではリピートレベルを含むオブジェクト（例 `{"RepetitionLevel":8}`）。`ControlTimeStep`では `Button` が必須。`Connect`と`Initialize`では省略可。指定方法は下記を参照 |
 | session_id | PBVRのMCPWorker生成ごとに一意なUUID文字列（通常PBVR起動1回に1つ） |
 | ok | boolean |
 | result / error | 成功時result object、失敗時error objectのいずれか |
@@ -105,6 +105,27 @@ MCPの`content`に`type: "image"`、`mimeType: "image/png"`の要素を1件返�
 | `screenshot_too_large` | 縮小しても応答が1 MiBに収まらない |
 
 PBVRの失敗応答は、エラーコードとメッセージを含むMCPツールエラーとして返ります。
+
+## `ControlTimeStep`
+
+```json
+{"version":1,"request_id":"154f29bd-e0a8-4046-9e73-455c9999d1e8","Command":"ControlTimeStep","Arguments":{"Button":"jump"}}
+```
+
+MCP ツール `control_time_step` は公開引数 `button` を `Arguments.Button` に変換し、現行 GUI のボタン操作を実行します。
+
+| `Button` | 完了条件 | ファイル応答の `result` 例 | MCP 応答例 |
+|---|---|---|---|
+| `first`、`previous`、`next`、`last`、`jump` | その操作で要求したデータを適用した時点 | `{"Button":"jump","TimeStep":8}` | `{"button":"jump","time_step":8}` |
+| `reverse`、`play`、`keepLast`、`loop` | ボタンの切り替えを適用した時点 | `{"Button":"keepLast","Checked":true}` | `{"button":"keepLast","checked":true}` |
+
+| エラーコード | 条件 |
+|---|---|
+| `invalid_arguments` | `Button` が未指定、文字列以外、または定義外の値 |
+| `button_disabled` | 指定したボタンが GUI で無効 |
+| `data_request_in_progress` | 先行するデータ要求の処理中に単発操作を要求した |
+| `data_request_discarded` | データが存在しないなどの理由で要求が破棄された |
+| `time_step_timeout` | GUI が110秒以内に単発操作の適用を確認できなかった。データ要求は引き続き完了する場合がある |
 
 ## `Connect`
 

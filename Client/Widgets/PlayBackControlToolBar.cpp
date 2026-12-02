@@ -72,6 +72,21 @@ PlayBackControlToolBar::PlayBackControlToolBar( WebSocketPair* websockets, QWidg
 
 PlayBackControlToolBar::~PlayBackControlToolBar() {}
 
+// 操作名に対応する再生ツールバーのボタンを返す。未定義の操作名には nullptr を返す。
+QPushButton* PlayBackControlToolBar::buttonForControl( const QString& name ) const
+{
+    if( name == QStringLiteral( "first" ) ) return m_first_push_button;
+    if( name == QStringLiteral( "previous" ) ) return m_previous_push_button;
+    if( name == QStringLiteral( "reverse" ) ) return m_reverse_push_button;
+    if( name == QStringLiteral( "play" ) ) return m_play_push_button;
+    if( name == QStringLiteral( "next" ) ) return m_next_push_button;
+    if( name == QStringLiteral( "last" ) ) return m_last_push_button;
+    if( name == QStringLiteral( "keepLast" ) ) return m_keep_last_push_button;
+    if( name == QStringLiteral( "jump" ) ) return m_jump_push_button;
+    if( name == QStringLiteral( "loop" ) ) return m_loop_push_button;
+    return nullptr;
+}
+
 void PlayBackControlToolBar::reset()
 {
     // TimeStepControlToolBar::reset() と合わせて再生状態と表示を初期化する。

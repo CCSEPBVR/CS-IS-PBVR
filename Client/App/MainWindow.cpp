@@ -257,6 +257,19 @@ void MainWindow::initializeMCP()
              &MainWindow::onMCPServerDisconnectionFinished );
     connect( m_communication, &Communication::mcpInitializationFinished, this,
              &MainWindow::onMCPInitializationFinished );
+    connect( m_time_step_control_tool_bar, &TimeStepControlToolBar::dataRequestCompleted, this,
+             [this]( int timeStep ) {
+                 finishMCPTimeStepControl( { { QString::fromUtf8( Protocol::Key::TimeStep ), timeStep } } );
+             } );
+    connect( m_object_editor, &ObjectEditor::dataRequestDiscarded, this, [this]() {
+        finishMCPTimeStepControl( {}, "data_request_discarded", "The time step data request was discarded." );
+    } );
+    m_mcp_time_step_timer.setSingleShot( true );
+    // Python 側の既定の応答期限より先に、GUI 側の待機を終了する。
+    m_mcp_time_step_timer.setInterval( 110000 );
+    connect( &m_mcp_time_step_timer, &QTimer::timeout, this, [this]() {
+        finishMCPTimeStepControl( {}, "time_step_timeout", "Timed out waiting for the requested time step to be applied." );
+    } );
     connect( QCoreApplication::instance(), &QCoreApplication::aboutToQuit,
              this, &MainWindow::stopMCP );
     m_mcp_thread->start();
@@ -273,7 +286,8 @@ const QHash<QString, MainWindow::MCPCommandHandler>& MainWindow::mcpCommandHandl
         { QString::fromUtf8( Protocol::Events::McpConnect ), &MainWindow::handleMCPConnect },
         { QString::fromUtf8( Protocol::Events::Initialize ), &MainWindow::handleMCPInitialize },
         { QString::fromUtf8( Protocol::Events::McpDisconnect ), &MainWindow::handleMCPDisconnect },
-        { QString::fromUtf8( Protocol::Events::McpSetRepetitionLevel ), &MainWindow::handleMCPSetRepetitionLevel }
+        { QString::fromUtf8( Protocol::Events::McpSetRepetitionLevel ), &MainWindow::handleMCPSetRepetitionLevel },
+        { QString::fromUtf8( Protocol::Events::McpControlTimeStep ), &MainWindow::handleMCPControlTimeStep }
     };
     return handlers;
 }
@@ -332,6 +346,58 @@ MainWindow::MCPCommandResult MainWindow::handleMCPSetRepetitionLevel( const QStr
         return { {}, "invalid_arguments", "repetition_level must be an integer in the repetition control's range" };
     }
     return { {}, "permission_denied", "Repetition level control is disabled for this client" };
+}
+
+// 指定された GUI ボタンを押し、切り替え結果を返すか、単発操作のデータ適用を待つ。
+MainWindow::MCPCommandResult MainWindow::handleMCPControlTimeStep( const QString& requestId, const QJsonObject& arguments )
+{
+    const auto buttonKey = QString::fromUtf8( Protocol::Key::McpButton );
+    const auto name = arguments.value( buttonKey ).toString();
+    auto* button = m_play_back_control_tool_bar->buttonForControl( name );
+    if( !button )
+    {
+        return { {}, "invalid_arguments", "button must identify a time step control button." };
+    }
+    if( !button->isEnabled() )
+    {
+        return { {}, "button_disabled", "The requested time step control button is disabled." };
+    }
+
+    if( button->isCheckable() )
+    {
+        button->click();
+        return { { { buttonKey, name }, { QString::fromUtf8( Protocol::Key::McpChecked ), button->isChecked() } }, {}, {} };
+    }
+    if( m_time_step_control_tool_bar->isDataRequestPending() )
+    {
+        return { {}, "data_request_in_progress", "Another time step data request is still in progress." };
+    }
+
+    // 先行するデータ要求がない状態で待機を登録し、クリック中の破棄通知も受け取る。
+    m_mcp_time_step_request_id = requestId;
+    m_mcp_time_step_button = name;
+    m_mcp_time_step_timer.start();
+    button->click();
+
+    MCPCommandResult response;
+    response.deferred = true;
+    return response;
+}
+
+// 待機中の単発操作に、適用済みステップまたはエラーを一度だけ返す。
+void MainWindow::finishMCPTimeStepControl( QVariantMap result, const QString& code, const QString& message )
+{
+    if( !m_mcp_worker || m_mcp_time_step_request_id.isEmpty() ) return;
+
+    m_mcp_time_step_timer.stop();
+    const auto requestId = m_mcp_time_step_request_id;
+    m_mcp_time_step_request_id.clear();
+    if( code.isEmpty() )
+    {
+        result.insert( QString::fromUtf8( Protocol::Key::McpButton ), m_mcp_time_step_button );
+    }
+    m_mcp_time_step_button.clear();
+    emit mcpCommandCompleted( requestId, result, code, message, {} );
 }
 
 // 任意の接続先 IP を検証し、要求 ID を保持して接続結果の通知を待つ。
@@ -475,6 +541,9 @@ void MainWindow::stopMCP()
 #ifndef OPENXR_SCREEN
     m_mcp_connection_request_id.clear();
     m_mcp_disconnection_request_id.clear();
+    m_mcp_time_step_timer.stop();
+    m_mcp_time_step_request_id.clear();
+    m_mcp_time_step_button.clear();
 #endif
 }
 
