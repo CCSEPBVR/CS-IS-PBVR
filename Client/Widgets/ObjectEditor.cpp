@@ -4,7 +4,12 @@
 
 #include <QDebug>
 #include "../MCP/MCPState.h"
+#include <QDir>
+#include <QFileInfo>
+#include <QPair>
+#include <QRegularExpression>
 #include <QThread>
+#include <exception>
 
 QVariantList ObjectEditor::mcpObjects() const
 {
@@ -1329,7 +1334,7 @@ void ObjectEditor::updateSelectedObjectInfoParameter( F func )
     m_model->setData( index, QVariant::fromValue( info ), Qt::UserRole );
 }
 
-void ObjectEditor::addObjectInfoToModel( ObjectInfoExtractor::ObjectInfo& objectInfo )
+void ObjectEditor::addObjectInfoToModel( ObjectInfoExtractor::ObjectInfo& objectInfo, bool applyFocus )
 {
     // NOTE:最初に追加されるオブジェクトはフォーカス対象になる
     if( m_model->rowCount() == 0 ) objectInfo.tmpIsFocus = true;
@@ -1378,7 +1383,7 @@ void ObjectEditor::addObjectInfoToModel( ObjectInfoExtractor::ObjectInfo& object
 
     calculateTotalMinMaxTimeStep();
 
-    if( objectInfo.tmpIsFocus ) { onApply(); }
+    if( applyFocus && objectInfo.tmpIsFocus ) { onApply(); }
 }
 
 void ObjectEditor::calculateTotalMinMaxTimeStep()
@@ -1981,6 +1986,78 @@ void ObjectEditor::onOpacityDoubleSpinBoxValueChanged( double value )
                                       } );
 }
 
+// ファイルからオブジェクト情報を取得してモデルに追加し、登録できたかを返す。
+bool ObjectEditor::addLocalObjectFile( const QString& filePath, bool fromMcp )
+{
+    ObjectInfoExtractor extractor( filePath.toUtf8().constData() );
+    auto objectInfo = extractor.extractFromLocalFile( fromMcp );
+    if( !objectInfo ) return false;
+
+    objectInfo->uuid = QUuid::createUuid().toString( QUuid::WithoutBraces ).toUtf8();
+    // MCP は追加後に全行を一度だけ適用する。
+    addObjectInfoToModel( *objectInfo, !fromMcp );
+    return true;
+}
+
+// 指定ファイルの時系列を必要に応じて追加し、全行を適用してからモデルで登録状態を確認する。
+ObjectEditor::LocalObjectLoadResult ObjectEditor::loadLocalObjectAndApply( const QString& filePath )
+{
+    Q_ASSERT( QThread::currentThread() == thread() );
+    using Result = LocalObjectLoadResult;
+    if( !ui->browsePushButton->isEnabled() || !ui->applyPushButton->isEnabled() )
+        return Result::Disabled;
+    if( *m_viz_mode != Viz::Mode::Local && *m_viz_mode != Viz::Mode::LocalClientAndServer )
+        return Result::UnsupportedMode;
+
+    const QFileInfo fileInfo( filePath );
+    static const QRegularExpression seriesPattern( QStringLiteral( R"(\A([^_]+)_([0-9]{5})\z)" ) );
+    const auto match = seriesPattern.match( fileInfo.completeBaseName() );
+    if( !fileInfo.isAbsolute() || fileInfo.suffix().isEmpty() || !match.hasMatch() )
+        return Result::InvalidPath;
+
+    const auto directory = fileInfo.absoluteDir().canonicalPath();
+    if( directory.isEmpty() ) return Result::LoadFailed;
+    const auto name = match.captured( 1 );
+    const int timeStep = match.captured( 2 ).toInt();
+    const auto extension = QLatin1Char( '.' ) + fileInfo.suffix();
+    // モデルの時系列を、ディレクトリ・接頭辞・拡張子と選択した時刻で照合する。
+    const auto isRegistered = [&]()
+    {
+        for( int row = 0; row < m_model->rowCount(); ++row )
+        {
+            const auto* item = m_model->item( row, 0 );
+            if( !item ) continue;
+            const auto info = item->data( Qt::UserRole ).value<ObjectInfoExtractor::ObjectInfo>();
+            if( info.format == ObjectInfoExtractor::Unknown ||
+                info.format == ObjectInfoExtractor::ClientServerPointObject ||
+                info.format == ObjectInfoExtractor::InsituServerPointObject ||
+                info.format == ObjectInfoExtractor::ServerGlyphObject ) continue;
+            if( QString::fromUtf8( info.name ) == name &&
+                QString::fromUtf8( info.extension ) == extension &&
+                timeStep >= info.timeStep.first && timeStep <= info.timeStep.second &&
+                QDir( QString::fromUtf8( info.directory ) ).canonicalPath() == directory )
+                return true;
+        }
+        return false;
+    };
+
+    if( !fileInfo.isFile() ) return Result::LoadFailed;
+    if( !isRegistered() )
+    {
+        try
+        {
+            if( !addLocalObjectFile( fileInfo.absoluteFilePath(), true ) ) return Result::LoadFailed;
+        }
+        catch( const std::exception& )
+        {
+            return Result::LoadFailed;
+        }
+    }
+
+    if( !applyObjectChanges( true ) ) return Result::ApplyFailed;
+    return isRegistered() ? Result::Registered : Result::NotRegistered;
+}
+
 void ObjectEditor::onBrowse()
 {
     // NOTE:
@@ -2007,14 +2084,7 @@ void ObjectEditor::onBrowse()
 
         for( const QString& filePath : filePaths )
         {
-            QString uuid = QUuid::createUuid().toString( QUuid::WithoutBraces );
-            ObjectInfoExtractor oie( filePath.toUtf8().constData() );
-            if( auto objectInfoOpt = oie.extractFromLocalFile() )
-            {
-                objectInfoOpt->uuid = uuid.toUtf8();
-                addObjectInfoToModel( *objectInfoOpt );
-            }
-            else
+            if( !addLocalObjectFile( filePath ) )
             {
                 emit updateStatusBarMessage( tr( "Failed to load file: %1" ).arg( filePath ) );
             }
@@ -2140,6 +2210,12 @@ void ObjectEditor::onDelete()
 
 void ObjectEditor::onApply()
 {
+    applyObjectChanges();
+}
+
+// モデル内の編集を一括適用する。requireServerQueue が true の場合は、送信失敗時に編集内容を未適用のまま保持する。
+bool ObjectEditor::applyObjectChanges( bool requireServerQueue )
+{
     // NOTE:フォーカス対象の最小最大オブジェクト座標の計算結果格納用変数
     kvs::Vec3 resultMinObjectCoords(
         std::numeric_limits<float>::max(),
@@ -2154,6 +2230,7 @@ void ObjectEditor::onApply()
 
     // NOTE:差分送信用パッチ
     QJsonArray patchArray;
+    QList<QPair<QStandardItem*, QVariant>> updatedRows;
 
     for( int row = 0; row < m_model->rowCount(); ++row )
     {
@@ -2261,7 +2338,8 @@ void ObjectEditor::onApply()
         }
 
         // NOTE:モデルへ反映
-        nameItem->setData( QVariant::fromValue( objectInfo ), Qt::UserRole );
+        if( requireServerQueue ) updatedRows.emplaceBack( nameItem, QVariant::fromValue( objectInfo ) );
+        else nameItem->setData( QVariant::fromValue( objectInfo ), Qt::UserRole );
 
         // NOTE:uuid以外が入っていれば送信対象
         if( patch.keys().size() > 1 )
@@ -2269,6 +2347,37 @@ void ObjectEditor::onApply()
             patchArray.append( patch );
         }
     }
+
+    // MCP では送信できた場合にのみ、未適用の編集を確定する。
+    const auto sendChanges = [&]()
+    {
+        if( ( *m_viz_mode != Viz::Mode::LocalClientAndServer &&
+              *m_viz_mode != Viz::Mode::RemoteClientAndServer &&
+              *m_viz_mode != Viz::Mode::RemoteInSitu ) || !m_web_sockets->isConnected() )
+            return true;
+
+        QJsonObject objectInfoParameter;
+        objectInfoParameter[QString::fromUtf8( Protocol::Key::Event )] = QString::fromUtf8( Protocol::Events::ObjectInfoParameter );
+
+        QJsonArray minCoords;
+        minCoords.append( resultMinObjectCoords.x() );
+        minCoords.append( resultMinObjectCoords.y() );
+        minCoords.append( resultMinObjectCoords.z() );
+
+        QJsonArray maxCoords;
+        maxCoords.append( resultMaxObjectCoords.x() );
+        maxCoords.append( resultMaxObjectCoords.y() );
+        maxCoords.append( resultMaxObjectCoords.z() );
+
+        objectInfoParameter[QString::fromUtf8( Protocol::Key::ResultMinObjectCoords )] = minCoords;
+        objectInfoParameter[QString::fromUtf8( Protocol::Key::ResultMaxObjectCoords )] = maxCoords;
+
+        if( !patchArray.isEmpty() ) objectInfoParameter[QString::fromUtf8( Protocol::Key::Objects )] = patchArray;
+
+        return m_web_sockets->text()->sendTextMessage( QJsonDocument( objectInfoParameter ).toJson( QJsonDocument::Compact ) ) > 0;
+    };
+    if( requireServerQueue && !sendChanges() ) return false;
+    for( const auto& [item, value] : updatedRows ) item->setData( value, Qt::UserRole );
 
     // NOTE:resultObjectCoordsの反映
     m_result_min_object_coords = resultMinObjectCoords;
@@ -2298,29 +2407,5 @@ void ObjectEditor::onApply()
     emit updateTranslation();
     m_screen->update();
 
-    if( ( *m_viz_mode == Viz::Mode::LocalClientAndServer  ||
-          *m_viz_mode == Viz::Mode::RemoteClientAndServer ||
-          *m_viz_mode == Viz::Mode::RemoteInSitu ) &&
-        m_web_sockets->isConnected() )
-    {
-        QJsonObject objectInfoParameter;
-        objectInfoParameter[QString::fromUtf8( Protocol::Key::Event )] = QString::fromUtf8( Protocol::Events::ObjectInfoParameter );
-
-        QJsonArray minCoords;
-        minCoords.append( m_result_min_object_coords.x() );
-        minCoords.append( m_result_min_object_coords.y() );
-        minCoords.append( m_result_min_object_coords.z() );
-
-        QJsonArray maxCoords;
-        maxCoords.append( m_result_max_object_coords.x() );
-        maxCoords.append( m_result_max_object_coords.y() );
-        maxCoords.append( m_result_max_object_coords.z() );
-
-        objectInfoParameter[QString::fromUtf8( Protocol::Key::ResultMinObjectCoords )] = minCoords;
-        objectInfoParameter[QString::fromUtf8( Protocol::Key::ResultMaxObjectCoords )] = maxCoords;
-
-        if( !patchArray.isEmpty() ) objectInfoParameter[QString::fromUtf8( Protocol::Key::Objects )] = patchArray;
-
-        m_web_sockets->text()->sendTextMessage( QJsonDocument( objectInfoParameter ).toJson( QJsonDocument::Compact ) );
-    }
+    return requireServerQueue || sendChanges();
 }

@@ -31,8 +31,8 @@ UTF-8（BOMなし）JSON Linesで、LFまでが1レコードです。CRLFもJSON
 |---|---|
 | version | 数値1（Pythonは整数1を送信、PBVRは数値として1との一致を確認） |
 | request_id | 空でない文字列。PythonはUUID v4。照合にはこのIDだけを使う |
-| Command | 文字列。`GetState`、`GetScreenshot`、`SetRepetitionLevel`、`OperatePlayBackControlToolBar`、`OperateTimeStepControlToolBar`、`Connect`、`Initialize`、`Disconnect` のいずれか |
-| Arguments | `GetState`では省略可。`GetScreenshot`と`Disconnect`では省略するか空のオブジェクトを指定。`SetRepetitionLevel`ではリピートレベルを含むオブジェクト（例 `{"RepetitionLevel":8}`）。`OperatePlayBackControlToolBar`では `Button`、`OperateTimeStepControlToolBar`では `Parameter` と `Value` が必須。`Connect`と`Initialize`では省略可。指定方法は下記を参照 |
+| Command | 文字列。`GetState`、`GetScreenshot`、`SetRepetitionLevel`、`OperatePlayBackControlToolBar`、`OperateTimeStepControlToolBar`、`LoadLocalObject`、`Connect`、`Initialize`、`Disconnect` のいずれか |
+| Arguments | `GetState`では省略可。`GetScreenshot`と`Disconnect`では省略するか空のオブジェクトを指定。`SetRepetitionLevel`ではリピートレベルを含むオブジェクト（例 `{"RepetitionLevel":8}`）。`OperatePlayBackControlToolBar`では `Button`、`OperateTimeStepControlToolBar`では `Parameter` と `Value`、`LoadLocalObject`では `File` が必須。`Connect`と`Initialize`では省略可。指定方法は下記を参照 |
 | session_id | PBVRのMCPWorker生成ごとに一意なUUID文字列（通常PBVR起動1回に1つ） |
 | ok | boolean |
 | result / error | 成功時result object、失敗時error objectのいずれか |
@@ -151,6 +151,22 @@ Min・Max の変更で Next Time Step が新しい範囲の外に出た場合は
 | `permission_denied` | 指定した設定欄が GUI で無効 |
 
 エラー時は設定欄の値を維持します。PBVR のエラーコードとメッセージは MCP ツールエラーとして返ります。
+
+## `LoadLocalObject`
+
+MCP ツール `load_local_object` は `file_path` を `Arguments.File` に変換します。PBVR クライアント上の絶対パスを１件指定します。ファイル名は `<接頭辞>_<5桁のタイムステップ>.<拡張子>` 形式です。
+
+GUI スレッドで ObjectEditor に時系列を登録し、登録済みの場合は既存の行を使います。ObjectEditor の未適用の変更をまとめて適用してから、モデルの登録状態を boolean の `result.LocalObjectRegistered` で返します。MCP の公開応答は `{"registered":true}` です。サーバ接続中は、既存の ObjectEditor の適用メッセージを送信キューに追加した時点でクライアント側の処理が完了します。
+
+| エラーコード | 条件 |
+|---|---|
+| `invalid_arguments` | 引数の個数・型・パスの形式が不正 |
+| `permission_denied` | ObjectEditor の Browse または Apply が無効 |
+| `unsupported_viz_mode` | Local または LocalClientAndServer 以外のモード |
+| `local_object_load_failed` | ファイルが存在しない、形式が未対応、または読み込みに失敗 |
+| `object_apply_failed` | サーバ向けメッセージを送信キューに追加できず、編集が未適用のまま残った。追加した行は再試行で再利用する |
+
+可視化するには、成功応答を受け取った後で `operate_play_back_control_tool_bar` に `{"button":"jump"}` を渡します。
 
 ## `Connect`
 

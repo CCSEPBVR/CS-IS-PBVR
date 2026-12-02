@@ -6,6 +6,7 @@ from mcp.server.fastmcp import FastMCP
 from tools import (
     communication,
     main_window,
+    object_editor,
     play_back_control_tool_bar,
     repetition_level_control,
     time_step_control_tool_bar,
@@ -22,6 +23,7 @@ repetition_level_control.register_tools(mcp, transport)
 communication.register_tools(mcp, transport)
 play_back_control_tool_bar.register_tools(mcp, transport)
 time_step_control_tool_bar.register_tools(mcp, transport)
+object_editor.register_tools(mcp, transport)
 
 
 if __name__ == "__main__":

@@ -1,4 +1,41 @@
 """ObjectEditorのMCPツール定義。"""
+from typing import Annotated
+
+from mcp.server.fastmcp import FastMCP
+from mcp.types import ToolAnnotations
+from pydantic import BaseModel, Field
+
+from transport import FileTransport
+
+
+class LoadLocalObjectResult(BaseModel):
+    registered: bool = Field(strict=True, description="指定したファイルの時系列が ObjectEditor に登録されているか")
+
+
+def register_tools(mcp: FastMCP, transport: FileTransport) -> None:
+    """mcp に ObjectEditor のツールを登録し、transport で GUI に要求を送る。"""
+
+    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=False))
+    async def load_local_object(
+        file_path: Annotated[str, Field(strict=True, min_length=1, description="PBVR クライアント上の絶対ファイルパス")],
+    ) -> LoadLocalObjectResult:
+        """
+        処理内容：ローカルオブジェクトを ObjectEditor に登録し、既に登録されていればその行を使う。
+        ObjectEditor の apply を実行して、他の未適用の変更もまとめて反映する。
+        LLM向け説明：Local または LocalClientAndServer モードで、接頭辞_5桁のタイムステップ.拡張子
+        という名前のローカルオブジェクトファイルを指定する。
+        手動では ObjectEditor の browsePushButton でファイルを選び、apply、jump の順に操作する。
+        MCP で可視化するには、このツールの成功後に
+        operate_play_back_control_tool_bar を button="jump" で呼び出す。
+        完了条件(同期)：要求に対応する成功応答を受け取り、apply 後の ObjectEditor の登録状態を返す。
+        R/W(副作用)：W
+        """
+        response = await transport.request("LoadLocalObject", arguments={"File": file_path})
+        if not response["ok"]:
+            error = response["error"]
+            raise RuntimeError(f"{error['code']}: {error['message']}")
+        return LoadLocalObjectResult(registered=response["result"].get("LocalObjectRegistered"))
+
 
 # MCPツールの記入例。
 # 公開名、説明、型・制約、ファイル通信のコマンド名とキーを実際の仕様に置き換える。

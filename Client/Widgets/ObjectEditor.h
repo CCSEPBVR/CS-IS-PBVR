@@ -45,6 +45,17 @@ public:
     // Value-only snapshot of registered dataset metadata and live scene objects.
     // Must be called on the GUI thread; never imports data or changes state.
     QVariantList mcpObjects() const;
+    enum class LocalObjectLoadResult
+    {
+        Registered,
+        NotRegistered,
+        Disabled,
+        UnsupportedMode,
+        InvalidPath,
+        LoadFailed,
+        ApplyFailed
+    };
+    LocalObjectLoadResult loadLocalObjectAndApply( const QString& filePath );
 
 signals:
     void updateStatusBarMessage( const QString& message );
@@ -116,7 +127,9 @@ private:
     template<typename F>
     void updateSelectedObjectInfoParameter( F func );
 
-    void addObjectInfoToModel( ObjectInfoExtractor::ObjectInfo& objectInfo );
+    void addObjectInfoToModel( ObjectInfoExtractor::ObjectInfo& objectInfo, bool applyFocus = true );
+    bool addLocalObjectFile( const QString& filePath, bool fromMcp = false );
+    bool applyObjectChanges( bool requireServerQueue = false );
     void calculateTotalMinMaxTimeStep();
 
     void sendNeedSameTimeStepReplacePatches( const std::function<bool( ObjectInfoExtractor::Format )>& isTargetFormat );

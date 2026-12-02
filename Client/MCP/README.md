@@ -7,6 +7,7 @@ PBVRは利用者が手動起動します。通信フォルダーごとにPBVR・
 `get_state` は適用済みの状態を取得します。`set_repetition_level` はGUIのApplyと同じ経路でリピートレベルを設定し、適用後の値を返します。
 `operate_play_back_control_tool_bar` は指定された GUI ボタンを押し、切り替え後の `checked` または適用済みの `time_step` を返します。
 `operate_time_step_control_tool_bar` は `parameter`（`min`、`max`、`step_interval`）と整数の `value` を受け取り、GUI の設定値が変わったかどうかを `changed` で返します。
+`load_local_object` は `file_path` に指定したローカルオブジェクトを ObjectEditor に登録し、未適用の変更をまとめて適用してから `registered` を返します。可視化するときは、続けて `operate_play_back_control_tool_bar` に `{"button":"jump"}` を渡します。
 `play`、`reverse`、`keepLast` を ON にすると、そのボタン自身と `loop` が操作できます。
 `connect` は初回導通の前に PBVR サーバへ接続します。`ip_address` を省略すると Communication 画面の設定済みアドレスを使います。
 IPv4 または IPv6 アドレスを指定すると、今回の接続だけホスト部分を置き換えます。両方の WebSocket が接続済みなら `connected: true` を返します。
@@ -201,7 +202,7 @@ macOS用の設定値も併記しますが、画面名・配置および接続は
 
    ```toml
    tool_timeout_sec = 180
-   enabled_tools = ["get_state", "get_screenshot", "set_repetition_level", "operate_play_back_control_tool_bar", "operate_time_step_control_tool_bar", "connect", "initialize", "disconnect"]
+   enabled_tools = ["get_state", "get_screenshot", "set_repetition_level", "operate_play_back_control_tool_bar", "operate_time_step_control_tool_bar", "load_local_object", "connect", "initialize", "disconnect"]
    ```
 
    `[mcp_servers.pbvr.env]`の項目として書かず、`[mcp_servers.pbvr]`内に配置してください。
@@ -328,7 +329,7 @@ WindowsのChatGPT WorkでのSTDIO接続と`get_state`取得は利用者が確認
 
 1. 両プロセスに同じ既存の絶対通信パスを設定し、PBVR→接続元アプリの順で起動する。
    macOSではMCP受付がWindows専用エラーにならないこと、日本語・空白を含むパスでも接続できることを確認する。
-2. 公開ツールに`get_state`、`get_screenshot`、`set_repetition_level`、`operate_play_back_control_tool_bar`、`operate_time_step_control_tool_bar`、`connect`、`initialize`、`disconnect`が表示されることを確認し、`get_state`を呼び出す。
+2. 公開ツールに`get_state`、`get_screenshot`、`set_repetition_level`、`operate_play_back_control_tool_bar`、`operate_time_step_control_tool_bar`、`load_local_object`、`connect`、`initialize`、`disconnect`が表示されることを確認し、`get_state`を呼び出す。
    `ok:true`、空データでは`objects:[]`・`current_time_step:null`を確認する。
    空データの状態で `operate_time_step_control_tool_bar` に `{"parameter":"min","value":0}` を渡し、`time_step_range_unavailable` が返り、Min 欄が変わらないことを確認する。
    データ登録後もGUIの適用済み状態と応答を照合し、取得が設定変更やデータ要求を起こさないことを確認する。
@@ -336,6 +337,8 @@ WindowsのChatGPT WorkでのSTDIO接続と`get_state`取得は利用者が確認
    応答の`repetition_level`、GUIの現在値、続けて呼んだ`get_state`の`result.repetition_level`が8で一致することを確認し、元の値に戻す。
    `get_screenshot`を引数なしで呼び出し、ホストが受け取ったPNG画像とPBVRの可視化領域を照合する。
    大きな画像では必要に応じて縮小され、ドックに要求ID・寸法・PNGのバイト数、`structured.log`に画像データが記録されることを確認する。
+   Local モードで `load_local_object` に `{"file_path":"C:/data/object_00000.stl"}` のように実在するファイルの絶対パスを渡す。`{"registered":true}` と ObjectEditor の行を確認し、同じパスを再指定しても行が増えないことを確認する。続けて `operate_play_back_control_tool_bar` に `{"button":"jump"}` を渡して表示を確認する。
+   存在しないファイルや未対応形式を指定し、ツールエラーが返ることと ObjectEditor に行が追加されないことを確認する。
    PBVR サーバを起動し、未接続の状態から`connect`を引数なしで呼び出して`{"connected":true}`を確認する。
    Communication 画面にサーバ側のボリュームデータファイルパスを設定し、`initialize`を引数なしで呼び出す。`server_point_object_registered: true`と`point_object_uuid`を確認する。Object Editor の Server Point Object と応答の UUID は、`get_state`の`result.objects`で照合する。
    `operate_play_back_control_tool_bar` に `{"button":"jump"}` を渡し、応答の `time_step` を GUI の `Current Time Step` と照合する。

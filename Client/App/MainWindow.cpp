@@ -287,6 +287,7 @@ const QHash<QString, MainWindow::MCPCommandHandler>& MainWindow::mcpCommandHandl
         { QString::fromUtf8( Protocol::Events::Initialize ), &MainWindow::handleMCPInitialize },
         { QString::fromUtf8( Protocol::Events::McpDisconnect ), &MainWindow::handleMCPDisconnect },
         { QString::fromUtf8( Protocol::Events::McpSetRepetitionLevel ), &MainWindow::handleMCPSetRepetitionLevel },
+        { QString::fromUtf8( Protocol::Events::McpLoadLocalObject ), &MainWindow::handleMCPLoadLocalObject },
         { QString::fromUtf8( Protocol::Events::McpOperateTimeStepControlToolBar ), &MainWindow::handleMCPOperateTimeStepControlToolBar },
         { QString::fromUtf8( Protocol::Events::McpOperatePlayBackControlToolBar ), &MainWindow::handleMCPOperatePlayBackControlToolBar }
     };
@@ -347,6 +348,34 @@ MainWindow::MCPCommandResult MainWindow::handleMCPSetRepetitionLevel( const QStr
         return { {}, "invalid_arguments", "repetition_level must be an integer in the repetition control's range" };
     }
     return { {}, "permission_denied", "Repetition level control is disabled for this client" };
+}
+
+// ローカルファイルの指定を検証し、ObjectEditor への登録と適用の結果を返す。
+MainWindow::MCPCommandResult MainWindow::handleMCPLoadLocalObject( const QString&, const QJsonObject& arguments )
+{
+    const auto filePath = arguments.value( QString::fromUtf8( Protocol::Key::File ) ).toString();
+    if( arguments.size() != 1 || filePath.trimmed().isEmpty() || filePath.contains( QChar::Null ) )
+        return { {}, "invalid_arguments", "Specify one non-empty local object file path." };
+
+    using Result = ObjectEditor::LocalObjectLoadResult;
+    const auto loaded = m_object_editor->loadLocalObjectAndApply( filePath );
+    switch( loaded )
+    {
+    case Result::Disabled:
+        return { {}, "permission_denied", "ObjectEditor controls are disabled for this client." };
+    case Result::UnsupportedMode:
+        return { {}, "unsupported_viz_mode", "Local object loading requires Local or LocalClientAndServer mode." };
+    case Result::InvalidPath:
+        return { {}, "invalid_arguments", "Specify an absolute path to a file named <prefix>_<five-digit step>.<extension>." };
+    case Result::LoadFailed:
+        return { {}, "local_object_load_failed", "Failed to read the local object file or its initial time step." };
+    case Result::ApplyFailed:
+        return { {}, "object_apply_failed", "ObjectEditor could not queue the pending changes for the server." };
+    case Result::Registered:
+    case Result::NotRegistered:
+        return { { { QString::fromUtf8( Protocol::Key::McpLocalObjectRegistered ), loaded == Result::Registered } }, {}, {} };
+    }
+    Q_UNREACHABLE();
 }
 
 // MCP の設定種別と値を検証し、ツールバーの値が変わったかどうか、またはエラーを返す。
