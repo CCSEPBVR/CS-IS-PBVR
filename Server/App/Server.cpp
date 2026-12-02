@@ -857,6 +857,7 @@ void Server::initialize(uWS::WebSocket<false, true, PerSocket>* ws, const nlohma
 
     const std::string request_id =
         received.value( std::string( Protocol::Key::RequestId ), std::string() );
+    const bool displayInitializedObjects = received.value( std::string( Protocol::Key::IsDisplay ), false );
     const auto send_initialize_status = [&]( const char* status,
                                              const std::string& message,
                                              const char* required_file_type = "" )
@@ -1363,7 +1364,7 @@ void Server::initialize(uWS::WebSocket<false, true, PerSocket>* ws, const nlohma
         // 全オブジェクト共通
         objectInfo.uuid = pointObjectUUID;
         objectInfo.tmpIsDisplay = true;
-        objectInfo.isDisplay = false;
+        objectInfo.isDisplay = displayInitializedObjects;
         objectInfo.tmpIsKeepInitial = false;
         objectInfo.isKeepInitial = false;
         objectInfo.tmpIsKeepFinal = false;
@@ -1476,7 +1477,7 @@ void Server::initialize(uWS::WebSocket<false, true, PerSocket>* ws, const nlohma
                 // 全オブジェクト共通
                 objectInfoGlyph.uuid = glyphObjectUUID;
                 objectInfoGlyph.tmpIsDisplay = true;
-                objectInfoGlyph.isDisplay = false;
+                objectInfoGlyph.isDisplay = displayInitializedObjects;
                 objectInfoGlyph.tmpIsKeepInitial = false;
                 objectInfoGlyph.isKeepInitial = false;
                 objectInfoGlyph.tmpIsKeepFinal = false;

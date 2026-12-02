@@ -906,6 +906,7 @@ void Communication::startInitialize( Viz::Mode mode, SamplingType samplingType,
         { QString::fromUtf8( Protocol::Key::TransferFunctionFilePath ), transferFunctionPath },
         { QString::fromUtf8( Protocol::Key::UUID ), uuids },
         { QString::fromUtf8( Protocol::Key::Format ), formats },
+        { QString::fromUtf8( Protocol::Key::IsDisplay ), true },
         { QString::fromUtf8( Protocol::Key::RequestId ), QUuid::createUuid().toString( QUuid::WithoutBraces ) }
     };
     setSettingsEnabled( false );
