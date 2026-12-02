@@ -29,7 +29,7 @@ def register_tools(mcp: FastMCP, transport: FileTransport) -> None:
         """
         処理内容：再生コントロールツールバーで指定された GUI ボタンを押す。
         LLM向け説明：
-          first / last は Min 欄で選べる最小値 / Max 欄で選べる最大値を表示する。
+          first / last は Min 欄 / Max 欄に設定されたタイムステップを表示する。
           previous / next は Next Time Step を基準に 1 ステップ戻る / 進む。
           初回表示前の previous / next は Next Time Step に設定されたステップを表示する。
           jump は Next Time Step に設定されたステップを表示する。initialize 後の初回表示にも使える。

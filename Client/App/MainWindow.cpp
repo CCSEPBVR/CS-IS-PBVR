@@ -287,6 +287,7 @@ const QHash<QString, MainWindow::MCPCommandHandler>& MainWindow::mcpCommandHandl
         { QString::fromUtf8( Protocol::Events::Initialize ), &MainWindow::handleMCPInitialize },
         { QString::fromUtf8( Protocol::Events::McpDisconnect ), &MainWindow::handleMCPDisconnect },
         { QString::fromUtf8( Protocol::Events::McpSetRepetitionLevel ), &MainWindow::handleMCPSetRepetitionLevel },
+        { QString::fromUtf8( Protocol::Events::McpOperateTimeStepControlToolBar ), &MainWindow::handleMCPOperateTimeStepControlToolBar },
         { QString::fromUtf8( Protocol::Events::McpOperatePlayBackControlToolBar ), &MainWindow::handleMCPOperatePlayBackControlToolBar }
     };
     return handlers;
@@ -346,6 +347,41 @@ MainWindow::MCPCommandResult MainWindow::handleMCPSetRepetitionLevel( const QStr
         return { {}, "invalid_arguments", "repetition_level must be an integer in the repetition control's range" };
     }
     return { {}, "permission_denied", "Repetition level control is disabled for this client" };
+}
+
+// MCP の設定種別と値を検証し、ツールバーの値が変わったかどうか、またはエラーを返す。
+MainWindow::MCPCommandResult MainWindow::handleMCPOperateTimeStepControlToolBar( const QString&, const QJsonObject& arguments )
+{
+    const auto parameterName = arguments.value( QString::fromUtf8( Protocol::Key::McpParameter ) ).toString();
+    const auto value = arguments.value( QString::fromUtf8( Protocol::Key::McpValue ) );
+    const int setting = value.toInt();
+    if( arguments.size() != 2 || !value.isDouble() || value.toDouble() != setting )
+    {
+        return { {}, "invalid_arguments", "Specify parameter and a 32-bit integer value." };
+    }
+
+    using Parameter = TimeStepControlToolBar::Parameter;
+    Parameter parameter;
+    if( parameterName == QStringLiteral( "min" ) ) parameter = Parameter::Min;
+    else if( parameterName == QStringLiteral( "max" ) ) parameter = Parameter::Max;
+    else if( parameterName == QStringLiteral( "step_interval" ) ) parameter = Parameter::StepInterval;
+    else return { {}, "invalid_arguments", "parameter must be min, max, or step_interval." };
+
+    using ApplyResult = TimeStepControlToolBar::ApplyResult;
+    const auto applied = m_time_step_control_tool_bar->applyParameter( parameter, setting );
+    if( applied == ApplyResult::InvalidValue )
+    {
+        return { {}, "invalid_arguments", "value is outside the allowed range for the requested parameter." };
+    }
+    if( applied == ApplyResult::RangeUnavailable )
+    {
+        return { {}, "time_step_range_unavailable", "No time step range is available for the registered objects." };
+    }
+    if( applied == ApplyResult::Disabled )
+    {
+        return { {}, "permission_denied", "The requested time step parameter is disabled for this client." };
+    }
+    return { { { QString::fromUtf8( Protocol::Key::McpChanged ), applied == ApplyResult::Changed } }, {}, {} };
 }
 
 // 指定された GUI ボタンを押し、切り替え結果を返すか、単発操作のデータ適用を待つ。

@@ -10,6 +10,9 @@
 #include <QSpinBox>
 #include <QTimer>
 
+#include <optional>
+#include <utility>
+
 #include "WebSocketPair.h"
 
 #include "../../Shared/JsonKeys.h"
@@ -25,6 +28,11 @@ public:
     int appliedTimeStep() const { return m_applied_time_step; }
     // データ要求の処理中で、単発のタイムステップ操作を開始できない場合に true を返す。
     bool isDataRequestPending() const { return m_is_merging; }
+
+    enum class Parameter { Min, Max, StepInterval };
+    enum class ApplyResult { Changed, Unchanged, InvalidValue, RangeUnavailable, Disabled };
+
+    ApplyResult applyParameter( Parameter parameter, int value );
 
 signals:
     void requestDataAt( const int requestTimeStep );
@@ -75,6 +83,7 @@ private:
     WebSocketPair* m_web_sockets = nullptr;
 
     bool m_is_operator           = true;
+    std::optional<std::pair<int, int>> m_total_time_step_range;
 
     QTimer m_timer;
     bool m_is_reverse_mode  = false;

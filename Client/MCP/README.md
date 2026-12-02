@@ -6,6 +6,7 @@ PBVRは利用者が手動起動します。通信フォルダーごとにPBVR・
 
 `get_state` は適用済みの状態を取得します。`set_repetition_level` はGUIのApplyと同じ経路でリピートレベルを設定し、適用後の値を返します。
 `operate_play_back_control_tool_bar` は指定された GUI ボタンを押し、切り替え後の `checked` または適用済みの `time_step` を返します。
+`operate_time_step_control_tool_bar` は `parameter`（`min`、`max`、`step_interval`）と整数の `value` を受け取り、GUI の設定値が変わったかどうかを `changed` で返します。
 `play`、`reverse`、`keepLast` を ON にすると、そのボタン自身と `loop` が操作できます。
 `connect` は初回導通の前に PBVR サーバへ接続します。`ip_address` を省略すると Communication 画面の設定済みアドレスを使います。
 IPv4 または IPv6 アドレスを指定すると、今回の接続だけホスト部分を置き換えます。両方の WebSocket が接続済みなら `connected: true` を返します。
@@ -200,7 +201,7 @@ macOS用の設定値も併記しますが、画面名・配置および接続は
 
    ```toml
    tool_timeout_sec = 180
-   enabled_tools = ["get_state", "get_screenshot", "set_repetition_level", "operate_play_back_control_tool_bar", "connect", "initialize", "disconnect"]
+   enabled_tools = ["get_state", "get_screenshot", "set_repetition_level", "operate_play_back_control_tool_bar", "operate_time_step_control_tool_bar", "connect", "initialize", "disconnect"]
    ```
 
    `[mcp_servers.pbvr.env]`の項目として書かず、`[mcp_servers.pbvr]`内に配置してください。
@@ -327,8 +328,9 @@ WindowsのChatGPT WorkでのSTDIO接続と`get_state`取得は利用者が確認
 
 1. 両プロセスに同じ既存の絶対通信パスを設定し、PBVR→接続元アプリの順で起動する。
    macOSではMCP受付がWindows専用エラーにならないこと、日本語・空白を含むパスでも接続できることを確認する。
-2. 公開ツールに`get_state`、`get_screenshot`、`set_repetition_level`、`operate_play_back_control_tool_bar`、`connect`、`initialize`、`disconnect`が表示されることを確認し、`get_state`を呼び出す。
+2. 公開ツールに`get_state`、`get_screenshot`、`set_repetition_level`、`operate_play_back_control_tool_bar`、`operate_time_step_control_tool_bar`、`connect`、`initialize`、`disconnect`が表示されることを確認し、`get_state`を呼び出す。
    `ok:true`、空データでは`objects:[]`・`current_time_step:null`を確認する。
+   空データの状態で `operate_time_step_control_tool_bar` に `{"parameter":"min","value":0}` を渡し、`time_step_range_unavailable` が返り、Min 欄が変わらないことを確認する。
    データ登録後もGUIの適用済み状態と応答を照合し、取得が設定変更やデータ要求を起こさないことを確認する。
    現在のリピートレベルを控え、`set_repetition_level`に`{"repetition_level":8}`を渡す。
    応答の`repetition_level`、GUIの現在値、続けて呼んだ`get_state`の`result.repetition_level`が8で一致することを確認し、元の値に戻す。
@@ -337,6 +339,8 @@ WindowsのChatGPT WorkでのSTDIO接続と`get_state`取得は利用者が確認
    PBVR サーバを起動し、未接続の状態から`connect`を引数なしで呼び出して`{"connected":true}`を確認する。
    Communication 画面にサーバ側のボリュームデータファイルパスを設定し、`initialize`を引数なしで呼び出す。`server_point_object_registered: true`と`point_object_uuid`を確認する。Object Editor の Server Point Object と応答の UUID は、`get_state`の`result.objects`で照合する。
    `operate_play_back_control_tool_bar` に `{"button":"jump"}` を渡し、応答の `time_step` を GUI の `Current Time Step` と照合する。
+   複数ステップを持つデータで Min・Max 欄と Step Interval 欄の現在値を控える。`operate_time_step_control_tool_bar` で有効な別の値を設定し、`changed: true` と GUI の値を照合する。同じ値を再指定して `changed: false` を確認する。
+   `first` と `last` の `time_step` を設定した Min と Max に照合する。Min が Max を超える値や範囲外の値を指定して `invalid_arguments` が返り、GUI の値が変わらないことを確認する。確認後は控えた値に戻す。
    `play`、`reverse`、`keepLast` を順に ON にして、各モードで `checked: true` と GUI の状態を照合する。ON の間に `loop` を切り替えられ、`jump` は `button_disabled` になることを確認する。各モードは同じボタンで OFF にし、`loop` の設定も元に戻す。
    `disconnect`を引数なしで呼び出し、`{"disconnected":true}`が返り、Communication 画面で CS・ISモード、サンプリングタイプ、CS モードの両ファイルパスを編集できることを確認する。
    未接続のまま`disconnect`を再度呼び出し、同じ成功応答が返ることを確認する。

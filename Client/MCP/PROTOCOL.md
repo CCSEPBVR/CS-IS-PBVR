@@ -31,8 +31,8 @@ UTF-8（BOMなし）JSON Linesで、LFまでが1レコードです。CRLFもJSON
 |---|---|
 | version | 数値1（Pythonは整数1を送信、PBVRは数値として1との一致を確認） |
 | request_id | 空でない文字列。PythonはUUID v4。照合にはこのIDだけを使う |
-| Command | 文字列。`GetState`、`GetScreenshot`、`SetRepetitionLevel`、`OperatePlayBackControlToolBar`、`Connect`、`Initialize`、`Disconnect` のいずれか |
-| Arguments | `GetState`では省略可。`GetScreenshot`と`Disconnect`では省略するか空のオブジェクトを指定。`SetRepetitionLevel`ではリピートレベルを含むオブジェクト（例 `{"RepetitionLevel":8}`）。`OperatePlayBackControlToolBar`では `Button` が必須。`Connect`と`Initialize`では省略可。指定方法は下記を参照 |
+| Command | 文字列。`GetState`、`GetScreenshot`、`SetRepetitionLevel`、`OperatePlayBackControlToolBar`、`OperateTimeStepControlToolBar`、`Connect`、`Initialize`、`Disconnect` のいずれか |
+| Arguments | `GetState`では省略可。`GetScreenshot`と`Disconnect`では省略するか空のオブジェクトを指定。`SetRepetitionLevel`ではリピートレベルを含むオブジェクト（例 `{"RepetitionLevel":8}`）。`OperatePlayBackControlToolBar`では `Button`、`OperateTimeStepControlToolBar`では `Parameter` と `Value` が必須。`Connect`と`Initialize`では省略可。指定方法は下記を参照 |
 | session_id | PBVRのMCPWorker生成ごとに一意なUUID文字列（通常PBVR起動1回に1つ） |
 | ok | boolean |
 | result / error | 成功時result object、失敗時error objectのいずれか |
@@ -113,6 +113,7 @@ PBVRの失敗応答は、エラーコードとメッセージを含むMCPツー�
 ```
 
 MCP ツール `operate_play_back_control_tool_bar` は公開引数 `button` を `Arguments.Button` に変換し、現行 GUI のボタン操作を実行します。
+`first` と `last` は、それぞれ Min 欄と Max 欄に設定されたステップのデータを要求します。
 
 | `Button` | 完了条件 | ファイル応答の `result` 例 | MCP 応答例 |
 |---|---|---|---|
@@ -126,6 +127,30 @@ MCP ツール `operate_play_back_control_tool_bar` は公開引数 `button` を 
 | `data_request_in_progress` | 先行するデータ要求の処理中に単発操作を要求した |
 | `data_request_discarded` | データが存在しないなどの理由で要求が破棄された |
 | `time_step_timeout` | GUI が110秒以内に単発操作の適用を確認できなかった。データ要求は引き続き完了する場合がある |
+
+## `OperateTimeStepControlToolBar`
+
+```json
+{"version":1,"request_id":"02b87acf-b271-4a4d-9a65-e5b019a1cad9","Command":"OperateTimeStepControlToolBar","Arguments":{"Parameter":"step_interval","Value":250}}
+```
+
+MCP ツール `operate_time_step_control_tool_bar` は、公開引数 `parameter` と `value` をそれぞれ `Arguments.Parameter` と `Arguments.Value` に変換します。
+`Value` は符号付き 32 ビット整数です。GUI スレッドで指定値を検証して適用し、同じ `request_id` に `{"Changed":true}` または `{"Changed":false}` を `result` として返します。
+MCP 応答は `{"changed":true}` または `{"changed":false}` です。有効な現在値を再指定した場合は成功し、`changed` は `false` になります。
+Min・Max の変更で Next Time Step が新しい範囲の外に出た場合は、既存の GUI 操作と同様に範囲内に調整されます。
+
+| `Parameter` | 設定する値 |
+|---|---|
+| `min`、`max` | 登録済みオブジェクトのタイムステップ範囲内で、設定後に Min が Max 以下となる値 |
+| `step_interval` | Play と Reverse の更新周期（0〜60000 ミリ秒） |
+
+| エラーコード | 条件 |
+|---|---|
+| `invalid_arguments` | 引数の不足・型違い・定義外の種別、許容範囲外の値、または Min が Max を超える指定 |
+| `time_step_range_unavailable` | タイムステップ範囲を確定できない状態での `min` または `max` の指定 |
+| `permission_denied` | 指定した設定欄が GUI で無効 |
+
+エラー時は設定欄の値を維持します。PBVR のエラーコードとメッセージは MCP ツールエラーとして返ります。
 
 ## `Connect`
 

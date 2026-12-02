@@ -3,7 +3,13 @@ import logging
 
 from mcp.server.fastmcp import FastMCP
 
-from tools import communication, main_window, play_back_control_tool_bar, repetition_level_control
+from tools import (
+    communication,
+    main_window,
+    play_back_control_tool_bar,
+    repetition_level_control,
+    time_step_control_tool_bar,
+)
 from transport import FileTransport
 
 
@@ -15,6 +21,7 @@ main_window.register_tools(mcp, transport)
 repetition_level_control.register_tools(mcp, transport)
 communication.register_tools(mcp, transport)
 play_back_control_tool_bar.register_tools(mcp, transport)
+time_step_control_tool_bar.register_tools(mcp, transport)
 
 
 if __name__ == "__main__":
