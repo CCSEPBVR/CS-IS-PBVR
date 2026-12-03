@@ -10,6 +10,7 @@ from tools import (
     play_back_control_tool_bar,
     repetition_level_control,
     time_step_control_tool_bar,
+    transfer_function_editor,
 )
 from transport import FileTransport
 
@@ -24,6 +25,7 @@ communication.register_tools(mcp, transport)
 play_back_control_tool_bar.register_tools(mcp, transport)
 time_step_control_tool_bar.register_tools(mcp, transport)
 object_editor.register_tools(mcp, transport)
+transfer_function_editor.register_tools(mcp, transport)
 
 
 if __name__ == "__main__":

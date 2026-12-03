@@ -17,6 +17,7 @@ IPv4 または IPv6 アドレスを指定すると、今回の接続だけホス
 `disconnect` は引数なしで PBVR サーバとの接続を切断し、両方の WebSocket が未接続になると `disconnected: true` を返します。すでに切断済みの場合も同じ結果を返します。CS・ISモード、サンプリングタイプ、ボリュームデータファイルパス、伝達関数ファイルパスを変更する前に使用します。
 `get_screenshot` は引数なしでPBVRの可視化領域を撮影し、PNG画像を1件返します。通信サイズに応じて画像を縮小し、
 メニューやドックは画像の範囲外です。撮影は進行中のデータ読み込みやタイムステップ変更の完了を待ちません。
+`list_color_map_presets` は引数なしで、Color Map Editor の Preset タブで選択できるカラーマップのプリセット名を `presets` に表示順で返します。PBVR サーバへの接続やデータの登録は不要です。
 要求・応答はUTF-8のJSON Linesで、`request_id`により照合します。自動再送は行いません。
 
 通常画面版のWindows・macOS Clientを対象とします。ローカル接続では接続元アプリとPBVRを同一端末で起動します。
@@ -200,7 +201,7 @@ PBVR Clientは起動時に不足している通信ファイルを作成し、既
    args = ["/Users/your-user/path/to/CS-IS-PBVR/Client/MCP/server.py"]
    cwd = "/Users/your-user/path/to/CS-IS-PBVR/Client/MCP"
    tool_timeout_sec = 180
-   enabled_tools = ["get_state", "get_screenshot", "set_repetition_level", "operate_play_back_control_tool_bar", "operate_time_step_control_tool_bar", "load_object", "set_display", "connect", "initialize", "disconnect"]
+   enabled_tools = ["get_state", "get_screenshot", "list_color_map_presets", "set_repetition_level", "operate_play_back_control_tool_bar", "operate_time_step_control_tool_bar", "load_object", "set_display", "connect", "initialize", "disconnect"]
 
    [mcp_servers.pbvr.env]
    PBVR_CTRL_DIR = "/Users/your-user/path/to/CS-IS-PBVR/Client/MCP/ctrl"
@@ -338,7 +339,7 @@ Windowsが開いているファイルの削除・置換を拒否する場合、�
 
 1. 両プロセスに同じ既存の絶対通信パスを設定し、PBVR→接続元アプリの順で起動する。
    macOSではMCP受付がWindows専用エラーにならないこと、日本語・空白を含むパスでも接続できることを確認する。
-2. 公開ツールに`get_state`、`get_screenshot`、`set_repetition_level`、`operate_play_back_control_tool_bar`、`operate_time_step_control_tool_bar`、`load_object`、`set_display`、`connect`、`initialize`、`disconnect`が表示されることを確認し、`get_state`を呼び出す。
+2. 公開ツールに`get_state`、`get_screenshot`、`list_color_map_presets`、`set_repetition_level`、`operate_play_back_control_tool_bar`、`operate_time_step_control_tool_bar`、`load_object`、`set_display`、`connect`、`initialize`、`disconnect`が表示されることを確認し、`get_state`を呼び出す。
    `ok:true`、空データでは`objects:[]`・`current_time_step:null`を確認する。
    空データの状態で `operate_time_step_control_tool_bar` に `{"parameter":"min","value":0}` を渡し、`time_step_range_unavailable` が返り、Min 欄が変わらないことを確認する。
    データ登録後もGUIの適用済み状態と応答を照合し、取得が設定変更やデータ要求を起こさないことを確認する。
@@ -346,6 +347,7 @@ Windowsが開いているファイルの削除・置換を拒否する場合、�
    応答の`repetition_level`、GUIの現在値、続けて呼んだ`get_state`の`result.repetition_level`が8で一致することを確認し、元の値に戻す。
    `get_screenshot`を引数なしで呼び出し、ホストが受け取ったPNG画像とPBVRの可視化領域を照合する。
    大きな画像では必要に応じて縮小され、ドックに要求ID・寸法・PNGのバイト数、`structured.log`に画像データが記録されることを確認する。
+   `list_color_map_presets`を引数なしで呼び出し、`presets`の件数と並びが Transfer Function Editor の「Edit Color Map」で開く Preset タブと一致することを確認する。PBVR サーバに未接続の状態でも成功することを確認する。
    Local と LocalClientAndServer ではクライアント上、リモート CS とリモート IS ではサーバ上に実在するファイルの絶対パスを `load_object` に渡す。`{"registered":true}` が返る時点で対象の行が登録され、他の行の未適用変更も反映されていることを確認する。同じパスを再指定しても行が増えないことを確認する。続けて `operate_play_back_control_tool_bar` に `{"button":"jump"}` を渡して表示を確認する。
    存在しないファイルや未対応形式を指定し、ツールエラーが返ることと ObjectEditor に行が追加されないことを確認する。
    PBVR サーバを起動し、未接続の状態から`connect`を引数なしで呼び出して`{"connected":true}`を確認する。

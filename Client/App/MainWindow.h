@@ -173,6 +173,7 @@ private:
     void handleMCPCommand( const QString& requestId, const QString& command, const QJsonObject& arguments );
     MCPCommandResult handleMCPGetState( const QString&, const QJsonObject& );
     MCPCommandResult handleMCPGetScreenshot( const QString&, const QJsonObject& );
+    MCPCommandResult handleMCPListColorMapPresets( const QString&, const QJsonObject& );
     MCPCommandResult handleMCPSetRepetitionLevel( const QString&, const QJsonObject& arguments );
     MCPCommandResult handleMCPLoadObject( const QString& requestId, const QJsonObject& arguments );
     MCPCommandResult handleMCPSetDisplay( const QString&, const QJsonObject& arguments );

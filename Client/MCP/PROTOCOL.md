@@ -31,8 +31,8 @@ UTF-8（BOMなし）JSON Linesで、LFまでが1レコードです。CRLFもJSON
 |---|---|
 | version | 数値1（Pythonは整数1を送信、PBVRは数値として1との一致を確認） |
 | request_id | 空でない文字列。PythonはUUID v4。照合にはこのIDだけを使う |
-| Command | 文字列。`GetState`、`GetScreenshot`、`SetRepetitionLevel`、`OperatePlayBackControlToolBar`、`OperateTimeStepControlToolBar`、`LoadObject`、`SetDisplay`、`Connect`、`Initialize`、`Disconnect` のいずれか |
-| Arguments | `GetState`では省略可。`GetScreenshot`と`Disconnect`では省略するか空のオブジェクトを指定。`SetRepetitionLevel`ではリピートレベルを含むオブジェクト（例 `{"RepetitionLevel":8}`）。`OperatePlayBackControlToolBar`では `Button`、`OperateTimeStepControlToolBar`では `Parameter` と `Value`、`LoadObject`では `File`、`SetDisplay`では `UUID` と `IsDisplay` が必須。`Connect`と`Initialize`では省略可。指定方法は下記を参照 |
+| Command | 文字列。`GetState`、`GetScreenshot`、`ListColorMapPresets`、`SetRepetitionLevel`、`OperatePlayBackControlToolBar`、`OperateTimeStepControlToolBar`、`LoadObject`、`SetDisplay`、`Connect`、`Initialize`、`Disconnect` のいずれか |
+| Arguments | `GetState`では省略可。`GetScreenshot`、`ListColorMapPresets`、`Disconnect`では省略するか空のオブジェクトを指定。`SetRepetitionLevel`ではリピートレベルを含むオブジェクト（例 `{"RepetitionLevel":8}`）。`OperatePlayBackControlToolBar`では `Button`、`OperateTimeStepControlToolBar`では `Parameter` と `Value`、`LoadObject`では `File`、`SetDisplay`では `UUID` と `IsDisplay` が必須。`Connect`と`Initialize`では省略可。指定方法は下記を参照 |
 | session_id | PBVRのMCPWorker生成ごとに一意なUUID文字列（通常PBVR起動1回に1つ） |
 | ok | boolean |
 | result / error | 成功時result object、失敗時error objectのいずれか |
@@ -105,6 +105,24 @@ MCPの`content`に`type: "image"`、`mimeType: "image/png"`の要素を1件返�
 | `screenshot_too_large` | 縮小しても応答が1 MiBに収まらない |
 
 PBVRの失敗応答は、エラーコードとメッセージを含むMCPツールエラーとして返ります。
+
+## `ListColorMapPresets`
+
+```json
+{"version":1,"request_id":"7d0c2f0e-3b1a-4c58-9e6f-2a4b1c7d9e30","Command":"ListColorMapPresets"}
+```
+
+MCP ツール `list_color_map_presets` は引数なしで `ListColorMapPresets` を送ります。
+GUI スレッドで Color Map Editor の Preset タブと同じ定義（`DefaultColorMap.json`）を読み、プリセット名の配列を Preset タブの表示順で `result.ColorMapPresets` に返します。
+PBVR サーバへの接続やデータの登録は不要で、GUI の状態は変更しません。
+Python の `list_color_map_presets` は成功応答を `{"presets":["KVS Default","Cool to Warm"]}` のような形式に変換します（例は先頭の2件）。
+
+| エラーコード | 条件 |
+|---|---|
+| `invalid_arguments` | `Arguments` に空のオブジェクト以外を指定した |
+| `color_map_presets_unavailable` | プリセットの定義を読み込めなかった |
+
+PBVR の失敗応答は、エラーコードとメッセージを含む MCP ツールエラーとして返ります。
 
 ## `OperatePlayBackControlToolBar`
 

@@ -289,6 +289,7 @@ const QHash<QString, MainWindow::MCPCommandHandler>& MainWindow::mcpCommandHandl
     static const QHash<QString, MCPCommandHandler> handlers{
         { QString::fromUtf8( Protocol::Events::McpGetState ), &MainWindow::handleMCPGetState },
         { QString::fromUtf8( Protocol::Events::McpGetScreenshot ), &MainWindow::handleMCPGetScreenshot },
+        { QString::fromUtf8( Protocol::Events::McpListColorMapPresets ), &MainWindow::handleMCPListColorMapPresets },
         { QString::fromUtf8( Protocol::Events::McpConnect ), &MainWindow::handleMCPConnect },
         { QString::fromUtf8( Protocol::Events::Initialize ), &MainWindow::handleMCPInitialize },
         { QString::fromUtf8( Protocol::Events::McpDisconnect ), &MainWindow::handleMCPDisconnect },
@@ -337,6 +338,20 @@ MainWindow::MCPCommandResult MainWindow::handleMCPGetScreenshot( const QString&,
         return { {}, "screenshot_capture_failed", "Failed to capture the visualization screen" };
     }
     return { {}, {}, {}, screenshot };
+}
+
+// Color Map Editor の Preset タブに並ぶ色マップ名の一覧、または読み込みエラーを返す。
+MainWindow::MCPCommandResult MainWindow::handleMCPListColorMapPresets( const QString&, const QJsonObject& )
+{
+    const QStringList presets = ColorMapEditor::presetNames();
+    if( presets.isEmpty() )
+    {
+        return { {}, "color_map_presets_unavailable", "Failed to load the color map presets" };
+    }
+
+    QVariantMap result;
+    result.insert( QString::fromUtf8( Protocol::Key::McpColorMapPresets ), presets );
+    return { result, {}, {} };
 }
 
 // 引数のリピートレベルを適用し、適用後の値またはエラーを返す。

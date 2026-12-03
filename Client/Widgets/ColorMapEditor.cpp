@@ -1,6 +1,9 @@
 #include "ColorMapEditor.h"
 #include "ui_ColorMapEditor.h"
 
+// Preset タブとプリセット名の取得で共用する、色マップ定義のリソースパス。
+static constexpr char k_default_color_map_path[] = ":/Resources/json/DefaultColorMap.json";
+
 ColorMapEditor::ColorMapEditor( QWidget *parent )
     : QDialog( parent )
     , ui( new Ui::ColorMapEditor )
@@ -24,6 +27,18 @@ void ColorMapEditor::setDefaultColorMap( const QVector<QColor>& colors )
 QVector<QColor> ColorMapEditor::getColorMap()
 {
     return ui->colorMapPalette->getColors();
+}
+
+// Preset タブに並ぶ色マップ名を表示順で返す。定義を読み込めない場合は空のリストを返す。
+QStringList ColorMapEditor::presetNames()
+{
+    QStringList names;
+    const QList<QPair<QString, QVector<QColor>>> colorList = loadDefaultColorMap( k_default_color_map_path );
+    for( const auto& preset : colorList )
+    {
+        names.append( preset.first );
+    }
+    return names;
 }
 
 void ColorMapEditor::initialize()
@@ -65,7 +80,7 @@ void ColorMapEditor::initializePreset()
     ui->colorMapTableWidget->verticalHeader()->setVisible( false );   // 縦（行）のヘッダーを非表示
     ui->colorMapTableWidget->horizontalHeader()->setSectionResizeMode( QHeaderView::Stretch );
 
-    QList<QPair<QString, QVector<QColor>>> colorList = loadDefaultColorMap( ":/Resources/json/DefaultColorMap.json" );
+    QList<QPair<QString, QVector<QColor>>> colorList = loadDefaultColorMap( k_default_color_map_path );
     if( colorList.isEmpty() )
     {
         qWarning() << "No color maps loaded!";
