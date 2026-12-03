@@ -1,6 +1,6 @@
 # PBVR MCP
 
-ChatGPT Work（デスクトップアプリ内）またはClaude Desktop → MCP stdio → `server.py` → `command.txt` → Client →
+Codex、ChatGPT Work（デスクトップアプリ内）、Claude Desktopのいずれか → MCP stdio → `server.py` → `command.txt` → Client →
 `structured.log` → Python → 接続元アプリの構成です。PythonはPBVRを起動しません。
 PBVRは利用者が手動起動します。通信フォルダーごとにPBVR・Python各1インスタンスを前提とします。
 
@@ -22,10 +22,7 @@ IPv4 または IPv6 アドレスを指定すると、今回の接続だけホス
 s86のClaude Codeから接続する場合は、[s86からのリモート接続](#s86からのリモート接続)を参照してください。
 WindowsはWin32 API、macOSはPOSIX APIでローカルファイルを読み書きします。
 LinuxのPBVR側ファイル通信は未対応です。OpenXRも対象外です。
-2026-11-10に、利用者がWindowsのChatGPTデスクトップアプリ内のWorkでSTDIO接続し、
-`get_state`を取得できたことを確認しています。接続手順は3.1節を参照してください。
-macOSの設定画面・接続、および第5節のその他の検証項目は未確認です。
-今回のREADME更新ではビルド・プログラム実行・テストを行っていません。
+ローカル接続の設定は第1〜3節、`get_state`による状態取得の確認実績は[3.5節](#35-疎通確認)を参照してください。
 
 ## キャンセルと全データ削除
 
@@ -70,7 +67,7 @@ macOSの設定画面・接続、および第5節のその他の検証項目は�
 | ../Widgets/MCPWidget.h/.cpp/.ui | 最新10件の表示専用ドック |
 | PROTOCOL.md | ファイル通信、状態取得とスクリーンショットの応答仕様 |
 | chatgpt_mcp.windows.example.toml | Windows用のChatGPT MCP設定例 |
-| chatgpt_mcp.macos.example.toml | macOS用のChatGPT MCP設定例 |
+| chatgpt_mcp.macos.example.toml | macOS用のCodex MCP設定例 |
 
 既存ファイルの変更箇所：
 
@@ -96,201 +93,213 @@ macOSの設定画面・接続、および第5節のその他の検証項目は�
 - PBVRのデータ読み込みスレッドは入力のコピーから読み込み結果を生成し、
   GUI処理が要求の有効性を判定してからモデルへ反映します。
 
-## 1. 専用Python環境の準備（利用者が実施）
+## 1. 専用Python環境の準備
 
-Python 3.11以上を使用します。パスは利用環境に実在するリポジトリの絶対パスへ置き換えます。
-以下のコマンドは利用者が実施するための例です。
+Python 3.11以上を使用します。以下のリポジトリパスは環境に合わせて置き換えてください。
+仮想環境の有効化は不要です。`requirements.txt`はMCP SDK `mcp==1.27.2`を指定しています。
 
-Windows（Developer Command Prompt for VS 2022）：
+### Windows
+
+Developer Command Prompt for VS 2022で実行します。`py -3.11`はインストール済みの3.11以上に合わせて変更できます。
 
 ```cmd
 cd /d "C:\path\to\CS-IS-PBVR\Client\MCP"
 py -3.11 -m venv .venv
+.venv\Scripts\python.exe --version
+```
+
+Python 3.11以上と表示されたら依存をインストールします。
+
+```cmd
 .venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
 
-macOS（ターミナル）：
+### macOS
+
+Python 3.12を使う例です。Homebrewを使う場合は `brew install python@3.12` で用意できます。
+以下ではHomebrewがインストール先を返します。別の方法でインストールした場合は、該当するPythonの絶対パスを指定してください。
+[HomebrewのPython 3.12](https://formulae.brew.sh/formula/python@3.12)
 
 ```sh
 cd '/Users/your-user/path/to/CS-IS-PBVR/Client/MCP'
-python3 -m venv .venv
+"$(brew --prefix python@3.12)/bin/python3.12" -m venv .venv
+.venv/bin/python --version
+```
+
+Python 3.11以上と表示されたら依存をインストールします。
+
+```sh
 .venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python -m pip show mcp
 ```
 
-Windowsの`py -3.11`はインストール済みの3.11以上を指定する起動方法に置き換えられます。
-macOSは`python3`がPython 3.11以上を指す環境で使用してください。
-環境の有効化は不要です。依存は移植元と同じMCP SDK 1.27.2（mcp）のみを直接指定し、
-Pillowなどの画像処理用依存は追加しません。
+`Version: 1.27.2` と表示されれば準備完了です。
 
-## 2. 通信先とPBVRの手動起動
+既存の `.venv` がXcode付属のPython 3.9で作成されていると、pipは `mcp==1.27.2` を候補から除外します。
+pipを更新しても仮想環境のPythonのバージョンは変わりません。`Client/MCP` に移動して次のように既存環境を退避し、作成手順をやり直してください。
+[PyPIの配布要件](https://pypi.org/project/mcp/1.27.2/)
 
-双方で環境変数`PBVR_CTRL_DIR`を必須とし、同じ既存の絶対ディレクトリを指定します。
-既定値・作業ディレクトリからの推測・ディレクトリ自動作成はありません。
-初期配置はリポジトリ内の`Client/MCP/ctrl`です（`ctrl/.gitkeep`でディレクトリを収録）。
-PBVRを手動起動する環境にも、Pythonと同じ通信先を設定します。
-WindowsではDeveloper Command Prompt for VS 2022から、次のようにPBVRを起動してください。
-
-```cmd
-set "PBVR_CTRL_DIR=C:\path\to\CS-IS-PBVR\Client\MCP\ctrl"
-"C:\path\to\PBVR\pbvr_client.exe"
+```sh
+mv .venv ".venv-py39-$(date +%Y%m%d-%H%M%S)"
 ```
 
-macOSでは次の設定を行ったターミナルから、実際のClient実行ファイルを直接起動してください。
-`.app`の場合は内部の`Contents/MacOS`にある実行ファイルのパスを指定します。
-Finderや既に起動済みのアプリには、このターミナルの環境変数は伝わりません。
+## 2. 通信先とPBVR Clientの起動
+
+PBVR Clientと接続元が起動するPythonの双方に、`PBVR_CTRL_DIR`で同じ既存ディレクトリの絶対パスを指定します。
+リポジトリ内の `Client/MCP/ctrl` を使えます。別のディレクトリを使う場合は事前に作成してください。
+
+### macOSでQt Creatorから起動する場合
+
+1. **Projects** で使用中のKitの **Run** を開き、`pbvr_client` の実行構成を選びます。
+2. **Environment** の **Add** で、名前に `PBVR_CTRL_DIR`、値に
+   `/Users/your-user/path/to/CS-IS-PBVR/Client/MCP/ctrl` に相当する絶対パスを引用符なしで入力します。
+3. 起動中のPBVR Clientを終了し、同じ実行構成で起動し直します。DebugとReleaseを切り替える場合は、使う実行構成ごとに設定します。
+
+[Qt Creatorの実行環境の設定](https://doc.qt.io/qtcreator/creator-how-set-project-environment.html#specify-the-run-environment)
+
+### macOSでターミナルから起動する場合
+
+環境変数を設定したターミナルから、`.app` 内の実行ファイルを直接起動します。
 
 ```sh
 export PBVR_CTRL_DIR='/Users/your-user/path/to/CS-IS-PBVR/Client/MCP/ctrl'
 '/path/to/PBVR.app/Contents/MacOS/pbvr_client'
 ```
 
-**ChatGPT・ClaudeのMCP設定の環境変数はPythonにだけ適用され、別途手動起動したPBVRには伝わりません。**
-フォルダーの変更時には両方を停止し、PBVRの起動環境と接続元アプリの設定を同時に変更してください。
+### Windowsでコマンドプロンプトから起動する場合
 
-PBVR起動時に存在しない通信ファイルは作成します。structured.logの既存内容は消去しません。
-通信先未指定・相対パス・不存在・権限エラーでは、MCPドックへエラーを保持して受付を停止します。
-PBVRの通常利用は継続できます。Tools → MCPで確認し、修正後にPBVRを再起動してください。
+Developer Command Prompt for VS 2022で環境変数を設定し、同じウィンドウから起動します。
+
+```cmd
+set "PBVR_CTRL_DIR=C:\path\to\CS-IS-PBVR\Client\MCP\ctrl"
+"C:\path\to\PBVR\pbvr_client.exe"
+```
+
+いずれの方法でも、PBVR Clientの **Tools → MCP** を開き、エラーが出ていないことを確認します。
+PBVR Clientは起動時に不足している通信ファイルを作成し、既存の `structured.log` は保持します。
+通信先の指定や権限にエラーがある場合は、修正してからPBVR Clientを再起動してください。
 
 ## 3. 接続元アプリの設定
 
-ChatGPTとClaudeのどちらか一方だけでPBVR用Pythonサーバーを起動します。
-実際のアプリ設定は利用者が変更してください。設定例で実設定ファイル全体を上書きしないでください。
+第1節のPython環境と第2節で起動したPBVR Clientを使います。接続元では同じ端末上のローカルチャットを使います。
+設定例のパスは実在する絶対パスに置き換え、`PBVR_CTRL_DIR`はPBVR Clientの起動設定と揃えてください。
+接続元アプリが `server.py` を起動します。同じ通信フォルダーでは、接続元を1つだけ有効にしてください。
+別の接続元を使っていた場合は[3.4節](#34-接続元の切り替え)の手順で切り替えます。
 
-### 3.1 ChatGPT Work（Windowsのデスクトップアプリ内で接続確認済み）
+### 3.1 Codex（macOS）
 
-WindowsのChatGPTデスクトップアプリ内のWorkで、以下の手順によるSTDIO接続と
-`get_state`の取得を利用者が確認済みです（2026-11-10）。
-Web・クラウド環境への接続手順ではありません。
-
-1. 第1節のPython環境を準備します。
-2. Claude Code・Claude Desktopなど、ほかの接続元のPBVR用Pythonサーバーを停止します。
-3. 第2節のとおり、`PBVR_CTRL_DIR`を設定した同じPowerShellからPBVRを手動起動します。
-   起動済みのPBVRには環境変数が伝わらないため、必要に応じて起動し直します。
-   Tools → MCPを開き、エラーが表示されていないことを確認します。データの読み込みは必須ではありません。
-4. ChatGPTの「設定 → MCP servers → Add server」を開き、下表の項目を登録します。
-   画面によっては「設定 → プラグイン → MCP → 追加 → カスタムMCPに接続する」です。
-
-macOS用の設定値も併記しますが、画面名・配置および接続は未確認です。
-
-| 項目 | Windows | macOS |
-|---|---|---|
-| 名前 | `pbvr` | `pbvr` |
-| タイプ | `STDIO` | `STDIO` |
-| 起動用コマンド | `C:/path/to/CS-IS-PBVR/Client/MCP/.venv/Scripts/python.exe` | `/Users/your-user/path/to/CS-IS-PBVR/Client/MCP/.venv/bin/python` |
-| 引数（1項目） | `C:/path/to/CS-IS-PBVR/Client/MCP/server.py` | `/Users/your-user/path/to/CS-IS-PBVR/Client/MCP/server.py` |
-| 環境変数 `PBVR_CTRL_DIR` | `C:/path/to/CS-IS-PBVR/Client/MCP/ctrl` | `/Users/your-user/path/to/CS-IS-PBVR/Client/MCP/ctrl` |
-| 環境変数 `PBVR_MCP_TIMEOUT_SECONDS` | `120` | `120` |
-| 環境変数パススルー | 追加不要 | 追加不要 |
-| 作業ディレクトリ | `C:/path/to/CS-IS-PBVR/Client/MCP` | `/Users/your-user/path/to/CS-IS-PBVR/Client/MCP` |
-
-パスはすべて実在する絶対パスに置き換えます。UIの各欄には囲み引用符を付けず入力します。
-仮想環境の有効化やシェルを経由する起動用コマンドは不要です。
-
-細かな設定は、ホストの`config.toml`の`mcp_servers.pbvr`で指定します。
-公式資料の既定の保存先はWindowsの`%USERPROFILE%/.codex/config.toml`、macOSの`~/.codex/config.toml`です。
-`CODEX_HOME`やプロジェクト設定を使用している場合は、実際にアプリが参照する設定を確認してください。
-これはClaudeのJSON設定とは別の形式です。
-
-- Windows: [chatgpt_mcp.windows.example.toml](chatgpt_mcp.windows.example.toml)
-- macOS: [chatgpt_mcp.macos.example.toml](chatgpt_mcp.macos.example.toml)
-
-アプリを完全終了して設定をバックアップし、既存の`pbvr`表があれば編集、なければ表を追加します。
-同名の表を重複追加しないでください。他のサーバーや設定は保持します。
-
-5. UIで登録・保存した後にアプリを完全終了し、`config.toml`の既存の`[mcp_servers.pbvr]`内へ
-   次の2行を追加します。同じキーがあれば値を更新します。
+1. Codexを完全終了し、既存の `~/.codex/config.toml` があればバックアップします。
+   `CODEX_HOME` や信頼済みプロジェクトの `.codex/config.toml` を使う場合は、実際に参照される設定ファイルを編集します。
+2. 次の設定を追加します。既存の `[mcp_servers.pbvr]` と `[mcp_servers.pbvr.env]` があれば、その項目を更新します。
+   他のサーバーや設定は保持します。
 
    ```toml
+   [mcp_servers.pbvr]
+   command = "/Users/your-user/path/to/CS-IS-PBVR/Client/MCP/.venv/bin/python"
+   args = ["/Users/your-user/path/to/CS-IS-PBVR/Client/MCP/server.py"]
+   cwd = "/Users/your-user/path/to/CS-IS-PBVR/Client/MCP"
    tool_timeout_sec = 180
    enabled_tools = ["get_state", "get_screenshot", "set_repetition_level", "operate_play_back_control_tool_bar", "operate_time_step_control_tool_bar", "load_local_object", "connect", "initialize", "disconnect"]
+
+   [mcp_servers.pbvr.env]
+   PBVR_CTRL_DIR = "/Users/your-user/path/to/CS-IS-PBVR/Client/MCP/ctrl"
+   PBVR_MCP_TIMEOUT_SECONDS = "120"
    ```
 
-   `[mcp_servers.pbvr.env]`の項目として書かず、`[mcp_servers.pbvr]`内に配置してください。
+3. Codexを起動し、ローカルのチャットで `/mcp` を開いて `pbvr` が有効か確認します。[3.5節](#35-疎通確認)でツールを呼び出します。
 
-UIとTOMLは同じ登録内容を編集する方法であり、別名のPBVRサーバーを二重登録しません。
+[macOS用のTOML設定例](chatgpt_mcp.macos.example.toml) · [CodexのMCP設定](https://learn.chatgpt.com/docs/extend/mcp)
 
-Pythonの応答待ちは120秒、ホストのツール実行期限は180秒とする例です。
-公式資料のホスト側既定値60秒ではPythonより先に期限切れになるため、明示的に設定します。
-初期のログ読み取り・I/O・要求ロック待ちはPythonの応答待ち期限に含まれないため、180秒以内の完了保証はありません。
-`get_state`は一度に1件ずつ呼び出してください。Python側の値を増やす際はホスト側も調整します。
+### 3.2 ChatGPT Work（Windowsのデスクトップアプリ）
 
-6. PBVRを起動した状態でChatGPTを起動し、`pbvr`を有効にします。
-   アプリが再起動を案内した場合はそれに従い、設定変更後にPythonサーバーを再起動します。
-   PythonサーバーはChatGPTが起動するため、`server.py`を別途手動実行する必要はありません。
-7. Workのローカルプロジェクトのチャットで`/mcp`を開き、`pbvr`の接続状況を確認します。
-   「pbvrのget_stateを1回呼び出して、現在の状態を取得してください」と依頼します。
-   ツール実行の承認画面が表示された場合は承認します。
-8. 応答に`ok:true`と`result`が含まれることを確認します。PBVRのMCPドックにもコマンドと応答が表示されます。
-   データ未登録時の`result.objects:[]`・`result.current_time_step:null`は正常です。
+1. **設定 → MCP servers → Add server** を開きます。画面によっては **設定 → プラグイン → MCP → 追加 → カスタムMCPに接続する** から登録します。
+2. 下表の値を入力して保存します。UIの各欄には引用符なしで入力します。
 
-接続できない場合は、Python実行ファイル・`server.py`のパスと依存パッケージ、
-双方の`PBVR_CTRL_DIR`、PBVRのMCPドックのエラーを確認してください。
-`pbvr`が表示されない場合は、ローカルのチャットであること、サーバーの有効化と再起動を確認します。
-Pythonの診断はstderrへ出力されます。
+   | 項目 | 入力例 |
+   | --- | --- |
+   | 名前 | `pbvr` |
+   | タイプ | `STDIO` |
+   | 起動用コマンド | `C:/path/to/CS-IS-PBVR/Client/MCP/.venv/Scripts/python.exe` |
+   | 引数（1項目） | `C:/path/to/CS-IS-PBVR/Client/MCP/server.py` |
+   | 環境変数 `PBVR_CTRL_DIR` | `C:/path/to/CS-IS-PBVR/Client/MCP/ctrl` |
+   | 環境変数 `PBVR_MCP_TIMEOUT_SECONDS` | `120` |
+   | 作業ディレクトリ | `C:/path/to/CS-IS-PBVR/Client/MCP` |
 
-公式の接続方法・TOML・タイムアウトの説明：
-[Model Context Protocol](https://learn.chatgpt.com/docs/extend/mcp)（2026-10-27参照）。
-ローカルホストの設定が適用されるチャットが対象であり、Web・クラウド環境への接続設定は本手順の範囲外です。
+3. ChatGPTを完全終了し、設定をバックアップします。通常は `%USERPROFILE%/.codex/config.toml` を開き、
+   [Windows用のTOML設定例](chatgpt_mcp.windows.example.toml)に従って、既存の `[mcp_servers.pbvr]` に
+   `tool_timeout_sec` と `enabled_tools` を追加または更新します。UIの登録の代わりに、同じTOML設定例から直接登録することもできます。
+4. ChatGPTを起動し、Workのローカルプロジェクトのチャットで `/mcp` を開いて `pbvr` が有効か確認します。
+   [3.5節](#35-疎通確認)でツールを呼び出します。
 
-### 3.2 Claude Desktop
+CodexとChatGPT Workの設定例では、Pythonの応答待ちを120秒、ホストのツール実行期限を180秒としています。
+Python側の値を増やす場合はホスト側も調整してください。初期のログ読み取り、I/O、要求ロック待ちはPythonの応答待ち時間とは別にかかります。
+[ホストのMCP設定リファレンス](https://learn.chatgpt.com/docs/config-file/config-reference)
 
-設定例はOSごとに用意しています。
+### 3.3 Claude Desktop
+
+1. macOSでは `~/Library/Application Support/Claude/claude_desktop_config.json` を編集します。
+   **Settings → Developer → Edit Config** がある場合は、そこから設定ファイルを表示できます。
+   編集前にClaude Desktopを完全終了し、既存のファイルがあればバックアップします。
+2. 新規ファイルには次の設定を保存します。既存ファイルに `mcpServers` がある場合は、その中の `pbvr` だけを追加または更新します。
+   他のサーバーや設定は保持します。
+
+   ```json
+   {
+     "mcpServers": {
+       "pbvr": {
+         "command": "/Users/your-user/path/to/CS-IS-PBVR/Client/MCP/.venv/bin/python",
+         "args": ["/Users/your-user/path/to/CS-IS-PBVR/Client/MCP/server.py"],
+         "env": {
+           "PBVR_CTRL_DIR": "/Users/your-user/path/to/CS-IS-PBVR/Client/MCP/ctrl",
+           "PBVR_MCP_TIMEOUT_SECONDS": "120"
+         }
+       }
+     }
+   }
+   ```
+
+3. Claude Desktopを起動し、チャット入力欄の **＋ → Connectors** で `pbvr` と `get_state` を確認します。
+   [3.5節](#35-疎通確認)でツールを呼び出します。
 
 | OS | 設定例 | 仮想環境内のPython |
-|---|---|---|
-| Windows | [claude_desktop_config.example.json](claude_desktop_config.example.json) | `.venv/Scripts/python.exe` |
+| --- | --- | --- |
 | macOS | [claude_desktop_config.macos.example.json](claude_desktop_config.macos.example.json) | `.venv/bin/python` |
-| Linux | [claude_desktop_config.linux.example.json](claude_desktop_config.linux.example.json) | `.venv/bin/python` |
+| Windows | [claude_desktop_config.example.json](claude_desktop_config.example.json) | `.venv/Scripts/python.exe` |
+| Linux（パス形式の参考） | [claude_desktop_config.linux.example.json](claude_desktop_config.linux.example.json) | `.venv/bin/python` |
 
-macOS形式のパスで記載すると、設定内容は次のようになります。
+[Claude DesktopのローカルMCP設定](https://modelcontextprotocol.io/docs/develop/connect-local-servers) · [接続状況の確認方法](https://support.claude.com/en/articles/10949351-getting-started-with-local-mcp-servers-on-claude-desktop)
 
-```json
-{
-  "mcpServers": {
-    "pbvr": {
-      "command": "/Users/your-user/path/to/CS-IS-PBVR/Client/MCP/.venv/bin/python",
-      "args": ["/Users/your-user/path/to/CS-IS-PBVR/Client/MCP/server.py"],
-      "env": {
-        "PBVR_CTRL_DIR": "/Users/your-user/path/to/CS-IS-PBVR/Client/MCP/ctrl",
-        "PBVR_MCP_TIMEOUT_SECONDS": "120"
-      }
-    }
-  }
-}
-```
+### 3.4 接続元の切り替え
 
-`command`、`args`、`PBVR_CTRL_DIR`をすべて利用環境に実在する絶対パスへ置き換えてください。
-`~`や`$HOME`、`%USERPROFILE%`の自動展開には依存しません。
+1. 実行中の要求が終わってから、使用中の接続元アプリを完全終了します。PBVR用のPythonプロセスが停止したことを確認します。
+2. 同じ通信フォルダーを使う別の接続元も開く場合は、そちらで `pbvr` が自動起動しないように設定します。
+   例えばCodexの `[mcp_servers.pbvr]` では `enabled = false` を指定できます。
+3. 切り替え先で `pbvr` を有効にし、同じ `PBVR_CTRL_DIR` で接続します。
 
-Linuxの例はパス形式の参考として保持しています。PBVRのMCP通信およびClaude DesktopのLinux対応を示しません。
+通信先が同じでファイルに異常がなければ、PBVR Clientは起動したままで構いません。
+通常の切り替えでは `command.txt` と `structured.log` をそのまま使います。
+複数のPythonプロセス間の排他制御は実装していないため、別名での登録や別チャットからの二重起動にも注意してください。
 
-1. Python環境の準備を完了してからClaude Desktopを完全終了します。
-2. 実設定ファイルを日時付きの別名へコピーしてバックアップします。
-3. 実設定をエディターで開き、`mcpServers.pbvr`だけを
-   上表から選んだ設定例のpbvr項目へ置き換えます。
-   他のMCPサーバー・トップレベル項目・pbvrに必要な独自設定は保持してください。
-   設定例のファイル全体で実設定を上書きしないでください。
-4. `command`をOSに応じた仮想環境内Pythonの絶対パス、`args`を移植先`server.py`の絶対パス、
-   `env.PBVR_CTRL_DIR`をPBVRと同一の絶対パスにします。
-   `PBVR_VISUALIZER`などプロトタイプの自動起動用指定は不要です。
-5. PBVRを前項の環境で手動起動してからClaude Desktopを起動します。
+### 3.5 疎通確認
 
-タイムアウトはPython側の`PBVR_MCP_TIMEOUT_SECONDS`（正の有限数、秒、既定120）です。
-変更後はClaude DesktopのPythonサーバーを再起動します。MCP診断はstderrへ出力し、
-stdoutにはstdioプロトコル以外を出力しません。
+1. 接続元のチャットで次のように依頼します。ツール実行の承認が表示された場合は承認します。
 
-### 3.3 ChatGPT・Claudeの切り替え
+   > `pbvr` の MCP ツール `get_state` を引数なしで1回呼び出して、結果を表示してください。
 
-1. 実行中の要求の終了を待ちます。応答待ちがあれば完了またはキャンセル後の終了を確認します。
-2. 使用中の接続元アプリを完全終了し、そのPBVR用Pythonサーバーが停止したことを確認します。
-3. ChatGPT側は`pbvr`を無効、Claude側はPBVR項目を外すなど、使わない側で自動起動しない設定にします。
-   設定変更前にはバックアップし、他のMCPサーバー設定は保持してください。
-4. 切り替え先だけを有効にし、同じ`PBVR_CTRL_DIR`で接続します。
+2. 応答に `ok: true` と `result` が含まれ、PBVR Clientの **Tools → MCP** に要求と応答が表示されれば疎通成功です。
+   PBVR Serverへの接続やデータの登録は不要です。データ未登録時の `result.objects` は `[]`、`result.current_time_step` は `null` です。
 
-PBVRは、通信先の変更やファイル異常がなければ起動したままで構いません。
-通常の切り替えでは通信ファイルを削除・編集しません。
-別名のサーバー登録や別チャット・別クライアントによる二重起動にも注意してください。
-複数Pythonプロセスの競合を防ぐプロセス間ロックは実装していません。
+`pbvr` が表示されない場合は、接続元の再起動と有効化、Python実行ファイルと `server.py` のパス、仮想環境の依存パッケージを確認します。
+ツールが表示されても応答がない場合は、PBVR Clientが起動していること、双方の `PBVR_CTRL_DIR`、PBVRのMCPドックのエラーを確認します。
+Pythonの診断は標準エラー出力に記録されます。
+
+以下の組み合わせで、利用者がローカルのSTDIO接続と `get_state` による状態取得を確認しています。
+
+| OS | 接続元 | 確認内容 |
+| --- | --- | --- |
+| macOS | Codex | `get_state` で状態を取得 |
+| macOS | Claude Desktop | `get_state` で状態を取得 |
+| Windows | ChatGPT Work（デスクトップアプリ） | `get_state` で状態を取得（2026-11-10） |
 
 ## 4. 運用
 
@@ -323,9 +332,8 @@ Windowsが開いているファイルの削除・置換を拒否する場合、�
 
 ## 5. 利用者による実機確認（Windows・macOSそれぞれ）
 
-WindowsのChatGPT WorkでのSTDIO接続と`get_state`取得は利用者が確認済みです（3.1節）。
-以下は追加の検証項目であり、すべてを確認済みとするものではありません。
-利用者が対象OSのClientをビルドした後、未確認の項目を順に確認してください。
+ローカルのSTDIO接続と `get_state` による状態取得の確認実績は[3.5節](#35-疎通確認)を参照してください。
+以下は対象OSでの追加の検証項目です。
 
 1. 両プロセスに同じ既存の絶対通信パスを設定し、PBVR→接続元アプリの順で起動する。
    macOSではMCP受付がWindows専用エラーにならないこと、日本語・空白を含むパスでも接続できることを確認する。
@@ -350,7 +358,7 @@ WindowsのChatGPT WorkでのSTDIO接続と`get_state`取得は利用者が確認
    同じサーバの IP を`connect`の`ip_address`で指定し、接続できることと画面のアドレス入力欄が保持されることを確認する。
    再接続後に Communication 画面で Apply を押し、変更した設定で初期化されることを確認する。
    `disconnect`後に接続できない IP を指定し、`connected: false`と理由が返り、再接続できることを確認する。
-3. ClaudeとChatGPTを前節どおり切り替え、どちらからも状態取得できることを確認する。
+3. [3.4節](#34-接続元の切り替え)の手順で接続元を切り替え、それぞれから状態を取得できることを確認する。
 4. PBVRを停止して状態取得を要求し、Pythonの応答待ち期限で失敗し、自動再送しないことを確認する。
    PBVRを再起動してから新しい要求を1回送り、古い応答と混同しないことを確認する。
 5. 応答待ちをキャンセルし、次の要求が開始できること、要求が自動再送されないことを確認する。
