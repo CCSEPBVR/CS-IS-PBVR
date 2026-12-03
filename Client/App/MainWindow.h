@@ -177,6 +177,11 @@ private:
     MCPCommandResult handleMCPSetRepetitionLevel( const QString&, const QJsonObject& arguments );
     MCPCommandResult handleMCPLoadObject( const QString& requestId, const QJsonObject& arguments );
     MCPCommandResult handleMCPSetDisplay( const QString&, const QJsonObject& arguments );
+    MCPCommandResult handleMCPSetKeepInitial( const QString&, const QJsonObject& arguments );
+    MCPCommandResult handleMCPSetKeepFinal( const QString&, const QJsonObject& arguments );
+    MCPCommandResult handleMCPSetFocus( const QString&, const QJsonObject& arguments );
+    MCPCommandResult handleMCPSetObjectColor( const QString& requestId, const QJsonObject& arguments );
+    MCPCommandResult handleMCPSetObjectOpacity( const QString& requestId, const QJsonObject& arguments );
     MCPCommandResult handleMCPOperateTimeStepControlToolBar( const QString&, const QJsonObject& arguments );
     MCPCommandResult handleMCPOperatePlayBackControlToolBar( const QString& requestId, const QJsonObject& arguments );
     void finishMCPPlayBackControlToolBarOperation( QVariantMap result, const QString& code = {}, const QString& message = {} );

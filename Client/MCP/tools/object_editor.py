@@ -1,4 +1,5 @@
 """ObjectEditorのMCPツール定義。"""
+from math import isclose
 from typing import Annotated
 
 from mcp.server.fastmcp import FastMCP
@@ -14,6 +15,40 @@ class LoadObjectResult(BaseModel):
 
 class SetDisplayResult(BaseModel):
     applied: bool = Field(strict=True, description="ObjectEditor の対象行に指定した表示状態が反映されているか")
+
+
+class SetKeepInitialResult(BaseModel):
+    object_uuid: str = Field(strict=True, description="設定を確認した ObjectEditor の ID")
+    keep_initial: bool = Field(strict=True, description="対象行に適用された Keep Initial の設定値")
+    show_before_minimum: bool = Field(strict=True, description="現在のタイムステップが最小より前の場合に最小タイムステップを表示する設定か")
+
+
+class SetKeepFinalResult(BaseModel):
+    object_uuid: str = Field(strict=True, description="設定を確認した ObjectEditor の ID")
+    keep_final: bool = Field(strict=True, description="対象行に適用された Keep Final の設定値")
+    show_after_maximum: bool = Field(strict=True, description="現在のタイムステップが最大より後の場合に最大タイムステップを表示する設定か")
+
+
+class SetFocusResult(BaseModel):
+    object_uuid: str = Field(strict=True, description="設定を確認した ObjectEditor の ID")
+    focus: bool = Field(strict=True, description="対象行に適用された Focus の設定値")
+
+
+RGBComponent = Annotated[int, Field(strict=True, ge=0, le=255)]
+PolygonColor = Annotated[list[RGBComponent], Field(strict=True, min_length=3, max_length=3)]
+
+
+class SetObjectColorResult(BaseModel):
+    uuid: str = Field(strict=True, description="色を確認した ObjectEditor オブジェクトの UUID")
+    color: PolygonColor = Field(description="描画用ポリゴンから確認した赤・緑・青の値")
+
+
+PolygonOpacity = Annotated[float, Field(strict=True, ge=0, le=1, allow_inf_nan=False)]
+
+
+class SetObjectOpacityResult(BaseModel):
+    id: str = Field(strict=True, description="不透明度を確認した ObjectEditor の ID")
+    opacity: PolygonOpacity = Field(description="対象オブジェクトに適用された不透明度")
 
 
 def register_tools(mcp: FastMCP, transport: FileTransport) -> None:
@@ -60,6 +95,145 @@ def register_tools(mcp: FastMCP, transport: FileTransport) -> None:
             error = response["error"]
             raise RuntimeError(f"{error['code']}: {error['message']}")
         return SetDisplayResult(applied=response["result"].get("Applied"))
+
+    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, idempotentHint=True))
+    async def set_keep_initial(
+        object_uuid: Annotated[str, Field(strict=True, min_length=1, description="get_state の result.objects[].uuid にある ObjectEditor の ID")],
+        keep_initial: Annotated[bool, Field(strict=True, description="true で ON、false で OFF")],
+    ) -> SetKeepInitialResult:
+        """
+        処理内容：指定した ObjectEditor の行の Keep Initial を更新する。
+        LLM向け説明：ON の場合、現在のタイムステップが対象の最小より前なら、
+        最小タイムステップの状態を表示し続ける。OFF の場合、その範囲では対象を非表示にする。
+        表示には Display が ON であることと、最小タイムステップのデータが読み込み済みであることが必要。
+        完了条件(同期)：要求に対応する成功応答で対象の ID と適用値が一致することを確認し、
+        適用値と最小タイムステップより前での表示動作を返す。
+        R/W(副作用)：W
+        """
+        response = await transport.request(
+            "SetKeepInitial", arguments={"UUID": object_uuid, "IsKeepInitial": keep_initial}
+        )
+        if not response["ok"]:
+            error = response["error"]
+            raise RuntimeError(f"{error['code']}: {error['message']}")
+
+        result = response["result"]
+        applied_uuid = result.get("UUID")
+        applied_keep_initial = result.get("IsKeepInitial")
+        if applied_uuid != object_uuid or applied_keep_initial is not keep_initial:
+            raise RuntimeError("object_apply_failed: PBVR did not confirm the requested Keep Initial setting.")
+        return SetKeepInitialResult(
+            object_uuid=applied_uuid,
+            keep_initial=applied_keep_initial,
+            show_before_minimum=applied_keep_initial,
+        )
+
+    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, idempotentHint=True))
+    async def set_keep_final(
+        object_uuid: Annotated[str, Field(strict=True, min_length=1, description="get_state の result.objects[].uuid にある ObjectEditor の ID")],
+        keep_final: Annotated[bool, Field(strict=True, description="true で ON、false で OFF")],
+    ) -> SetKeepFinalResult:
+        """
+        処理内容：指定した ObjectEditor の行の Keep Final を更新する。
+        LLM向け説明：ON の場合、現在のタイムステップが対象の最大より後なら、
+        最大タイムステップの状態を表示し続ける。OFF の場合、その範囲では対象を非表示にする。
+        表示には Display が ON であることと、最大タイムステップのデータが読み込み済みであることが必要。
+        完了条件(同期)：要求に対応する成功応答で対象の ID と適用値が一致することを確認し、
+        適用値と最大タイムステップより後での表示動作を返す。
+        R/W(副作用)：W
+        """
+        response = await transport.request(
+            "SetKeepFinal", arguments={"UUID": object_uuid, "IsKeepFinal": keep_final}
+        )
+        if not response["ok"]:
+            error = response["error"]
+            raise RuntimeError(f"{error['code']}: {error['message']}")
+
+        result = response["result"]
+        applied_uuid = result.get("UUID")
+        applied_keep_final = result.get("IsKeepFinal")
+        if applied_uuid != object_uuid or applied_keep_final is not keep_final:
+            raise RuntimeError("object_apply_failed: PBVR did not confirm the requested Keep Final setting.")
+        return SetKeepFinalResult(
+            object_uuid=applied_uuid,
+            keep_final=applied_keep_final,
+            show_after_maximum=applied_keep_final,
+        )
+
+    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, idempotentHint=True))
+    async def set_focus(
+        object_uuid: Annotated[str, Field(strict=True, min_length=1, description="get_state の result.objects[].uuid にある ObjectEditor の ID")],
+        focus: Annotated[bool, Field(strict=True, description="true で ON、false で OFF")],
+    ) -> SetFocusResult:
+        """
+        処理内容：指定した ObjectEditor の行の Focus を設定する。
+        LLM向け説明：Focus が ON のオブジェクトはフォーカス対象となる。
+        フォーカス対象のオブジェクトの座標範囲を基準に表示座標を更新する。
+        フォーカス対象がなくなった場合は直前の表示座標範囲を保持する。
+        完了条件(同期)：要求に対応する成功応答で対象の ID と適用値が一致することを確認し、返す。
+        R/W(副作用)：W
+        """
+        response = await transport.request("SetFocus", arguments={"UUID": object_uuid, "IsFocus": focus})
+        if not response["ok"]:
+            error = response["error"]
+            raise RuntimeError(f"{error['code']}: {error['message']}")
+
+        result = response["result"]
+        applied_uuid = result.get("UUID")
+        applied_focus = result.get("IsFocus")
+        if applied_uuid != object_uuid or applied_focus is not focus:
+            raise RuntimeError("object_apply_failed: PBVR did not confirm the requested Focus setting.")
+        return SetFocusResult(object_uuid=applied_uuid, focus=applied_focus)
+
+    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, idempotentHint=True))
+    async def set_object_color(
+        uuid: Annotated[str, Field(strict=True, min_length=1, description="get_state の result.objects[].uuid にある ObjectEditor の UUID")],
+        color: Annotated[PolygonColor, Field(description="赤・緑・青の順に 0～255 の整数を3つ指定")],
+    ) -> SetObjectColorResult:
+        """
+        処理内容：指定した UUID のポリゴン全体を指定の単色に設定する。
+        LLM向け説明：対象は .stl ファイルと .kvsml ファイルのポリゴンオブジェクトに限る。
+        色は [R, G, B] の3値で、各値は 0～255 の整数。対象は描画用に読み込み済みである必要がある。
+        完了条件(同期)：要求に対応する成功応答を受け取り、描画用ポリゴンから確認した UUID と RGB を返す。
+        R/W(副作用)：W
+        """
+        response = await transport.request("SetObjectColor", arguments={"UUID": uuid, "PolygonColor": color})
+        if not response["ok"]:
+            error = response["error"]
+            raise RuntimeError(f"{error['code']}: {error['message']}")
+
+        result = response["result"]
+        applied = SetObjectColorResult(uuid=result.get("UUID"), color=result.get("PolygonColor"))
+        if applied.uuid != uuid or applied.color != color:
+            raise RuntimeError("object_apply_failed: PBVR did not confirm the requested polygon color.")
+        return applied
+
+    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, idempotentHint=True))
+    async def set_object_opacity(
+        id: Annotated[str, Field(strict=True, min_length=1, description="get_state の result.objects[].uuid にある ObjectEditor の ID")],
+        opacity: Annotated[PolygonOpacity, Field(description="0〜1 の範囲で 0.01 刻みの不透明度")],
+    ) -> SetObjectOpacityResult:
+        """
+        処理内容：指定した ObjectEditor のポリゴンオブジェクト全体の不透明度を設定する。
+        LLM向け説明：対象は .stl ファイルと .kvsml ファイルのポリゴンオブジェクトに限る。
+        不透明度は 0〜1 の範囲で 0.01 刻み。0 は完全に透明、1 は完全に不透明。
+        完了条件(同期)：要求に対応する成功応答を受け取り、対象の ID と適用値を確認して返す。
+        R/W(副作用)：W
+        """
+        requested = round(opacity, 2)
+        if not isclose(opacity, requested, rel_tol=0, abs_tol=1e-9):
+            raise ValueError("Opacity must be specified in increments of 0.01.")
+
+        response = await transport.request("SetObjectOpacity", arguments={"UUID": id, "PolygonOpacity": requested})
+        if not response["ok"]:
+            error = response["error"]
+            raise RuntimeError(f"{error['code']}: {error['message']}")
+
+        result = response["result"]
+        applied = SetObjectOpacityResult(id=result.get("UUID"), opacity=result.get("PolygonOpacity"))
+        if applied.id != id or applied.opacity != requested:
+            raise RuntimeError("object_apply_failed: PBVR did not confirm the requested polygon opacity.")
+        return applied
 
 
 # MCPツールの記入例。

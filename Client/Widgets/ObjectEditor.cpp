@@ -6,10 +6,15 @@
 #include "../MCP/MCPState.h"
 #include <QDir>
 #include <QFileInfo>
+#include <QJsonArray>
 #include <QPair>
 #include <QRegularExpression>
+#include <QSignalBlocker>
 #include <QThread>
+#include <algorithm>
+#include <cmath>
 #include <exception>
+#include <limits>
 
 QVariantList ObjectEditor::mcpObjects() const
 {
@@ -34,6 +39,9 @@ QVariantList ObjectEditor::mcpObjects() const
             { "loaded", object != nullptr },
             { "visible", object && object->isVisible() },
             { "display_enabled", info.isDisplay },
+            { "keep_initial", info.isKeepInitial },
+            { "keep_final", info.isKeepFinal },
+            { "focus", info.isFocus },
             { "object_id", object ? QVariant( info.objectID.first ) : QVariant() },
             { "current_time_step", object && m_registered_time_steps.value( info.objectID.first, -1 ) >= 0 ?
                   QVariant( m_registered_time_steps.value( info.objectID.first ) ) : QVariant() },
@@ -55,6 +63,26 @@ QVariantList ObjectEditor::mcpObjects() const
 
 namespace
 {
+struct FocusBounds
+{
+    kvs::Vec3 min = kvs::Vec3::Constant( std::numeric_limits<float>::max() );
+    kvs::Vec3 max = kvs::Vec3::Constant( std::numeric_limits<float>::lowest() );
+    bool hasFocusedObject = false;
+
+    // フォーカス対象の座標範囲を集計する。
+    void include( const ObjectInfoExtractor::ObjectInfo& info )
+    {
+        if( !info.isFocus ) return;
+
+        for( std::size_t axis = 0; axis < 3; ++axis )
+        {
+            min[axis] = std::min( min[axis], info.minObjectCoord[axis] );
+            max[axis] = std::max( max[axis], info.maxObjectCoord[axis] );
+        }
+        hasFocusedObject = true;
+    }
+};
+
 bool IsHybridServerManagedFormat( const ObjectInfoExtractor::Format format )
 {
     return format == ObjectInfoExtractor::Format::ClientServerPointObject ||
@@ -78,6 +106,25 @@ bool IsServerManagedObject( const Viz::Mode mode, const ObjectInfoExtractor::For
     }
 }
 
+// 色と不透明度を一括設定できるポリゴン形式かを返す。
+bool SupportsPolygonAppearance( const ObjectInfoExtractor::Format format )
+{
+    return format == ObjectInfoExtractor::PolygonObjectKVSML || format == ObjectInfoExtractor::PolygonObjectSTL;
+}
+
+// ポリゴン全体に指定の単色 RGB が設定されているかを返す。
+bool HasPolygonColor( const kvs::PolygonObject& polygon, const kvs::RGBColor& color )
+{
+    return polygon.colorType() == kvs::PolygonObject::PolygonColor &&
+           polygon.colors().size() == 3 && polygon.color() == color;
+}
+
+// ポリゴン全体の不透明度が指定の描画用 8 ビット値と一致するかを返す。
+bool HasPolygonOpacity( const kvs::PolygonObject& polygon, const kvs::UInt8 opacity )
+{
+    return polygon.numberOfOpacities() == 1 && polygon.opacity() == opacity;
+}
+
 // 表示対象のタイムステップを返す。表示範囲外で端点を保持しない場合は -1 を返す。
 int ObjectDisplayTimeStep( const ObjectInfoExtractor::ObjectInfo& info, const int requestTimeStep )
 {
@@ -93,6 +140,22 @@ void SetObjectDisplay( ObjectInfoExtractor::ObjectInfo& info, QStandardItem& dis
     info.tmpIsDisplay = display;
     info.isDisplay = display;
     displayItem.setCheckState( display ? Qt::Checked : Qt::Unchecked );
+}
+
+// 適用済みの Keep Initial 設定とチェック状態をそろえる。
+void SetObjectKeepInitial( ObjectInfoExtractor::ObjectInfo& info, QStandardItem& keepInitialItem, const bool keepInitial )
+{
+    info.tmpIsKeepInitial = keepInitial;
+    info.isKeepInitial = keepInitial;
+    keepInitialItem.setCheckState( keepInitial ? Qt::Checked : Qt::Unchecked );
+}
+
+// 適用済みの Keep Final 設定とチェック状態をそろえる。
+void SetObjectKeepFinal( ObjectInfoExtractor::ObjectInfo& info, QStandardItem& keepFinalItem, const bool keepFinal )
+{
+    info.tmpIsKeepFinal = keepFinal;
+    info.isKeepFinal = keepFinal;
+    keepFinalItem.setCheckState( keepFinal ? Qt::Checked : Qt::Unchecked );
 }
 }
 
@@ -111,6 +174,17 @@ ObjectEditor::ObjectEditor( kvs::qt::jaea::Screen* screen, WebSocketPair* websoc
     m_mcp_object_load_timer.setInterval( 110000 );
     connect( &m_mcp_object_load_timer, &QTimer::timeout, this, [this]() {
         finishMCPObjectLoad( "object_load_timeout", "Timed out waiting for the server to register the object." );
+    } );
+    m_mcp_object_color_timer.setSingleShot( true );
+    m_mcp_object_color_timer.setInterval( 110000 );
+    connect( &m_mcp_object_color_timer, &QTimer::timeout, this, [this]() {
+        m_server_polygon_colors_to_confirm.remove( m_mcp_object_color_uuid );
+        finishMCPObjectColor( { {}, "object_color_timeout", "Timed out waiting for the server to confirm the object color." } );
+    } );
+    m_mcp_object_opacity_timer.setSingleShot( true );
+    m_mcp_object_opacity_timer.setInterval( 110000 );
+    connect( &m_mcp_object_opacity_timer, &QTimer::timeout, this, [this]() {
+        finishMCPObjectOpacity( { {}, "object_opacity_timeout", "Timed out waiting for the server to confirm the object opacity." } );
     } );
 
     // NOTE:(extraOpacityFactor)は一時的に無効にしています。必要になったら下記のコードの削除とextraOpacityFactorに関係するコードのコメント文を元に戻せば使えるはずです。
@@ -204,6 +278,8 @@ ObjectEditor::~ObjectEditor()
 void ObjectEditor::reset()
 {
     finishMCPObjectLoad( "server_disconnected", "The server disconnected during object registration." );
+    finishMCPObjectColor( { {}, "server_disconnected", "The server disconnected during the object color update." } );
+    finishMCPObjectOpacity( { {}, "server_disconnected", "The server disconnected during the object opacity update." } );
     if( !m_model ) { return; }
 
     m_pending_request_time_step = -1;
@@ -809,6 +885,13 @@ void ObjectEditor::onUnpack( const QByteArray& binary )
 
 void ObjectEditor::onReceiveObjectInfoParameter( const QJsonObject& payload )
 {
+    if( payload.contains( QString::fromUtf8( Protocol::Key::RequestId ) ) )
+    {
+        onMCPObjectColorResponse( payload );
+        onMCPObjectOpacityResponse( payload );
+        return;
+    }
+
     if( payload.contains( QString::fromUtf8( Protocol::Key::ResultMinObjectCoords ) ) )
     {
         QJsonArray a = payload[QString::fromUtf8( Protocol::Key::ResultMinObjectCoords )].toArray();
@@ -863,15 +946,15 @@ void ObjectEditor::onReceiveObjectInfoParameter( const QJsonObject& payload )
                 }
                 if( patch.contains( QString::fromUtf8( Protocol::Key::IsKeepInitial ) ) )
                 {
-                    info.tmpIsKeepInitial = patch[QString::fromUtf8( Protocol::Key::IsKeepInitial )].toBool();
-                    info.isKeepInitial    = patch[QString::fromUtf8( Protocol::Key::IsKeepInitial )].toBool();
-                    keepInitialItem       ->setCheckState( info.tmpIsKeepInitial ? Qt::Checked : Qt::Unchecked );
+                    SetObjectKeepInitial( info, *keepInitialItem, patch[QString::fromUtf8( Protocol::Key::IsKeepInitial )].toBool() );
+                    if( m_scene_time_step >= 0 && m_scene_time_step < info.timeStep.first )
+                        refreshLoadedObjectVisibility( info );
                 }
                 if( patch.contains( QString::fromUtf8( Protocol::Key::IsKeepFinal ) ) )
                 {
-                    info.tmpIsKeepFinal = patch[QString::fromUtf8( Protocol::Key::IsKeepFinal )].toBool();
-                    info.isKeepFinal    = patch[QString::fromUtf8( Protocol::Key::IsKeepFinal )].toBool();
-                    keepFinalItem       ->setCheckState( info.tmpIsKeepFinal ? Qt::Checked : Qt::Unchecked );
+                    SetObjectKeepFinal( info, *keepFinalItem, patch[QString::fromUtf8( Protocol::Key::IsKeepFinal )].toBool() );
+                    if( m_scene_time_step >= 0 && m_scene_time_step > info.timeStep.second )
+                        refreshLoadedObjectVisibility( info );
                 }
                 if( patch.contains( QString::fromUtf8( Protocol::Key::IsFocus ) ) )
                 {
@@ -915,6 +998,7 @@ void ObjectEditor::onReceiveObjectInfoParameter( const QJsonObject& payload )
                     QJsonArray c = patch[QString::fromUtf8( Protocol::Key::PolygonColor )].toArray();
                     if( c.size() == 3 )
                     {
+                        m_server_polygon_colors_to_confirm.remove( uuid );
                         info.polygonColor            = kvs::RGBColor( c[0].toInt(), c[1].toInt(), c[2].toInt() );
                         info.tmpPolygonColor            = kvs::RGBColor( c[0].toInt(), c[1].toInt(), c[2].toInt() );
                         info.needSameTimeStepReplace = true;
@@ -922,6 +1006,7 @@ void ObjectEditor::onReceiveObjectInfoParameter( const QJsonObject& payload )
                 }
                 if( patch.contains( QString::fromUtf8( Protocol::Key::PolygonOpacity ) ) )
                 {
+                    m_server_polygon_opacities_to_confirm.remove( uuid );
                     info.polygonOpacity          = static_cast<float>( patch[QString::fromUtf8( Protocol::Key::PolygonOpacity )].toDouble() );
                     info.tmpPolygonOpacity       = static_cast<float>( patch[QString::fromUtf8( Protocol::Key::PolygonOpacity )].toDouble() );
                     info.needSameTimeStepReplace = true;
@@ -932,6 +1017,18 @@ void ObjectEditor::onReceiveObjectInfoParameter( const QJsonObject& payload )
         }
     }
 
+    refreshFocusCoords();
+
+    QModelIndex currentIndex = ui->treeView->currentIndex();
+    if( currentIndex.isValid() )
+    {
+        updateUI( currentIndex );
+    }
+}
+
+// 現在のフォーカス範囲をシーン内のオブジェクトと表示座標に反映する。
+void ObjectEditor::refreshFocusCoords()
+{
     for( int row = 0; row < m_model->rowCount(); row++ )
     {
         QStandardItem* nameItem = m_model->item( row, 0 );
@@ -955,12 +1052,6 @@ void ObjectEditor::onReceiveObjectInfoParameter( const QJsonObject& payload )
     m_screen->scene()->objectManager()->pop_centering_xform();
     emit updateTranslation();
     m_screen->update();
-
-    QModelIndex currentIndex = ui->treeView->currentIndex();
-    if( currentIndex.isValid() )
-    {
-        updateUI( currentIndex );
-    }
 }
 
 void ObjectEditor::onReceiveSelectedFile( const QJsonObject& payload )
@@ -1086,6 +1177,8 @@ void ObjectEditor::onReceiveObjectDelete( const QJsonObject& payload )
     if( !payload.contains( QString::fromUtf8( Protocol::Key::UUID ) ) ) return;
 
     const QString uuid = payload[QString::fromUtf8( Protocol::Key::UUID )].toString().toUtf8();
+    m_server_polygon_colors_to_confirm.remove( uuid );
+    m_server_polygon_opacities_to_confirm.remove( uuid );
 
     bool deletedWasFocus = false;
 
@@ -1692,10 +1785,8 @@ void ObjectEditor::replaceObject( ObjectInfoExtractor::ObjectInfo& info )
         break;
     case ObjectInfoExtractor::PolygonObjectKVSML:
     case ObjectInfoExtractor::PolygonObjectSTL:
-        stochasticPolygonRenderer = std::make_unique<kvs::StochasticPolygonRenderer>();
-        emit shading( stochasticPolygonRenderer.get() );
         m_screen->scene()->replaceObject( info.objectID.first, info.object );
-        m_screen->scene()->replaceRenderer( info.objectID.second, stochasticPolygonRenderer.release() );
+        replacePolygonRenderer( info.objectID.second );
         break;
 #ifdef ASSIMP
     case ObjectInfoExtractor::PolygonObject3DS:
@@ -1710,6 +1801,14 @@ void ObjectEditor::replaceObject( ObjectInfoExtractor::ObjectInfo& info )
         return;
     }
     m_registered_time_steps.insert( info.objectID.first, info.currentImportedTimeStep );
+}
+
+// ポリゴン用レンダラーを更新し、次の描画で色や不透明度を含む描画データを再構築させる。
+void ObjectEditor::replacePolygonRenderer( const int rendererId )
+{
+    auto renderer = std::make_unique<kvs::StochasticPolygonRenderer>();
+    emit shading( renderer.get() );
+    m_screen->scene()->replaceRenderer( rendererId, renderer.release() );
 }
 
 void ObjectEditor::exportPointObject( const ObjectInfoExtractor::ObjectInfo& info, int requestTimeStep )
@@ -1861,6 +1960,9 @@ void ObjectEditor::invalidateDataRequests()
     ++m_data_generation;
     m_scene_time_step = -1;
     m_registered_time_steps.clear();
+    m_server_polygon_colors_to_confirm.clear();
+    m_server_polygon_opacities_to_confirm.clear();
+    finishMCPObjectOpacity( { {}, "object_apply_failed", "The objects changed while the opacity update was pending." } );
     // Do not clear pending flags: an old server reply has no request ID, so
     // drain it before allowing a new request, even if its step is identical.
     emit allDataRemoved();
@@ -1905,8 +2007,36 @@ void ObjectEditor::dataRequestComplete(
 
         if( info.object != nullptr )
         {
-            // 読み込み中に表示をオフにした場合も、新しい描画オブジェクトを非表示にする。
-            if( !info.isDisplay ) info.object->hide();
+            // 読み込み中の色や不透明度の変更が、古い読み込み結果で上書きされないようにする。
+            if( SupportsPolygonAppearance( info.format ) )
+            {
+                const auto uuid = QString::fromUtf8( info.uuid );
+                auto* polygon = static_cast<kvs::PolygonObject*>( info.object );
+                if( HasPolygonColor( *polygon, info.polygonColor ) )
+                    m_server_polygon_colors_to_confirm.remove( uuid );
+                else if( !isServerManagedObject || m_server_polygon_colors_to_confirm.contains( uuid ) )
+                    polygon->setColor( info.polygonColor );
+
+                const auto opacity = static_cast<kvs::UInt8>( info.polygonOpacity * 255 );
+                if( HasPolygonOpacity( *polygon, opacity ) )
+                    m_server_polygon_opacities_to_confirm.remove( uuid );
+                else if( !isServerManagedObject || m_server_polygon_opacities_to_confirm.contains( uuid ) )
+                    polygon->setOpacity( opacity );
+            }
+
+            // データ要求後に Focus が変わった場合も、登録時点の表示座標範囲を使う。
+            if( m_pending_request_time_step == requestTimeStep )
+            {
+                info.object->setMinMaxObjectCoords( m_result_min_object_coords, m_result_max_object_coords );
+                info.object->setMinMaxExternalCoords( m_result_min_object_coords, m_result_max_object_coords );
+            }
+            // 読み込み中に設定が変わっても、到着したデータは適用済みの表示設定に従う。
+            if( !info.isDisplay ||
+                ( requestTimeStep < info.timeStep.first &&
+                  ( !info.isKeepInitial || info.currentImportedTimeStep != info.timeStep.first ) ) ||
+                ( requestTimeStep > info.timeStep.second &&
+                  ( !info.isKeepFinal || info.currentImportedTimeStep != info.timeStep.second ) ) )
+                info.object->hide();
             info.object->setXform( m_screen->scene()->objectManager()->xform() );
             if( info.objectID.first == -1 && info.objectID.second == -1 )
             {
@@ -2272,6 +2402,8 @@ void ObjectEditor::onDelete()
     }
 
     // NOTE:Modelから削除
+    m_server_polygon_colors_to_confirm.remove( QString::fromUtf8( info.uuid ) );
+    m_server_polygon_opacities_to_confirm.remove( QString::fromUtf8( info.uuid ) );
     m_model->removeRow( index.row() );
 
     calculateTotalMinMaxTimeStep();
@@ -2324,15 +2456,7 @@ ObjectEditor::DisplayResult ObjectEditor::setDisplay( const QString& uuid, const
                 { QString::fromUtf8( Protocol::Key::UUID ), uuid },
                 { QString::fromUtf8( Protocol::Key::IsDisplay ), display }
             };
-            const QJsonObject message{
-                { QString::fromUtf8( Protocol::Key::Event ), QString::fromUtf8( Protocol::Events::ObjectInfoParameter ) },
-                { QString::fromUtf8( Protocol::Key::Objects ), QJsonArray{ patch } }
-            };
-            if( !m_web_sockets->isConnected() ||
-                m_web_sockets->text()->sendTextMessage( QJsonDocument( message ).toJson( QJsonDocument::Compact ) ) <= 0 )
-            {
-                return DisplayResult::SendFailed;
-            }
+            if( !sendObjectInfoPatch( patch ) ) return DisplayResult::SendFailed;
         }
 
         SetObjectDisplay( info, *displayItem, display );
@@ -2344,19 +2468,458 @@ ObjectEditor::DisplayResult ObjectEditor::setDisplay( const QString& uuid, const
         if( applied.isDisplay != display || displayItem->checkState() != ( display ? Qt::Checked : Qt::Unchecked ) )
             return DisplayResult::NotApplied;
 
-        auto* object = applied.objectID.first < 0 ? nullptr : m_screen->scene()->object( applied.objectID.first );
-        if( object )
-        {
-            const int step = m_scene_time_step < 0 ? -1 : ObjectDisplayTimeStep( applied, m_scene_time_step );
-            if( display && step >= 0 && step == m_registered_time_steps.value( applied.objectID.first, -1 ) )
-                object->show();
-            else
-                object->hide();
-            m_screen->update();
-        }
+        refreshLoadedObjectVisibility( applied );
         return DisplayResult::Applied;
     }
     return DisplayResult::NotFound;
+}
+
+// 指定した UUID の Keep Initial を適用し、モデルとチェック状態の確認結果を返す。
+ObjectEditor::DisplayResult ObjectEditor::setKeepInitial( const QString& uuid, const bool keepInitial )
+{
+    Q_ASSERT( QThread::currentThread() == thread() );
+    if( !m_is_operator || !ui->applyPushButton->isEnabled() ) return DisplayResult::Disabled;
+
+    for( int row = 0; row < m_model->rowCount(); ++row )
+    {
+        auto* nameItem = m_model->item( row, 0 );
+        auto* keepInitialItem = m_model->item( row, 3 );
+        if( !nameItem || !keepInitialItem ) continue;
+
+        const auto value = nameItem->data( Qt::UserRole );
+        if( !value.canConvert<ObjectInfoExtractor::ObjectInfo>() ) continue;
+        auto info = value.value<ObjectInfoExtractor::ObjectInfo>();
+        if( QString::fromUtf8( info.uuid ) != uuid ) continue;
+        if( !keepInitialItem->isEnabled() ) return DisplayResult::Disabled;
+
+        if( info.isKeepInitial != keepInitial && IsServerManagedObject( *m_viz_mode, info.format ) )
+        {
+            const QJsonObject patch{
+                { QString::fromUtf8( Protocol::Key::UUID ), uuid },
+                { QString::fromUtf8( Protocol::Key::IsKeepInitial ), keepInitial }
+            };
+            if( !sendObjectInfoPatch( patch ) ) return DisplayResult::SendFailed;
+        }
+
+        SetObjectKeepInitial( info, *keepInitialItem, keepInitial );
+        nameItem->setData( QVariant::fromValue( info ), Qt::UserRole );
+
+        const auto appliedValue = nameItem->data( Qt::UserRole );
+        if( !appliedValue.canConvert<ObjectInfoExtractor::ObjectInfo>() ) return DisplayResult::NotApplied;
+        const auto applied = appliedValue.value<ObjectInfoExtractor::ObjectInfo>();
+        if( QString::fromUtf8( applied.uuid ) != uuid || applied.isKeepInitial != keepInitial ||
+            keepInitialItem->checkState() != ( keepInitial ? Qt::Checked : Qt::Unchecked ) )
+            return DisplayResult::NotApplied;
+
+        if( m_scene_time_step >= 0 && m_scene_time_step < applied.timeStep.first )
+            refreshLoadedObjectVisibility( applied );
+        return DisplayResult::Applied;
+    }
+    return DisplayResult::NotFound;
+}
+
+// 指定した UUID の Keep Final を適用し、モデルとチェック状態の確認結果を返す。
+ObjectEditor::DisplayResult ObjectEditor::setKeepFinal( const QString& uuid, const bool keepFinal )
+{
+    Q_ASSERT( QThread::currentThread() == thread() );
+    if( !m_is_operator || !ui->applyPushButton->isEnabled() ) return DisplayResult::Disabled;
+
+    for( int row = 0; row < m_model->rowCount(); ++row )
+    {
+        auto* nameItem = m_model->item( row, 0 );
+        auto* keepFinalItem = m_model->item( row, 4 );
+        if( !nameItem || !keepFinalItem ) continue;
+
+        const auto value = nameItem->data( Qt::UserRole );
+        if( !value.canConvert<ObjectInfoExtractor::ObjectInfo>() ) continue;
+        auto info = value.value<ObjectInfoExtractor::ObjectInfo>();
+        if( QString::fromUtf8( info.uuid ) != uuid ) continue;
+        if( !keepFinalItem->isEnabled() ) return DisplayResult::Disabled;
+
+        if( info.isKeepFinal != keepFinal && IsServerManagedObject( *m_viz_mode, info.format ) )
+        {
+            const QJsonObject patch{
+                { QString::fromUtf8( Protocol::Key::UUID ), uuid },
+                { QString::fromUtf8( Protocol::Key::IsKeepFinal ), keepFinal }
+            };
+            if( !sendObjectInfoPatch( patch ) ) return DisplayResult::SendFailed;
+        }
+
+        SetObjectKeepFinal( info, *keepFinalItem, keepFinal );
+        nameItem->setData( QVariant::fromValue( info ), Qt::UserRole );
+
+        const auto appliedValue = nameItem->data( Qt::UserRole );
+        if( !appliedValue.canConvert<ObjectInfoExtractor::ObjectInfo>() ) return DisplayResult::NotApplied;
+        const auto applied = appliedValue.value<ObjectInfoExtractor::ObjectInfo>();
+        if( QString::fromUtf8( applied.uuid ) != uuid || applied.isKeepFinal != keepFinal ||
+            keepFinalItem->checkState() != ( keepFinal ? Qt::Checked : Qt::Unchecked ) )
+            return DisplayResult::NotApplied;
+
+        if( m_scene_time_step >= 0 && m_scene_time_step > applied.timeStep.second )
+            refreshLoadedObjectVisibility( applied );
+        return DisplayResult::Applied;
+    }
+    return DisplayResult::NotFound;
+}
+
+// 指定した UUID の Focus だけを適用し、モデルと選択行のチェック状態を確認する。
+ObjectEditor::DisplayResult ObjectEditor::setFocus( const QString& uuid, const bool focus )
+{
+    Q_ASSERT( QThread::currentThread() == thread() );
+    if( !m_is_operator || !ui->applyPushButton->isEnabled() || !ui->focusCheckBox->isEnabled() )
+        return DisplayResult::Disabled;
+
+    FocusBounds bounds;
+    QStandardItem* targetItem = nullptr;
+    ObjectInfoExtractor::ObjectInfo targetInfo;
+    bool focusChanged = false;
+    for( int row = 0; row < m_model->rowCount(); ++row )
+    {
+        auto* nameItem = m_model->item( row, 0 );
+        if( !nameItem ) continue;
+        const auto value = nameItem->data( Qt::UserRole );
+        if( !value.canConvert<ObjectInfoExtractor::ObjectInfo>() ) continue;
+
+        auto info = value.value<ObjectInfoExtractor::ObjectInfo>();
+        if( QString::fromUtf8( info.uuid ) == uuid )
+        {
+            targetItem = nameItem;
+            focusChanged = info.isFocus != focus;
+            info.isFocus = info.tmpIsFocus = focus;
+            targetInfo = info;
+        }
+        bounds.include( info );
+    }
+    if( !targetItem ) return DisplayResult::NotFound;
+
+    const auto minCoords = bounds.hasFocusedObject ? bounds.min : m_result_min_object_coords;
+    const auto maxCoords = bounds.hasFocusedObject ? bounds.max : m_result_max_object_coords;
+    if( focusChanged && ( IsServerManagedObject( *m_viz_mode, targetInfo.format ) ||
+                         ( *m_viz_mode == Viz::Mode::LocalClientAndServer && m_web_sockets->isConnected() ) ) )
+    {
+        const QJsonObject patch{
+            { QString::fromUtf8( Protocol::Key::UUID ), uuid },
+            { QString::fromUtf8( Protocol::Key::IsFocus ), focus }
+        };
+        if( !sendObjectInfoChanges( QJsonArray{ patch }, minCoords, maxCoords ) ) return DisplayResult::SendFailed;
+    }
+
+    targetItem->setData( QVariant::fromValue( targetInfo ), Qt::UserRole );
+    const auto appliedValue = targetItem->data( Qt::UserRole );
+    if( !appliedValue.canConvert<ObjectInfoExtractor::ObjectInfo>() ) return DisplayResult::NotApplied;
+    const auto applied = appliedValue.value<ObjectInfoExtractor::ObjectInfo>();
+    if( QString::fromUtf8( applied.uuid ) != uuid || applied.isFocus != focus || applied.tmpIsFocus != focus )
+        return DisplayResult::NotApplied;
+
+    const auto currentIndex = ui->treeView->currentIndex();
+    if( currentIndex.isValid() && currentIndex.row() == targetItem->row() )
+    {
+        const QSignalBlocker blocker( ui->focusCheckBox );
+        ui->focusCheckBox->setChecked( applied.isFocus );
+        if( ui->focusCheckBox->isChecked() != focus ) return DisplayResult::NotApplied;
+    }
+
+    if( focusChanged )
+    {
+        m_result_min_object_coords = minCoords;
+        m_result_max_object_coords = maxCoords;
+        refreshFocusCoords();
+    }
+    return DisplayResult::Applied;
+}
+
+// 権限を確認し、ローカルの色変更またはリモートの色変更要求を開始する。
+ObjectEditor::ObjectColorResult ObjectEditor::setObjectColorFromMCP(
+    const QString& requestId, const QString& uuid, const kvs::RGBColor& color )
+{
+    Q_ASSERT( QThread::currentThread() == thread() );
+    if( !m_is_operator || !ui->applyPushButton->isEnabled() || !ui->colorClickableLabel->isEnabled() )
+        return { {}, "permission_denied", "ObjectEditor controls are disabled for this client." };
+    if( !m_mcp_object_color_request_id.isEmpty() )
+        return { {}, "object_color_busy", "Another object color update is waiting for the server." };
+
+    const bool remote = *m_viz_mode == Viz::Mode::RemoteClientAndServer || *m_viz_mode == Viz::Mode::RemoteInSitu;
+    return updateMCPObjectColor( uuid, color, remote ? requestId : QString{} );
+}
+
+// 対象が描画登録済みであれば、サーバへ差分を送るか、シーンに色を適用して読み戻す。
+ObjectEditor::ObjectColorResult ObjectEditor::updateMCPObjectColor(
+    const QString& uuid, const kvs::RGBColor& color, const QString& remoteRequestId )
+{
+    const auto uuidKey = QString::fromUtf8( Protocol::Key::UUID );
+    const auto colorKey = QString::fromUtf8( Protocol::Key::PolygonColor );
+    auto* scene = m_screen->scene();
+    for( int row = 0; row < m_model->rowCount(); ++row )
+    {
+        auto* item = m_model->item( row, 0 );
+        if( !item ) continue;
+        const auto value = item->data( Qt::UserRole );
+        if( !value.canConvert<ObjectInfoExtractor::ObjectInfo>() ) continue;
+        auto info = value.value<ObjectInfoExtractor::ObjectInfo>();
+        if( QString::fromUtf8( info.uuid ) != uuid ) continue;
+        if( !SupportsPolygonAppearance( info.format ) )
+            return { {}, "unsupported_object_format", "Object color can only be set for STL and KVSML polygon objects." };
+
+        const auto [objectId, rendererId] = info.objectID;
+        auto* polygon = objectId < 0 ? nullptr : dynamic_cast<kvs::PolygonObject*>( scene->object( objectId ) );
+        if( !polygon || rendererId < 0 || !scene->renderer( rendererId ) )
+            return { {}, "object_not_loaded", "The polygon object is not registered for rendering. Load its time step first." };
+
+        if( !remoteRequestId.isEmpty() )
+        {
+            const QJsonObject patch{ { uuidKey, uuid }, { colorKey, QJsonArray{ color.r(), color.g(), color.b() } } };
+            if( !m_web_sockets->isConnected() )
+                return { {}, "server_disconnected", "The server is disconnected." };
+            if( !sendObjectInfoPatch( patch, remoteRequestId ) )
+                return { {}, "object_apply_failed", "ObjectEditor could not queue the color update for the server." };
+
+            m_mcp_object_color_request_id = remoteRequestId;
+            m_mcp_object_color_uuid = uuid;
+            m_mcp_object_color = color;
+            m_mcp_object_color_superseded = false;
+            m_mcp_object_color_timer.start();
+            return { {}, {}, {}, true };
+        }
+
+        if( !HasPolygonColor( *polygon, color ) )
+        {
+            polygon->setColor( color );
+            replacePolygonRenderer( rendererId );
+        }
+        const auto* applied = dynamic_cast<const kvs::PolygonObject*>( scene->object( objectId ) );
+        if( !applied || !HasPolygonColor( *applied, color ) )
+            return { {}, "object_apply_failed", "ObjectEditor could not confirm the color of the rendered polygon." };
+        const auto appliedColor = applied->color();
+
+        // 未適用の色編集があれば色見本と一緒に保持する。
+        const bool updatePreview = info.tmpPolygonColor == info.polygonColor;
+        info.polygonColor = appliedColor;
+        if( updatePreview ) info.tmpPolygonColor = appliedColor;
+        item->setData( QVariant::fromValue( info ), Qt::UserRole );
+        const auto currentIndex = ui->treeView->currentIndex();
+        if( updatePreview && currentIndex.isValid() && currentIndex.row() == row )
+        {
+            auto palette = ui->colorClickableLabel->palette();
+            palette.setColor( QPalette::Window, QColor( appliedColor.r(), appliedColor.g(), appliedColor.b() ) );
+            ui->colorClickableLabel->setPalette( palette );
+        }
+        m_screen->update();
+
+        const QVariantList rgb{ int( appliedColor.r() ), int( appliedColor.g() ), int( appliedColor.b() ) };
+        return { { { uuidKey, uuid }, { colorKey, rgb } }, {}, {} };
+    }
+    return { {}, "object_not_found", "No ObjectEditor object matches the specified UUID." };
+}
+
+// 対応するサーバ応答の UUID と RGB を照合し、シーンへの反映結果を返す。
+void ObjectEditor::onMCPObjectColorResponse( const QJsonObject& payload )
+{
+    const auto requestId = payload.value( QString::fromUtf8( Protocol::Key::RequestId ) ).toString();
+    if( requestId.isEmpty() || requestId != m_mcp_object_color_request_id ) return;
+
+    if( !payload.value( QString::fromUtf8( Protocol::Key::Status ) ).toBool() )
+    {
+        const auto message = payload.value( QString::fromUtf8( Protocol::Key::Message ) ).toString();
+        finishMCPObjectColor( { {}, "remote_object_color_failed", message.isEmpty() ?
+            QString( "The server did not confirm the object color update." ) : message } );
+        return;
+    }
+
+    const auto uuid = payload.value( QString::fromUtf8( Protocol::Key::UUID ) ).toString();
+    const auto color = payload.value( QString::fromUtf8( Protocol::Key::PolygonColor ) ).toArray();
+    const auto& requested = m_mcp_object_color;
+    if( uuid != m_mcp_object_color_uuid || color != QJsonArray{ requested.r(), requested.g(), requested.b() } )
+    {
+        finishMCPObjectColor( { {}, "object_apply_failed", "The server response did not match the requested UUID and color." } );
+        return;
+    }
+    if( m_mcp_object_color_superseded )
+    {
+        finishMCPObjectColor( { {}, "object_apply_failed", "A newer ObjectEditor change superseded the requested color." } );
+        return;
+    }
+    const auto response = updateMCPObjectColor( uuid, requested );
+    if( response.code.isEmpty() ) m_server_polygon_colors_to_confirm.insert( uuid );
+    finishMCPObjectColor( response );
+}
+
+// 保留中の色更新を終了し、元の MCP 要求 ID と結果を通知する。
+void ObjectEditor::finishMCPObjectColor( const ObjectColorResult& response )
+{
+    if( m_mcp_object_color_request_id.isEmpty() ) return;
+    const auto requestId = m_mcp_object_color_request_id;
+    m_mcp_object_color_timer.stop();
+    m_mcp_object_color_request_id.clear();
+    m_mcp_object_color_uuid.clear();
+    emit mcpObjectColorFinished( requestId, response );
+}
+
+// 権限を確認し、対象の不透明度をローカルで更新するかサーバへ要求する。
+ObjectEditor::ObjectUpdateResult ObjectEditor::setObjectOpacityFromMCP(
+    const QString& requestId, const QString& uuid, double opacity )
+{
+    Q_ASSERT( QThread::currentThread() == thread() );
+    if( !m_is_operator || !ui->applyPushButton->isEnabled() || !ui->opacityDoubleSpinBox->isEnabled() )
+        return { {}, "permission_denied", "ObjectEditor controls are disabled for this client." };
+    if( !m_mcp_object_opacity_request_id.isEmpty() )
+        return { {}, "object_opacity_busy", "Another object opacity update is waiting for the server." };
+
+    return updateMCPObjectOpacity( uuid, opacity, requestId );
+}
+
+// 対象行だけを更新し、描画用ポリゴンが読み込み済みの場合は不透明度を反映して確認する。
+ObjectEditor::ObjectUpdateResult ObjectEditor::updateMCPObjectOpacity(
+    const QString& uuid, double opacity, const QString& remoteRequestId )
+{
+    const auto uuidKey = QString::fromUtf8( Protocol::Key::UUID );
+    const auto opacityKey = QString::fromUtf8( Protocol::Key::PolygonOpacity );
+    for( int row = 0; row < m_model->rowCount(); ++row )
+    {
+        auto* item = m_model->item( row, 0 );
+        if( !item ) continue;
+        const auto value = item->data( Qt::UserRole );
+        if( !value.canConvert<ObjectInfoExtractor::ObjectInfo>() ) continue;
+        auto info = value.value<ObjectInfoExtractor::ObjectInfo>();
+        if( QString::fromUtf8( info.uuid ) != uuid ) continue;
+        if( !SupportsPolygonAppearance( info.format ) )
+            return { {}, "unsupported_object_format", "Object opacity can only be set for STL and KVSML polygon objects." };
+
+        if( !remoteRequestId.isEmpty() && IsServerManagedObject( *m_viz_mode, info.format ) )
+        {
+            if( !m_web_sockets->isConnected() )
+                return { {}, "server_disconnected", "The server is disconnected." };
+            if( !sendObjectInfoPatch( QJsonObject{ { uuidKey, uuid }, { opacityKey, opacity } }, remoteRequestId ) )
+                return { {}, "object_apply_failed", "ObjectEditor could not queue the opacity update for the server." };
+
+            m_mcp_object_opacity_request_id = remoteRequestId;
+            m_mcp_object_opacity_uuid = uuid;
+            m_mcp_object_opacity = opacity;
+            m_mcp_object_opacity_superseded = false;
+            m_mcp_object_opacity_timer.start();
+            return { {}, {}, {}, true };
+        }
+
+        const auto setting = static_cast<float>( opacity );
+        const auto alpha = static_cast<kvs::UInt8>( setting * 255 );
+        const auto [objectId, rendererId] = info.objectID;
+        auto* scene = m_screen->scene();
+        if( objectId >= 0 )
+        {
+            auto* polygon = dynamic_cast<kvs::PolygonObject*>( scene->object( objectId ) );
+            if( !polygon || rendererId < 0 || !scene->renderer( rendererId ) )
+                return { {}, "object_apply_failed", "ObjectEditor could not find the registered polygon and renderer." };
+            if( !HasPolygonOpacity( *polygon, alpha ) )
+            {
+                polygon->setOpacity( alpha );
+                replacePolygonRenderer( rendererId );
+            }
+            if( !HasPolygonOpacity( *polygon, alpha ) )
+                return { {}, "object_apply_failed", "ObjectEditor could not confirm the opacity of the rendered polygon." };
+        }
+
+        // 適用済みの不透明度だけを更新し、未適用の編集があれば保持する。
+        const bool updatePreview = info.tmpPolygonOpacity == info.polygonOpacity;
+        info.polygonOpacity = setting;
+        if( updatePreview ) info.tmpPolygonOpacity = setting;
+        item->setData( QVariant::fromValue( info ), Qt::UserRole );
+        const auto applied = item->data( Qt::UserRole ).value<ObjectInfoExtractor::ObjectInfo>();
+        if( QString::fromUtf8( applied.uuid ) != uuid || applied.polygonOpacity != setting )
+            return { {}, "object_apply_failed", "ObjectEditor could not confirm the applied opacity setting." };
+
+        const double appliedOpacity = std::round( applied.polygonOpacity * 100.0 ) / 100.0;
+        const auto currentIndex = ui->treeView->currentIndex();
+        if( updatePreview && currentIndex.isValid() && currentIndex.row() == row )
+        {
+            const QSignalBlocker blocker( ui->opacityDoubleSpinBox );
+            ui->opacityDoubleSpinBox->setValue( appliedOpacity );
+        }
+        m_screen->update();
+        return { { { uuidKey, uuid }, { opacityKey, appliedOpacity } }, {}, {} };
+    }
+    return { {}, "object_not_found", "No ObjectEditor object matches the specified UUID." };
+}
+
+// サーバ応答の要求 ID・UUID・不透明度を照合し、対象行への適用結果を返す。
+void ObjectEditor::onMCPObjectOpacityResponse( const QJsonObject& payload )
+{
+    const auto requestId = payload.value( QString::fromUtf8( Protocol::Key::RequestId ) ).toString();
+    if( requestId.isEmpty() || requestId != m_mcp_object_opacity_request_id ) return;
+
+    if( !payload.value( QString::fromUtf8( Protocol::Key::Status ) ).toBool() )
+    {
+        const auto message = payload.value( QString::fromUtf8( Protocol::Key::Message ) ).toString();
+        finishMCPObjectOpacity( { {}, "remote_object_opacity_failed", message.isEmpty() ?
+            QString( "The server did not confirm the object opacity update." ) : message } );
+        return;
+    }
+
+    const auto uuid = payload.value( QString::fromUtf8( Protocol::Key::UUID ) ).toString();
+    const double opacity = payload.value( QString::fromUtf8( Protocol::Key::PolygonOpacity ) ).toDouble( -1.0 );
+    if( uuid != m_mcp_object_opacity_uuid || opacity != m_mcp_object_opacity )
+    {
+        finishMCPObjectOpacity( { {}, "object_apply_failed", "The server response did not match the requested UUID and opacity." } );
+        return;
+    }
+    if( m_mcp_object_opacity_superseded )
+    {
+        finishMCPObjectOpacity( { {}, "object_apply_failed", "A newer ObjectEditor change superseded the requested opacity." } );
+        return;
+    }
+
+    const auto response = updateMCPObjectOpacity( uuid, opacity );
+    if( response.code.isEmpty() ) m_server_polygon_opacities_to_confirm.insert( uuid );
+    finishMCPObjectOpacity( response );
+}
+
+// 保留中の不透明度更新を終了し、元の MCP 要求 ID と結果を通知する。
+void ObjectEditor::finishMCPObjectOpacity( const ObjectUpdateResult& response )
+{
+    if( m_mcp_object_opacity_request_id.isEmpty() ) return;
+    const auto requestId = m_mcp_object_opacity_request_id;
+    m_mcp_object_opacity_timer.stop();
+    m_mcp_object_opacity_request_id.clear();
+    m_mcp_object_opacity_uuid.clear();
+    emit mcpObjectOpacityFinished( requestId, response );
+}
+
+// 設定差分とフォーカス範囲を既存の ObjectInfoParameter メッセージで送信キューに追加する。
+bool ObjectEditor::sendObjectInfoChanges( const QJsonArray& patches, const kvs::Vec3& minCoords, const kvs::Vec3& maxCoords )
+{
+    QJsonObject message{
+        { QString::fromUtf8( Protocol::Key::Event ), QString::fromUtf8( Protocol::Events::ObjectInfoParameter ) },
+        { QString::fromUtf8( Protocol::Key::ResultMinObjectCoords ), QJsonArray{ minCoords.x(), minCoords.y(), minCoords.z() } },
+        { QString::fromUtf8( Protocol::Key::ResultMaxObjectCoords ), QJsonArray{ maxCoords.x(), maxCoords.y(), maxCoords.z() } }
+    };
+    if( !patches.isEmpty() ) message[QString::fromUtf8( Protocol::Key::Objects )] = patches;
+
+    return m_web_sockets->isConnected() &&
+           m_web_sockets->text()->sendTextMessage( QJsonDocument( message ).toJson( QJsonDocument::Compact ) ) > 0;
+}
+
+// 対象行の設定差分を既存の ObjectInfoParameter メッセージで送信キューに追加する。
+bool ObjectEditor::sendObjectInfoPatch( const QJsonObject& patch, const QString& requestId )
+{
+    QJsonObject message{
+        { QString::fromUtf8( Protocol::Key::Event ), QString::fromUtf8( Protocol::Events::ObjectInfoParameter ) },
+        { QString::fromUtf8( Protocol::Key::Objects ), QJsonArray{ patch } }
+    };
+    if( !requestId.isEmpty() ) message.insert( QString::fromUtf8( Protocol::Key::RequestId ), requestId );
+    return m_web_sockets->isConnected() &&
+           m_web_sockets->text()->sendTextMessage( QJsonDocument( message ).toJson( QJsonDocument::Compact ) ) > 0;
+}
+
+// 現在のシーン時刻に対応するデータが読み込み済みなら、適用済み設定に従って表示する。
+void ObjectEditor::refreshLoadedObjectVisibility( const ObjectInfoExtractor::ObjectInfo& info )
+{
+    auto* object = info.objectID.first < 0 ? nullptr : m_screen->scene()->object( info.objectID.first );
+    if( !object ) return;
+
+    const int step = m_scene_time_step < 0 ? -1 : ObjectDisplayTimeStep( info, m_scene_time_step );
+    if( info.isDisplay && step >= 0 && step == m_registered_time_steps.value( info.objectID.first, -1 ) )
+        object->show();
+    else
+        object->hide();
+    m_screen->update();
 }
 
 void ObjectEditor::onApply()
@@ -2368,20 +2931,15 @@ void ObjectEditor::onApply()
 bool ObjectEditor::applyObjectChanges( bool requireServerQueue )
 {
     // NOTE:フォーカス対象の最小最大オブジェクト座標の計算結果格納用変数
-    kvs::Vec3 resultMinObjectCoords(
-        std::numeric_limits<float>::max(),
-        std::numeric_limits<float>::max(),
-        std::numeric_limits<float>::max()
-        );
-    kvs::Vec3 resultMaxObjectCoords(
-        std::numeric_limits<float>::lowest(),
-        std::numeric_limits<float>::lowest(),
-        std::numeric_limits<float>::lowest()
-        );
+    FocusBounds bounds;
 
     // NOTE:差分送信用パッチ
     QJsonArray patchArray;
     QList<QPair<QStandardItem*, QVariant>> updatedRows;
+    QSet<QString> changedPolygonColors;
+    bool supersedesMCPColor = false;
+    QSet<QString> changedPolygonOpacities;
+    bool supersedesMCPOpacity = false;
 
     for( int row = 0; row < m_model->rowCount(); ++row )
     {
@@ -2415,12 +2973,12 @@ bool ObjectEditor::applyObjectChanges( bool requireServerQueue )
         }
         if( objectInfo.isKeepInitial != objectInfo.tmpIsKeepInitial )
         {
-            objectInfo.isKeepInitial = objectInfo.tmpIsKeepInitial;
+            SetObjectKeepInitial( objectInfo, *keepInitialItem, objectInfo.tmpIsKeepInitial );
             patch[QString::fromUtf8(Protocol::Key::IsKeepInitial)] = objectInfo.isKeepInitial;
         }
         if( objectInfo.isKeepFinal != objectInfo.tmpIsKeepFinal )
         {
-            objectInfo.isKeepFinal = objectInfo.tmpIsKeepFinal;
+            SetObjectKeepFinal( objectInfo, *keepFinalItem, objectInfo.tmpIsKeepFinal );
             patch[QString::fromUtf8( Protocol::Key::IsKeepFinal )] = objectInfo.isKeepFinal;
         }
         if( objectInfo.isFocus != objectInfo.tmpIsFocus )
@@ -2462,6 +3020,10 @@ bool ObjectEditor::applyObjectChanges( bool requireServerQueue )
         {
             objectInfo.polygonColor = objectInfo.tmpPolygonColor;
             objectInfo.needSameTimeStepReplace = true;
+            const auto uuid = QString::fromUtf8( objectInfo.uuid );
+            changedPolygonColors.insert( uuid );
+            if( uuid == m_mcp_object_color_uuid )
+                supersedesMCPColor = !( objectInfo.polygonColor == m_mcp_object_color );
 
             QJsonArray color;
             color.append( objectInfo.polygonColor.r() );
@@ -2473,20 +3035,15 @@ bool ObjectEditor::applyObjectChanges( bool requireServerQueue )
         {
             objectInfo.polygonOpacity = objectInfo.tmpPolygonOpacity;
             objectInfo.needSameTimeStepReplace = true;
+            const auto uuid = QString::fromUtf8( objectInfo.uuid );
+            changedPolygonOpacities.insert( uuid );
+            if( uuid == m_mcp_object_opacity_uuid )
+                supersedesMCPOpacity = objectInfo.polygonOpacity != static_cast<float>( m_mcp_object_opacity );
             patch[QString::fromUtf8( Protocol::Key::PolygonOpacity )] = objectInfo.polygonOpacity;
         }
 
         // NOTE:フォーカス対象のオブジェクトのみ、全体のmin/max座標計算に含める
-        if( objectInfo.isFocus )
-        {
-            resultMinObjectCoords.x() = std::min( resultMinObjectCoords.x(), objectInfo.minObjectCoord.x() );
-            resultMinObjectCoords.y() = std::min( resultMinObjectCoords.y(), objectInfo.minObjectCoord.y() );
-            resultMinObjectCoords.z() = std::min( resultMinObjectCoords.z(), objectInfo.minObjectCoord.z() );
-
-            resultMaxObjectCoords.x() = std::max( resultMaxObjectCoords.x(), objectInfo.maxObjectCoord.x() );
-            resultMaxObjectCoords.y() = std::max( resultMaxObjectCoords.y(), objectInfo.maxObjectCoord.y() );
-            resultMaxObjectCoords.z() = std::max( resultMaxObjectCoords.z(), objectInfo.maxObjectCoord.z() );
-        }
+        bounds.include( objectInfo );
 
         // NOTE:モデルへ反映
         if( requireServerQueue ) updatedRows.emplaceBack( nameItem, QVariant::fromValue( objectInfo ) );
@@ -2499,6 +3056,9 @@ bool ObjectEditor::applyObjectChanges( bool requireServerQueue )
         }
     }
 
+    const auto resultMinObjectCoords = bounds.hasFocusedObject ? bounds.min : m_result_min_object_coords;
+    const auto resultMaxObjectCoords = bounds.hasFocusedObject ? bounds.max : m_result_max_object_coords;
+
     // MCP では送信できた場合にのみ、未適用の編集を確定する。
     const auto sendChanges = [&]()
     {
@@ -2507,56 +3067,20 @@ bool ObjectEditor::applyObjectChanges( bool requireServerQueue )
               *m_viz_mode != Viz::Mode::RemoteInSitu ) || !m_web_sockets->isConnected() )
             return true;
 
-        QJsonObject objectInfoParameter;
-        objectInfoParameter[QString::fromUtf8( Protocol::Key::Event )] = QString::fromUtf8( Protocol::Events::ObjectInfoParameter );
-
-        QJsonArray minCoords;
-        minCoords.append( resultMinObjectCoords.x() );
-        minCoords.append( resultMinObjectCoords.y() );
-        minCoords.append( resultMinObjectCoords.z() );
-
-        QJsonArray maxCoords;
-        maxCoords.append( resultMaxObjectCoords.x() );
-        maxCoords.append( resultMaxObjectCoords.y() );
-        maxCoords.append( resultMaxObjectCoords.z() );
-
-        objectInfoParameter[QString::fromUtf8( Protocol::Key::ResultMinObjectCoords )] = minCoords;
-        objectInfoParameter[QString::fromUtf8( Protocol::Key::ResultMaxObjectCoords )] = maxCoords;
-
-        if( !patchArray.isEmpty() ) objectInfoParameter[QString::fromUtf8( Protocol::Key::Objects )] = patchArray;
-
-        return m_web_sockets->text()->sendTextMessage( QJsonDocument( objectInfoParameter ).toJson( QJsonDocument::Compact ) ) > 0;
+        return sendObjectInfoChanges( patchArray, resultMinObjectCoords, resultMaxObjectCoords );
     };
     if( requireServerQueue && !sendChanges() ) return false;
     for( const auto& [item, value] : updatedRows ) item->setData( value, Qt::UserRole );
+    m_server_polygon_colors_to_confirm.subtract( changedPolygonColors );
+    if( changedPolygonColors.contains( m_mcp_object_color_uuid ) ) m_mcp_object_color_superseded = supersedesMCPColor;
+    m_server_polygon_opacities_to_confirm.subtract( changedPolygonOpacities );
+    if( changedPolygonOpacities.contains( m_mcp_object_opacity_uuid ) ) m_mcp_object_opacity_superseded = supersedesMCPOpacity;
 
     // NOTE:resultObjectCoordsの反映
     m_result_min_object_coords = resultMinObjectCoords;
     m_result_max_object_coords = resultMaxObjectCoords;
 
-    for( int row = 0; row < m_model->rowCount(); row++ )
-    {
-        QStandardItem* nameItem = m_model->item( row, 0 );
-        if( !nameItem ) continue;
-
-        QVariant var = nameItem->data( Qt::UserRole );
-        if( !var.canConvert<ObjectInfoExtractor::ObjectInfo>() ) continue;
-
-        auto info = var.value<ObjectInfoExtractor::ObjectInfo>();
-        if( info.objectID.first != -1 && info.objectID.second != -1 )
-        {
-            m_screen->scene()->object( info.objectID.first )->setMinMaxObjectCoords( m_result_min_object_coords, m_result_max_object_coords );
-            m_screen->scene()->object( info.objectID.first )->setMinMaxExternalCoords( m_result_min_object_coords, m_result_max_object_coords );
-        }
-    }
-
-    m_screen->scene()->objectManager()->push_centering_xform();
-    emit updateFocus( m_result_min_object_coords, m_result_max_object_coords );
-    m_screen->scene()->objectManager()->updateMinMaxCoords();
-    m_screen->scene()->objectManager()->updateExternalCoords();
-    m_screen->scene()->objectManager()->pop_centering_xform();
-    emit updateTranslation();
-    m_screen->update();
+    refreshFocusCoords();
 
     return requireServerQueue || sendChanges();
 }

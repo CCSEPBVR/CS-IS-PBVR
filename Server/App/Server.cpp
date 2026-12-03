@@ -2233,8 +2233,100 @@ void Server::receiveGlyphParameter(uWS::WebSocket<false, true, PerSocket>* ws, c
     ws->publish(k_text_topic, received.dump(), uWS::OpCode::TEXT);
 }
 
+// 対象ポリゴンの色または不透明度を更新し、要求 ID と適用値を要求元へ返す。
+void Server::receivePolygonAppearanceRequest(uWS::WebSocket<false, true, PerSocket>* ws, const nlohmann::json& received)
+{
+    const auto& requestId = received[Protocol::Key::RequestId];
+    if (!requestId.is_string() || requestId.get_ref<const std::string&>().empty()) return;
+
+    nlohmann::json response{
+        {Protocol::Key::Event, Protocol::Events::ObjectInfoParameter},
+        {Protocol::Key::RequestId, requestId},
+        {Protocol::Key::Status, false}
+    };
+    const auto sendError = [&](const char* message)
+    {
+        response[Protocol::Key::Message] = message;
+        ws->send(response.dump(), uWS::OpCode::TEXT);
+    };
+
+    if (!ws->getUserData()->state->isOperator)
+        return sendError("ObjectEditor controls are disabled for this client.");
+
+    const auto patches = received.find(Protocol::Key::Objects);
+    if (patches == received.end() || !patches->is_array() || patches->size() != 1 || !(*patches)[0].is_object())
+        return sendError("Specify exactly one polygon color or opacity update.");
+
+    const auto& patch = (*patches)[0];
+    const auto uuid = patch.find(Protocol::Key::UUID);
+    const auto color = patch.find(Protocol::Key::PolygonColor);
+    const auto opacity = patch.find(Protocol::Key::PolygonOpacity);
+    if (patch.size() != 2 || uuid == patch.end() || !uuid->is_string() ||
+        (color == patch.end() && opacity == patch.end()))
+        return sendError("Specify an ObjectEditor UUID and either a polygon color or opacity.");
+
+    const bool updateOpacity = opacity != patch.end();
+    double normalizedOpacity = 0.0;
+    if (updateOpacity)
+    {
+        if (!opacity->is_number())
+            return sendError("Specify an opacity from 0 to 1 in increments of 0.01.");
+        const double requested = opacity->get<double>();
+        normalizedOpacity = std::round(requested * 100.0) / 100.0;
+        if (!std::isfinite(requested) || requested < 0.0 || requested > 1.0 ||
+            std::abs(requested - normalizedOpacity) > 1e-9)
+            return sendError("Specify an opacity from 0 to 1 in increments of 0.01.");
+    }
+    else
+    {
+        if (!color->is_array() || color->size() != 3)
+            return sendError("Specify three RGB integers from 0 to 255.");
+        for (const auto& component : *color)
+        {
+            if (!component.is_number_integer() || component.get<double>() < 0 || component.get<double>() > 255)
+                return sendError("Specify RGB integers from 0 to 255.");
+        }
+    }
+
+    const auto& objectUuid = uuid->get_ref<const std::string&>();
+    auto target = std::find_if(m_objects->begin(), m_objects->end(),
+        [&](const ObjectInfoExtractor::ObjectInfo& info) { return info.uuid == objectUuid; });
+    if (target == m_objects->end())
+        return sendError("No server object matches the specified UUID.");
+    if (target->format != ObjectInfoExtractor::PolygonObjectKVSML &&
+        target->format != ObjectInfoExtractor::PolygonObjectSTL)
+        return sendError(updateOpacity ? "Object opacity can only be set for STL and KVSML polygon objects." :
+                                        "Object color can only be set for STL and KVSML polygon objects.");
+
+    if (updateOpacity)
+    {
+        target->polygonOpacity = target->tmpPolygonOpacity = static_cast<float>(normalizedOpacity);
+        response[Protocol::Key::PolygonOpacity] = std::round(target->polygonOpacity * 100.0) / 100.0;
+    }
+    else
+    {
+        target->polygonColor = kvs::RGBColor((*color)[0].get<int>(), (*color)[1].get<int>(), (*color)[2].get<int>());
+        target->tmpPolygonColor = target->polygonColor;
+        response[Protocol::Key::PolygonColor] = {target->polygonColor.r(), target->polygonColor.g(), target->polygonColor.b()};
+    }
+    target->needSameTimeStepReplace = true;
+
+    response[Protocol::Key::Status] = true;
+    response[Protocol::Key::UUID] = target->uuid;
+    ws->send(response.dump(), uWS::OpCode::TEXT);
+
+    const nlohmann::json update{
+        {Protocol::Key::Event, Protocol::Events::ObjectInfoParameter},
+        {Protocol::Key::Objects, *patches}
+    };
+    ws->publish(k_text_topic, update.dump(), uWS::OpCode::TEXT);
+}
+
 void Server::receiveObjectInfoParameter(uWS::WebSocket<false, true, PerSocket>* ws, const nlohmann::json& received)
 {
+    if (received.contains(Protocol::Key::RequestId))
+        return receivePolygonAppearanceRequest(ws, received);
+
     // std::cout << "[Server] object info parameter" << std::endl;
     if (received.contains(Protocol::Key::ResultMinObjectCoords) &&
         received[Protocol::Key::ResultMinObjectCoords].is_array() &&
@@ -3003,7 +3095,7 @@ void Server::selectedFile(uWS::WebSocket<false, true, PerSocket>* ws, const nloh
                 objectInfoOpt->tmpCoordinateY = existing->coordinateY;
                 objectInfoOpt->tmpCoordinateZ = existing->coordinateZ;
                 objectInfoOpt->tmpPolygonColor = existing->polygonColor;
-                objectInfoOpt->tmpPolygonOpacity = existing->polygonOpacity;
+                objectInfoOpt->polygonOpacity = objectInfoOpt->tmpPolygonOpacity = existing->polygonOpacity;
                 alreadyRegistered = true;
             }
         }

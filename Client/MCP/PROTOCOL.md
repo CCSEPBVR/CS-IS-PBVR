@@ -31,8 +31,8 @@ UTF-8（BOMなし）JSON Linesで、LFまでが1レコードです。CRLFもJSON
 |---|---|
 | version | 数値1（Pythonは整数1を送信、PBVRは数値として1との一致を確認） |
 | request_id | 空でない文字列。PythonはUUID v4。照合にはこのIDだけを使う |
-| Command | 文字列。`GetState`、`GetScreenshot`、`ListColorMapPresets`、`SetRepetitionLevel`、`OperatePlayBackControlToolBar`、`OperateTimeStepControlToolBar`、`LoadObject`、`SetDisplay`、`Connect`、`Initialize`、`Disconnect` のいずれか |
-| Arguments | `GetState`では省略可。`GetScreenshot`、`ListColorMapPresets`、`Disconnect`では省略するか空のオブジェクトを指定。`SetRepetitionLevel`ではリピートレベルを含むオブジェクト（例 `{"RepetitionLevel":8}`）。`OperatePlayBackControlToolBar`では `Button`、`OperateTimeStepControlToolBar`では `Parameter` と `Value`、`LoadObject`では `File`、`SetDisplay`では `UUID` と `IsDisplay` が必須。`Connect`と`Initialize`では省略可。指定方法は下記を参照 |
+| Command | 文字列。`GetState`、`GetScreenshot`、`ListColorMapPresets`、`SetRepetitionLevel`、`OperatePlayBackControlToolBar`、`OperateTimeStepControlToolBar`、`LoadObject`、`SetDisplay`、`SetKeepInitial`、`SetKeepFinal`、`SetFocus`、`SetObjectColor`、`SetObjectOpacity`、`Connect`、`Initialize`、`Disconnect` のいずれか |
+| Arguments | `GetState`では省略可。`GetScreenshot`、`ListColorMapPresets`、`Disconnect`では省略するか空のオブジェクトを指定。`SetRepetitionLevel`ではリピートレベルを含むオブジェクト（例 `{"RepetitionLevel":8}`）。`OperatePlayBackControlToolBar`では `Button`、`OperateTimeStepControlToolBar`では `Parameter` と `Value`、`LoadObject`では `File`、`SetDisplay`では `UUID` と `IsDisplay`、`SetKeepInitial`では `UUID` と `IsKeepInitial`、`SetKeepFinal`では `UUID` と `IsKeepFinal`、`SetFocus`では `UUID` と `IsFocus`、`SetObjectColor`では `UUID` と `PolygonColor`、`SetObjectOpacity`では `UUID` と `PolygonOpacity` が必須。`Connect`と`Initialize`では省略可。指定方法は下記を参照 |
 | session_id | PBVRのMCPWorker生成ごとに一意なUUID文字列（通常PBVR起動1回に1つ） |
 | ok | boolean |
 | result / error | 成功時result object、失敗時error objectのいずれか |
@@ -208,6 +208,88 @@ GUI スレッドで指定行の表示設定を適用し、モデルと表示列�
 | `object_not_found` | 指定した UUID に対応する行が存在しない |
 | `object_apply_failed` | サーバ向けの表示設定を送信キューに追加できない |
 
+## `SetKeepInitial`
+
+MCP ツール `set_keep_initial` は、`get_state` の `result.objects[].uuid` から取得した `object_uuid` を `Arguments.UUID` に、boolean の `keep_initial` を `Arguments.IsKeepInitial` に変換します。
+
+GUI スレッドで対象行のモデルとチェック状態の一致を確認し、同じ `request_id` の成功応答に `result.UUID` と `result.IsKeepInitial` を返します。値がすでに一致している場合も成功します。サーバ管理オブジェクトの設定を変更する場合は、既存の更新メッセージを送信キューに追加してからクライアントの設定を適用します。
+
+MCP の公開応答は `{"object_uuid":"<対象の UUID>","keep_initial":true,"show_before_minimum":true}` の形式です。`show_before_minimum` は、最小タイムステップより前で最小タイムステップの状態を表示する設定なら `true`、対象を非表示にする設定なら `false` です。実際の表示には Display の有効化と対象データの読み込みが必要です。現在のタイムステップは維持されます。
+
+| エラーコード | 条件 |
+|---|---|
+| `invalid_arguments` | UUID または boolean の設定が不足している、もしくは引数の形式が不正 |
+| `permission_denied` | ObjectEditor の Keep Initial を操作できない |
+| `object_not_found` | 指定した UUID に対応する行が存在しない |
+| `object_apply_failed` | サーバへの送信をキューに追加できない、もしくは対象行への適用を確認できない |
+
+## `SetKeepFinal`
+
+MCP ツール `set_keep_final` は、`get_state` の `result.objects[].uuid` から取得した `object_uuid` を `Arguments.UUID` に、boolean の `keep_final` を `Arguments.IsKeepFinal` に変換します。
+
+GUI スレッドで対象行のモデルとチェック状態の一致を確認し、同じ `request_id` の成功応答に `result.UUID` と `result.IsKeepFinal` を返します。値がすでに一致している場合も成功します。サーバ管理オブジェクトの設定を変更する場合は、既存の更新メッセージを送信キューに追加してからクライアントの設定を適用します。
+
+MCP の公開応答は `{"object_uuid":"<対象の UUID>","keep_final":true,"show_after_maximum":true}` の形式です。`show_after_maximum` は、最大タイムステップより後で最大タイムステップの状態を表示する設定なら `true`、対象を非表示にする設定なら `false` です。実際の表示には Display の有効化と対象データの読み込みが必要です。現在のタイムステップは維持されます。
+
+| エラーコード | 条件 |
+|---|---|
+| `invalid_arguments` | UUID または boolean の設定が不足している、もしくは引数の形式が不正 |
+| `permission_denied` | ObjectEditor の Keep Final を操作できない |
+| `object_not_found` | 指定した UUID に対応する行が存在しない |
+| `object_apply_failed` | サーバへの送信をキューに追加できない、もしくは対象行への適用を確認できない |
+
+## `SetFocus`
+
+MCP ツール `set_focus` は、`get_state` の `result.objects[].uuid` から取得した `object_uuid` を `Arguments.UUID` に、boolean の `focus` を `Arguments.IsFocus` に変換します。
+
+GUI スレッドで対象行の Focus を適用し、Focus が ON のオブジェクトの座標範囲を基準に表示座標を更新します。フォーカス対象がなくなった場合は直前の表示座標範囲を保持します。サーバと設定を共有する場合は、Focus と座標範囲を既存の更新メッセージで送信キューに追加してからクライアントで適用します。
+
+適用を確認すると、同じ `request_id` の成功応答に `result.UUID` と `result.IsFocus` を返します。値がすでに一致している場合も成功します。MCP の公開応答は `{"object_uuid":"<対象の UUID>","focus":true}` の形式です。
+
+| エラーコード | 条件 |
+|---|---|
+| `invalid_arguments` | UUID または boolean の設定が不足している、もしくは引数の形式が不正 |
+| `permission_denied` | ObjectEditor の Focus を操作できない |
+| `object_not_found` | 指定した UUID に対応する行が存在しない |
+| `object_apply_failed` | サーバへの送信をキューに追加できない、もしくは対象行への適用を確認できない |
+
+## `SetObjectColor`
+
+MCP ツール `set_object_color` は、`get_state` の `result.objects[].uuid` から取得した `uuid` を `Arguments.UUID` に、`color` を `Arguments.PolygonColor` に変換します。色は赤・緑・青の順で、それぞれ 0～255 の整数です。対象形式は STL（`.stl`）と KVSML（`.kvsml`）のポリゴンです。
+
+リモート CS・IS では同じ要求 ID のサーバ応答を確認します。クライアントのシーンに登録されている対象ポリゴンから単色 RGB を読み戻し、要求値と一致してから、同じ `request_id` の成功応答に `result.UUID` と `result.PolygonColor` を返します。MCP の公開応答は `{"uuid":"<対象の UUID>","color":[255,128,0]}` の形式です。
+
+| エラーコード | 条件 |
+|---|---|
+| `invalid_arguments` | UUID または RGB の形式が不正 |
+| `permission_denied` | ObjectEditor の色設定を操作できない |
+| `object_not_found` | 指定した UUID に対応する行が存在しない |
+| `unsupported_object_format` | 対象が STL または KVSML のポリゴンでない |
+| `object_not_loaded` | 対象の描画用ポリゴンがシーンに登録されていない |
+| `object_apply_failed` | サーバに送信できない、応答が一致しない、後から色変更が適用された、または描画用ポリゴンの色を確認できない |
+| `remote_object_color_failed` | サーバが色更新を拒否した |
+| `server_disconnected` | 色変更の送信前または応答待ちに接続が切れた |
+| `object_color_timeout` | サーバ応答を 110 秒以内に受信できなかった |
+| `object_color_busy` | 先行する色変更のサーバ応答を待っている |
+
+## `SetObjectOpacity`
+
+MCP ツール `set_object_opacity` は `get_state` の `result.objects[].uuid` から取得した `id` を `Arguments.UUID` に、`opacity` を `Arguments.PolygonOpacity` に変換します。対象は STL（`.stl`）と KVSML（`.kvsml`）のポリゴンです。不透明度は 0〜1 の範囲で 0.01 刻みです。0 は完全に透明、1 は完全に不透明です。
+
+リモート CS・IS では、サーバに対象の UUID と不透明度だけを送り、同じ要求 ID の成功応答に含まれる UUID と適用値を照合します。Object Editor の対象行で適用値を確認し、対象が描画用に読み込み済みの場合は描画用ポリゴンの値も確認します。成功応答には `result.UUID` と `result.PolygonOpacity` が含まれ、MCP の公開応答は `{"id":"<対象の UUID>","opacity":0.25}` の形式です。
+
+| エラーコード | 条件 |
+|---|---|
+| `invalid_arguments` | UUID または不透明度が不正 |
+| `permission_denied` | Object Editor の不透明度設定を操作できない |
+| `object_not_found` | 指定した UUID に対応する行が存在しない |
+| `unsupported_object_format` | 対象形式が STL またはポリゴン型 KVSML 以外 |
+| `object_apply_failed` | 送信に失敗した、応答が一致しない、後続の変更が適用された、または適用値を確認できない |
+| `remote_object_opacity_failed` | サーバが不透明度の更新を拒否した |
+| `server_disconnected` | 送信前または応答待ちにサーバとの接続が切れた |
+| `object_opacity_timeout` | サーバ応答を 110 秒以内に受信できなかった |
+| `object_opacity_busy` | 先行する不透明度変更のサーバ応答を待っている |
+
 ## `Connect`
 
 ```json
@@ -346,6 +428,9 @@ objectsの各要素：
 | loaded | boolean | objectIDで参照できるシーンオブジェクトが存在する。登録前/未読み込みはfalse |
 | visible | boolean | loadedかつ実際のObjectBase.isVisible()。レンダリング完了や画面内に映る保証ではない |
 | display_enabled | boolean | ObjectInfo.isDisplay、適用済み表示設定（tmpIsDisplayではない）。時刻範囲外等でvisibleと異なり得る |
+| keep_initial | boolean | 適用済みの Keep Initial 設定 |
+| keep_final | boolean | 適用済みの Keep Final 設定 |
+| focus | boolean | 適用済みの Focus 設定 |
 | object_id | integer/null | 読み込み済みシーンオブジェクトのobjectID.first。なければnull |
 | current_time_step | integer/null | ObjectEditor.registerObject/replaceObjectで確定したcurrentImportedTimeStep。シーン未登録/値なしはnull |
 | time_step_min, time_step_max | integer/null | ObjectInfo.timeStepのデータ範囲。-1はnull |

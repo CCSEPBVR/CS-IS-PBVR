@@ -3,8 +3,10 @@
 #include <QPushButton>
 #include <QThread>
 #include <QCoreApplication>
+#include <QJsonArray>
 #include <QSet>
 #include <optional>
+#include <cmath>
 #include "../MCP/MCPWorker.h"
 #include "../MCP/MCPState.h"
 #include "../../Shared/JsonKeys.h"
@@ -263,6 +265,14 @@ void MainWindow::initializeMCP()
                  if( code.isEmpty() ) result.insert( QString::fromUtf8( Protocol::Key::McpObjectRegistered ), true );
                  emit mcpCommandCompleted( requestId, result, code, message, {} );
              } );
+    connect( m_object_editor, &ObjectEditor::mcpObjectColorFinished, this,
+             [this]( const QString& requestId, const ObjectEditor::ObjectColorResult& response ) {
+                 emit mcpCommandCompleted( requestId, response.result, response.code, response.message, {} );
+             } );
+    connect( m_object_editor, &ObjectEditor::mcpObjectOpacityFinished, this,
+             [this]( const QString& requestId, const ObjectEditor::ObjectUpdateResult& response ) {
+                 emit mcpCommandCompleted( requestId, response.result, response.code, response.message, {} );
+             } );
     connect( m_time_step_control_tool_bar, &TimeStepControlToolBar::dataRequestCompleted, this,
              [this]( int timeStep ) {
                  finishMCPPlayBackControlToolBarOperation( { { QString::fromUtf8( Protocol::Key::TimeStep ), timeStep } } );
@@ -296,6 +306,11 @@ const QHash<QString, MainWindow::MCPCommandHandler>& MainWindow::mcpCommandHandl
         { QString::fromUtf8( Protocol::Events::McpSetRepetitionLevel ), &MainWindow::handleMCPSetRepetitionLevel },
         { QString::fromUtf8( Protocol::Events::McpLoadObject ), &MainWindow::handleMCPLoadObject },
         { QString::fromUtf8( Protocol::Events::McpSetDisplay ), &MainWindow::handleMCPSetDisplay },
+        { QString::fromUtf8( Protocol::Events::McpSetKeepInitial ), &MainWindow::handleMCPSetKeepInitial },
+        { QString::fromUtf8( Protocol::Events::McpSetKeepFinal ), &MainWindow::handleMCPSetKeepFinal },
+        { QString::fromUtf8( Protocol::Events::McpSetFocus ), &MainWindow::handleMCPSetFocus },
+        { QString::fromUtf8( Protocol::Events::McpSetObjectColor ), &MainWindow::handleMCPSetObjectColor },
+        { QString::fromUtf8( Protocol::Events::McpSetObjectOpacity ), &MainWindow::handleMCPSetObjectOpacity },
         { QString::fromUtf8( Protocol::Events::McpOperateTimeStepControlToolBar ), &MainWindow::handleMCPOperateTimeStepControlToolBar },
         { QString::fromUtf8( Protocol::Events::McpOperatePlayBackControlToolBar ), &MainWindow::handleMCPOperatePlayBackControlToolBar }
     };
@@ -436,6 +451,120 @@ MainWindow::MCPCommandResult MainWindow::handleMCPSetDisplay( const QString&, co
         return { { { QString::fromUtf8( Protocol::Key::McpApplied ), applied == Result::Applied } }, {}, {} };
     }
     Q_UNREACHABLE();
+}
+
+// MCP の Keep Initial 設定を検証し、適用を確認できた対象の UUID と設定値を返す。
+MainWindow::MCPCommandResult MainWindow::handleMCPSetKeepInitial( const QString&, const QJsonObject& arguments )
+{
+    const auto uuidKey = QString::fromUtf8( Protocol::Key::UUID );
+    const auto keepInitialKey = QString::fromUtf8( Protocol::Key::IsKeepInitial );
+    const auto uuid = arguments.value( uuidKey ).toString();
+    const auto keepInitial = arguments.value( keepInitialKey );
+    if( arguments.size() != 2 || uuid.trimmed().isEmpty() || uuid.contains( QChar::Null ) || !keepInitial.isBool() )
+        return { {}, "invalid_arguments", "Specify an ObjectEditor UUID and a boolean IsKeepInitial value." };
+
+    using Result = ObjectEditor::DisplayResult;
+    switch( m_object_editor->setKeepInitial( uuid, keepInitial.toBool() ) )
+    {
+    case Result::Disabled:
+        return { {}, "permission_denied", "ObjectEditor controls are disabled for this client." };
+    case Result::NotFound:
+        return { {}, "object_not_found", "No ObjectEditor object matches the specified UUID." };
+    case Result::SendFailed:
+        return { {}, "object_apply_failed", "ObjectEditor could not queue the Keep Initial setting for the server." };
+    case Result::NotApplied:
+        return { {}, "object_apply_failed", "ObjectEditor could not confirm the Keep Initial setting." };
+    case Result::Applied:
+        return { { { uuidKey, uuid }, { keepInitialKey, keepInitial.toBool() } }, {}, {} };
+    }
+    Q_UNREACHABLE();
+}
+
+// MCP の Keep Final 設定を検証し、適用を確認できた対象の UUID と設定値を返す。
+MainWindow::MCPCommandResult MainWindow::handleMCPSetKeepFinal( const QString&, const QJsonObject& arguments )
+{
+    const auto uuidKey = QString::fromUtf8( Protocol::Key::UUID );
+    const auto keepFinalKey = QString::fromUtf8( Protocol::Key::IsKeepFinal );
+    const auto uuid = arguments.value( uuidKey ).toString();
+    const auto keepFinal = arguments.value( keepFinalKey );
+    if( arguments.size() != 2 || uuid.trimmed().isEmpty() || uuid.contains( QChar::Null ) || !keepFinal.isBool() )
+        return { {}, "invalid_arguments", "Specify an ObjectEditor UUID and a boolean IsKeepFinal value." };
+
+    using Result = ObjectEditor::DisplayResult;
+    switch( m_object_editor->setKeepFinal( uuid, keepFinal.toBool() ) )
+    {
+    case Result::Disabled:
+        return { {}, "permission_denied", "ObjectEditor controls are disabled for this client." };
+    case Result::NotFound:
+        return { {}, "object_not_found", "No ObjectEditor object matches the specified UUID." };
+    case Result::SendFailed:
+        return { {}, "object_apply_failed", "ObjectEditor could not queue the Keep Final setting for the server." };
+    case Result::NotApplied:
+        return { {}, "object_apply_failed", "ObjectEditor could not confirm the Keep Final setting." };
+    case Result::Applied:
+        return { { { uuidKey, uuid }, { keepFinalKey, keepFinal.toBool() } }, {}, {} };
+    }
+    Q_UNREACHABLE();
+}
+
+// MCP の Focus 設定を検証し、適用を確認できた対象の UUID と設定値を返す。
+MainWindow::MCPCommandResult MainWindow::handleMCPSetFocus( const QString&, const QJsonObject& arguments )
+{
+    const auto uuidKey = QString::fromUtf8( Protocol::Key::UUID );
+    const auto focusKey = QString::fromUtf8( Protocol::Key::IsFocus );
+    const auto uuid = arguments.value( uuidKey ).toString();
+    const auto focus = arguments.value( focusKey );
+    if( arguments.size() != 2 || uuid.trimmed().isEmpty() || uuid.contains( QChar::Null ) || !focus.isBool() )
+        return { {}, "invalid_arguments", "Specify an ObjectEditor UUID and a boolean IsFocus value." };
+
+    using Result = ObjectEditor::DisplayResult;
+    switch( m_object_editor->setFocus( uuid, focus.toBool() ) )
+    {
+    case Result::Disabled:
+        return { {}, "permission_denied", "ObjectEditor controls are disabled for this client." };
+    case Result::NotFound:
+        return { {}, "object_not_found", "No ObjectEditor object matches the specified UUID." };
+    case Result::SendFailed:
+        return { {}, "object_apply_failed", "ObjectEditor could not queue the Focus setting for the server." };
+    case Result::NotApplied:
+        return { {}, "object_apply_failed", "ObjectEditor could not confirm the Focus setting." };
+    case Result::Applied:
+        return { { { uuidKey, uuid }, { focusKey, focus.toBool() } }, {}, {} };
+    }
+    Q_UNREACHABLE();
+}
+
+// MCP の UUID と RGB を検証し、描画用ポリゴンの色を確認した結果を返す。
+MainWindow::MCPCommandResult MainWindow::handleMCPSetObjectColor( const QString& requestId, const QJsonObject& arguments )
+{
+    const auto uuid = arguments.value( QString::fromUtf8( Protocol::Key::UUID ) ).toString();
+    const auto color = arguments.value( QString::fromUtf8( Protocol::Key::PolygonColor ) ).toArray();
+    if( arguments.size() != 2 || uuid.trimmed().isEmpty() || uuid.contains( QChar::Null ) || color.size() != 3 )
+        return { {}, "invalid_arguments", "Specify an ObjectEditor UUID and three RGB integers from 0 to 255." };
+    for( const auto component : color )
+    {
+        const int value = component.toInt( -1 );
+        if( value < 0 || value > 255 )
+            return { {}, "invalid_arguments", "Specify RGB integers from 0 to 255." };
+    }
+
+    const auto response = m_object_editor->setObjectColorFromMCP(
+        requestId, uuid, kvs::RGBColor( color[0].toInt(), color[1].toInt(), color[2].toInt() ) );
+    return { response.result, response.code, response.message, {}, response.pending };
+}
+
+// MCP の UUID と不透明度を検証し、対象ポリゴンへの適用結果を返す。
+MainWindow::MCPCommandResult MainWindow::handleMCPSetObjectOpacity( const QString& requestId, const QJsonObject& arguments )
+{
+    const auto uuid = arguments.value( QString::fromUtf8( Protocol::Key::UUID ) ).toString();
+    const double opacity = arguments.value( QString::fromUtf8( Protocol::Key::PolygonOpacity ) ).toDouble( -1.0 );
+    const double normalized = std::round( opacity * 100.0 ) / 100.0;
+    if( arguments.size() != 2 || uuid.trimmed().isEmpty() || uuid.contains( QChar::Null ) ||
+        !std::isfinite( opacity ) || opacity < 0.0 || opacity > 1.0 || std::abs( opacity - normalized ) > 1e-9 )
+        return { {}, "invalid_arguments", "Specify an ObjectEditor UUID and an opacity from 0 to 1 in increments of 0.01." };
+
+    const auto response = m_object_editor->setObjectOpacityFromMCP( requestId, uuid, normalized );
+    return { response.result, response.code, response.message, {}, response.pending };
 }
 
 // MCP の設定種別と値を検証し、ツールバーの値が変わったかどうか、またはエラーを返す。
