@@ -12,6 +12,7 @@
 
 #include <kvs/PointImporter>
 #include <kvs/PolygonImporter>
+#include <kvs/Stl>
 #ifdef ASSIMP
 #include "TexturedPolygonImporter.h"
 #endif
@@ -342,8 +343,19 @@ private:
             break;
 
         case PolygonObjectKVSML:
-        case PolygonObjectSTL:
             object = std::make_unique<kvs::PolygonImporter>( fullPath );
+            break;
+        case PolygonObjectSTL:
+            if( requireLocalImport )
+            {
+                // STL の変換成功時は PolygonImporter の成功フラグが設定されないため、ファイルの読み込み結果を確認する。
+                const kvs::Stl stl( fullPath );
+                if( stl.isSuccess() ) object = std::make_unique<kvs::PolygonImporter>( &stl );
+            }
+            else
+            {
+                object = std::make_unique<kvs::PolygonImporter>( fullPath );
+            }
             break;
 #ifdef ASSIMP
         case PolygonObject3DS:
@@ -359,8 +371,9 @@ private:
             return false; // 未対応フォーマットは何もしない
         }
 
-        const auto* importer = requireLocalImport ? dynamic_cast<const kvs::ImporterBase*>( object.get() ) : nullptr;
-        if( !object || ( requireLocalImport && ( !importer || !importer->isSuccess() ) ) )
+        const bool checkImporter = requireLocalImport && info.format != PolygonObjectSTL;
+        const auto* importer = checkImporter ? dynamic_cast<const kvs::ImporterBase*>( object.get() ) : nullptr;
+        if( !object || ( checkImporter && ( !importer || !importer->isSuccess() ) ) )
         {
             std::cerr << "Failed to load object: " << fullPath << std::endl;
             return false;

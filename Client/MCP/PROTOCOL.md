@@ -31,8 +31,8 @@ UTF-8（BOMなし）JSON Linesで、LFまでが1レコードです。CRLFもJSON
 |---|---|
 | version | 数値1（Pythonは整数1を送信、PBVRは数値として1との一致を確認） |
 | request_id | 空でない文字列。PythonはUUID v4。照合にはこのIDだけを使う |
-| Command | 文字列。`GetState`、`GetScreenshot`、`SetRepetitionLevel`、`OperatePlayBackControlToolBar`、`OperateTimeStepControlToolBar`、`LoadLocalObject`、`Connect`、`Initialize`、`Disconnect` のいずれか |
-| Arguments | `GetState`では省略可。`GetScreenshot`と`Disconnect`では省略するか空のオブジェクトを指定。`SetRepetitionLevel`ではリピートレベルを含むオブジェクト（例 `{"RepetitionLevel":8}`）。`OperatePlayBackControlToolBar`では `Button`、`OperateTimeStepControlToolBar`では `Parameter` と `Value`、`LoadLocalObject`では `File` が必須。`Connect`と`Initialize`では省略可。指定方法は下記を参照 |
+| Command | 文字列。`GetState`、`GetScreenshot`、`SetRepetitionLevel`、`OperatePlayBackControlToolBar`、`OperateTimeStepControlToolBar`、`LoadObject`、`SetDisplay`、`Connect`、`Initialize`、`Disconnect` のいずれか |
+| Arguments | `GetState`では省略可。`GetScreenshot`と`Disconnect`では省略するか空のオブジェクトを指定。`SetRepetitionLevel`ではリピートレベルを含むオブジェクト（例 `{"RepetitionLevel":8}`）。`OperatePlayBackControlToolBar`では `Button`、`OperateTimeStepControlToolBar`では `Parameter` と `Value`、`LoadObject`では `File`、`SetDisplay`では `UUID` と `IsDisplay` が必須。`Connect`と`Initialize`では省略可。指定方法は下記を参照 |
 | session_id | PBVRのMCPWorker生成ごとに一意なUUID文字列（通常PBVR起動1回に1つ） |
 | ok | boolean |
 | result / error | 成功時result object、失敗時error objectのいずれか |
@@ -152,21 +152,43 @@ Min・Max の変更で Next Time Step が新しい範囲の外に出た場合は
 
 エラー時は設定欄の値を維持します。PBVR のエラーコードとメッセージは MCP ツールエラーとして返ります。
 
-## `LoadLocalObject`
+## `LoadObject`
 
-MCP ツール `load_local_object` は `file_path` を `Arguments.File` に変換します。PBVR クライアント上の絶対パスを１件指定します。ファイル名は `<接頭辞>_<5桁のタイムステップ>.<拡張子>` 形式です。
+MCP ツール `load_object` は `file_path` を `Arguments.File` に変換します。Local と LocalClientAndServer では PBVR クライアント上、リモート CS とリモート IS では PBVR サーバ上の絶対パスを1件指定します。ファイル名は `<接頭辞>_<5桁のタイムステップ>.<拡張子>` 形式です。
 
-GUI スレッドで ObjectEditor に時系列を登録し、登録済みの場合は既存の行を使います。ObjectEditor の未適用の変更をまとめて適用してから、モデルの登録状態を boolean の `result.LocalObjectRegistered` で返します。MCP の公開応答は `{"registered":true}` です。サーバ接続中は、既存の ObjectEditor の適用メッセージを送信キューに追加した時点でクライアント側の処理が完了します。
+ObjectEditor に時系列を登録し、登録済みの場合は既存の行を使います。リモートでは要求に対応する `SelectedFile` 応答を受信し、返された UUID が ObjectEditor に登録されたことを確認します。全モードで登録確認後に全行の未適用変更を適用し、完了後に `result.ObjectRegistered` を `true` で返します。MCP の公開応答は `{"registered":true}` です。サーバ接続中は、適用メッセージを送信キューに追加した後にクライアント側の変更を確定します。
 
 | エラーコード | 条件 |
 |---|---|
-| `invalid_arguments` | 引数の個数・型・パスの形式が不正 |
+| `invalid_arguments` | 引数の個数・型、またはローカルパスの形式が不正 |
 | `permission_denied` | ObjectEditor の Browse または Apply が無効 |
-| `unsupported_viz_mode` | Local または LocalClientAndServer 以外のモード |
-| `local_object_load_failed` | ファイルが存在しない、形式が未対応、または読み込みに失敗 |
+| `unsupported_viz_mode` | 現在の可視化モードが登録に対応していない |
+| `local_object_load_failed` | ローカルファイルが存在しない、形式が未対応、または読み込みに失敗 |
+| `remote_object_load_failed` | サーバがリモートファイルを登録できなかった |
+| `not_connected` | リモート登録に必要なサーバ接続がない |
+| `object_load_in_progress` | 先行するリモート登録応答を待機中 |
+| `object_load_send_failed` | リモート登録要求を送信キューに追加できなかった |
+| `server_disconnected` | リモート登録または適用の完了前にサーバが切断された |
+| `object_load_timeout` | リモート登録応答を期限までに確認できなかった |
+| `object_not_registered` | 対象オブジェクトの登録を確認できなかった |
 | `object_apply_failed` | サーバ向けメッセージを送信キューに追加できず、編集が未適用のまま残った。追加した行は再試行で再利用する |
 
 可視化するには、成功応答を受け取った後で `operate_play_back_control_tool_bar` に `{"button":"jump"}` を渡します。
+
+## `SetDisplay`
+
+MCP ツール `set_display` は `object_uuid` を `Arguments.UUID` に、boolean の `display` を `Arguments.IsDisplay` に変換します。`object_uuid` には `get_state` の `result.objects[].uuid` を指定します。
+
+GUI スレッドで指定行の表示設定を適用し、モデルと表示列のチェック状態が指定値と一致するかを boolean の `result.Applied` で返します。MCP の公開応答は `{"applied":true}` または `{"applied":false}` です。既に指定値と一致している場合も `applied` は `true` になります。サーバ管理オブジェクトの表示設定を変更する場合は、クライアントでの適用前に既存の ObjectEditor メッセージを送信キューに追加します。
+
+非表示にすると、読み込み済みの描画オブジェクトも非表示になります。表示時は現在のタイムステップと Keep Initial / Keep Final の設定に対応する読み込み済みデータを描画します。対応するデータが未読み込みの場合は、`operate_play_back_control_tool_bar` に `{"button":"jump"}` を渡して読み込みます。
+
+| エラーコード | 条件 |
+|---|---|
+| `invalid_arguments` | UUID または boolean の表示設定が不足している、もしくは引数の形式が不正 |
+| `permission_denied` | ObjectEditor の表示設定を操作できない |
+| `object_not_found` | 指定した UUID に対応する行が存在しない |
+| `object_apply_failed` | サーバ向けの表示設定を送信キューに追加できない |
 
 ## `Connect`
 

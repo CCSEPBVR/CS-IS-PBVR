@@ -8,6 +8,7 @@
 #include <QVariantList>
 #include <QColorDialog>
 #include <QFileDialog>
+#include <QTimer>
 
 #include <kvs/ParticleBasedRenderer>
 #include <kvs/PointExporter>
@@ -45,7 +46,7 @@ public:
     // Value-only snapshot of registered dataset metadata and live scene objects.
     // Must be called on the GUI thread; never imports data or changes state.
     QVariantList mcpObjects() const;
-    enum class LocalObjectLoadResult
+    enum class ObjectLoadResult
     {
         Registered,
         NotRegistered,
@@ -53,9 +54,15 @@ public:
         UnsupportedMode,
         InvalidPath,
         LoadFailed,
-        ApplyFailed
+        ApplyFailed,
+        Pending,
+        NotConnected,
+        Busy,
+        SendFailed
     };
-    LocalObjectLoadResult loadLocalObjectAndApply( const QString& filePath );
+    ObjectLoadResult loadObjectFromMCP( const QString& requestId, const QString& filePath );
+    enum class DisplayResult { Applied, NotApplied, Disabled, NotFound, SendFailed };
+    DisplayResult setDisplay( const QString& uuid, bool display );
 
 signals:
     void updateStatusBarMessage( const QString& message );
@@ -68,6 +75,7 @@ signals:
     void dataRequestCompleted( const int requestTimeStep );
     void allDataRemoved();
     void dataRequestDiscarded(); // Finished without applying a current dataset.
+    void mcpObjectLoadFinished( const QString& requestId, const QString& code, const QString& message );
 
 public slots:
     void onOperatorStateUpdate( const bool operatorState ); // true: 権限有り, false: 権限無し
@@ -115,11 +123,15 @@ private:
     kvs::Vec3 m_result_max_object_coords;
 
     int m_pending_request_time_step = -1;
+    int m_scene_time_step = -1;
     quint64 m_data_generation = 0;    // GUI-only; invalidated on full removal/reset.
     quint64 m_request_generation = 0; // Dataset generation of the in-flight request.
     quint64 m_request_serial = 0;     // Distinguishes queued callbacks across reset.
     bool m_is_waiting_local_request = false;
     bool m_is_waiting_server_request = false;
+    QString m_mcp_object_load_request_id;
+    QString m_mcp_object_load_uuid;
+    QTimer m_mcp_object_load_timer;
 
     void setWidgetsVisible( const QList<QWidget*>& widgets, const bool visible );
     void updateUI( const QModelIndex& index );
@@ -129,6 +141,9 @@ private:
 
     void addObjectInfoToModel( ObjectInfoExtractor::ObjectInfo& objectInfo, bool applyFocus = true );
     bool addLocalObjectFile( const QString& filePath, bool fromMcp = false );
+    ObjectLoadResult loadLocalObjectForMCP( const QString& filePath );
+    bool sendSelectedFile( const QString& filePath, const QString& uuid, const QString& requestId = {} );
+    void finishMCPObjectLoad( const QString& code = {}, const QString& message = {} );
     bool applyObjectChanges( bool requireServerQueue = false );
     void calculateTotalMinMaxTimeStep();
 

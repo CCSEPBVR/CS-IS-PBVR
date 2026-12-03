@@ -77,6 +77,23 @@ bool IsServerManagedObject( const Viz::Mode mode, const ObjectInfoExtractor::For
         return false;
     }
 }
+
+// 表示対象のタイムステップを返す。表示範囲外で端点を保持しない場合は -1 を返す。
+int ObjectDisplayTimeStep( const ObjectInfoExtractor::ObjectInfo& info, const int requestTimeStep )
+{
+    if( requestTimeStep >= info.timeStep.first && requestTimeStep <= info.timeStep.second ) return requestTimeStep;
+    if( requestTimeStep > info.timeStep.second && info.isKeepFinal ) return info.timeStep.second;
+    if( requestTimeStep < info.timeStep.first && info.isKeepInitial ) return info.timeStep.first;
+    return -1;
+}
+
+// 適用済みの表示設定と表示列のチェック状態をそろえる。
+void SetObjectDisplay( ObjectInfoExtractor::ObjectInfo& info, QStandardItem& displayItem, const bool display )
+{
+    info.tmpIsDisplay = display;
+    info.isDisplay = display;
+    displayItem.setCheckState( display ? Qt::Checked : Qt::Unchecked );
+}
 }
 
 // FIXME:エクスポート機能が未実装です
@@ -89,6 +106,12 @@ ObjectEditor::ObjectEditor( kvs::qt::jaea::Screen* screen, WebSocketPair* websoc
     , m_model( new QStandardItemModel( this ) )
 {
     ui->setupUi( this );
+
+    m_mcp_object_load_timer.setSingleShot( true );
+    m_mcp_object_load_timer.setInterval( 110000 );
+    connect( &m_mcp_object_load_timer, &QTimer::timeout, this, [this]() {
+        finishMCPObjectLoad( "object_load_timeout", "Timed out waiting for the server to register the object." );
+    } );
 
     // NOTE:(extraOpacityFactor)は一時的に無効にしています。必要になったら下記のコードの削除とextraOpacityFactorに関係するコードのコメント文を元に戻せば使えるはずです。
     ui->extraOpacityFactorLabel->setVisible( false );
@@ -180,6 +203,7 @@ ObjectEditor::~ObjectEditor()
 
 void ObjectEditor::reset()
 {
+    finishMCPObjectLoad( "server_disconnected", "The server disconnected during object registration." );
     if( !m_model ) { return; }
 
     m_pending_request_time_step = -1;
@@ -835,9 +859,7 @@ void ObjectEditor::onReceiveObjectInfoParameter( const QJsonObject& payload )
                 // 全オブジェクト共通
                 if( patch.contains( QString::fromUtf8( Protocol::Key::IsDisplay ) ) )
                 {
-                    info.tmpIsDisplay = patch[QString::fromUtf8( Protocol::Key::IsDisplay )].toBool();
-                    info.isDisplay    = patch[QString::fromUtf8( Protocol::Key::IsDisplay )].toBool();
-                    displayItem       ->setCheckState( info.tmpIsDisplay     ? Qt::Checked : Qt::Unchecked );
+                    SetObjectDisplay( info, *displayItem, patch[QString::fromUtf8( Protocol::Key::IsDisplay )].toBool() );
                 }
                 if( patch.contains( QString::fromUtf8( Protocol::Key::IsKeepInitial ) ) )
                 {
@@ -943,10 +965,55 @@ void ObjectEditor::onReceiveObjectInfoParameter( const QJsonObject& payload )
 
 void ObjectEditor::onReceiveSelectedFile( const QJsonObject& payload )
 {
+    const auto responseId = payload.value( QString::fromUtf8( Protocol::Key::RequestId ) ).toString();
+    const bool fromMcp = !responseId.isEmpty();
+    const bool completesMcpLoad = fromMcp && responseId == m_mcp_object_load_uuid;
+    const auto status = payload.value( QString::fromUtf8( Protocol::Key::Status ) );
+    if( fromMcp && status.isBool() && !status.toBool() )
+    {
+        if( completesMcpLoad )
+            finishMCPObjectLoad( "remote_object_load_failed", payload.value( QString::fromUtf8( Protocol::Key::Message ) ).toString() );
+        return;
+    }
+
+    const auto uuid = payload.value( QString::fromUtf8( Protocol::Key::UUID ) ).toString().toStdString();
+    if( fromMcp && uuid.empty() )
+    {
+        if( completesMcpLoad )
+            finishMCPObjectLoad( "object_not_registered", "The server did not return an object UUID." );
+        return;
+    }
+    const auto isRegistered = [this, &uuid]() {
+        for( int row = 0; row < m_model->rowCount(); ++row )
+        {
+            const auto* item = m_model->item( row, 0 );
+            if( item && item->data( Qt::UserRole ).value<ObjectInfoExtractor::ObjectInfo>().uuid == uuid )
+                return true;
+        }
+        return false;
+    };
+    const auto applyMcpLoad = [this, &isRegistered]() {
+        if( !isRegistered() )
+            finishMCPObjectLoad( "object_not_registered", "ObjectEditor could not confirm the server object registration." );
+        else if( !m_web_sockets->isConnected() )
+            finishMCPObjectLoad( "server_disconnected", "The server disconnected before the object changes could be applied." );
+        else if( !ui->applyPushButton->isEnabled() )
+            finishMCPObjectLoad( "permission_denied", "ObjectEditor controls are disabled for this client." );
+        else if( !applyObjectChanges( true ) )
+            finishMCPObjectLoad( "object_apply_failed", "ObjectEditor could not queue the pending changes for the server." );
+        else
+            finishMCPObjectLoad();
+    };
+    if( fromMcp && isRegistered() )
+    {
+        if( completesMcpLoad ) applyMcpLoad();
+        return;
+    }
+
     ObjectInfoExtractor::ObjectInfo objectInfo;
 
     // 全オブジェクト共通
-    objectInfo.uuid                  = payload[QString::fromUtf8( Protocol::Key::UUID )].toString().toUtf8();
+    objectInfo.uuid                  = uuid;
     objectInfo.tmpIsDisplay          = payload[QString::fromUtf8( Protocol::Key::TmpIsDisplay )].toBool();
     objectInfo.isDisplay             = payload[QString::fromUtf8( Protocol::Key::IsDisplay )].toBool();
     objectInfo.tmpIsKeepInitial      = payload[QString::fromUtf8( Protocol::Key::TmpIsKeepInitial )].toBool();
@@ -991,7 +1058,8 @@ void ObjectEditor::onReceiveSelectedFile( const QJsonObject& payload )
     objectInfo.tmpCoordinateY        = payload[QString::fromUtf8( Protocol::Key::TmpCoordinateY )].toString().toUtf8();
     objectInfo.coordinateY           = payload[QString::fromUtf8( Protocol::Key::CoordinateY )].toString().toUtf8();
     objectInfo.tmpCoordinateZ        = payload[QString::fromUtf8( Protocol::Key::TmpCoordinateZ )].toString().toUtf8();
-    objectInfo.coordinateZ           = payload[QString::fromUtf8( Protocol::Key::IsExport )].toBool();
+    objectInfo.coordinateZ           = payload[QString::fromUtf8( Protocol::Key::CoordinateZ )].toString().toUtf8();
+    objectInfo.isExport              = payload[QString::fromUtf8( Protocol::Key::IsExport )].toBool();
 
     // テスクチャ無しポリゴン(.stlのみ) // FIXME:KVSMLPolygonObjectは不透明度のみ操作できるようにしたほうがいいかもしれません。
     auto tmpPolygonColorArray        = payload[QString::fromUtf8( Protocol::Key::TmpPolygonColor )].toArray();
@@ -1001,7 +1069,7 @@ void ObjectEditor::onReceiveSelectedFile( const QJsonObject& payload )
     objectInfo.tmpPolygonOpacity     = static_cast<float>( payload[QString::fromUtf8( Protocol::Key::TmpPolygonOpacity )].toDouble() );
     objectInfo.polygonOpacity        = static_cast<float>( payload[QString::fromUtf8( Protocol::Key::PolygonOpacity )].toDouble() );
 
-    addObjectInfoToModel( objectInfo );
+    addObjectInfoToModel( objectInfo, !fromMcp );
 
     // FIXME:ここで成分数のアップデートを行っていますが、適切な場所なのか不明です
     const bool isServerPointObject = ( objectInfo.format == ObjectInfoExtractor::ClientServerPointObject ) || ( objectInfo.format == ObjectInfoExtractor::InsituServerPointObject );
@@ -1010,6 +1078,7 @@ void ObjectEditor::onReceiveSelectedFile( const QJsonObject& payload )
         emit updateNumberOfVector( objectInfo.numberOfVector );
         emit updateIsEnsemble( objectInfo.isEnsemble );
     }
+    if( completesMcpLoad ) applyMcpLoad();
 }
 
 void ObjectEditor::onReceiveObjectDelete( const QJsonObject& payload )
@@ -1465,30 +1534,9 @@ void ObjectEditor::updateVisibility( int requestTimeStep )
 
         ObjectInfoExtractor::ObjectInfo info = var.value<ObjectInfoExtractor::ObjectInfo>();
 
-        int resultTimeStep = -1;
-
         if( info.isDisplay )
         {
-            if( requestTimeStep >= info.timeStep.first && requestTimeStep <= info.timeStep.second )
-            {
-                resultTimeStep = requestTimeStep;
-            }
-
-            if( requestTimeStep < info.timeStep.first )
-            {
-                if( info.isKeepInitial )
-                {
-                    resultTimeStep = info.timeStep.first;
-                }
-            }
-
-            if( requestTimeStep > info.timeStep.second )
-            {
-                if( info.isKeepFinal )
-                {
-                    resultTimeStep = info.timeStep.second;
-                }
-            }
+            const int resultTimeStep = ObjectDisplayTimeStep( info, requestTimeStep );
 
             if( resultTimeStep != -1 )
             {
@@ -1811,6 +1859,7 @@ void ObjectEditor::completeServerDataRequest( const int requestTimeStep )
 void ObjectEditor::invalidateDataRequests()
 {
     ++m_data_generation;
+    m_scene_time_step = -1;
     m_registered_time_steps.clear();
     // Do not clear pending flags: an old server reply has no request ID, so
     // drain it before allowing a new request, even if its step is identical.
@@ -1834,6 +1883,7 @@ void ObjectEditor::dataRequestComplete(
     const bool processLocalObjects,
     const bool processServerObjects )
 {
+    m_scene_time_step = requestTimeStep;
     updateVisibility( requestTimeStep );
 
     for( int row = 0; row < m_model->rowCount(); row++ )
@@ -1855,6 +1905,8 @@ void ObjectEditor::dataRequestComplete(
 
         if( info.object != nullptr )
         {
+            // 読み込み中に表示をオフにした場合も、新しい描画オブジェクトを非表示にする。
+            if( !info.isDisplay ) info.object->hide();
             info.object->setXform( m_screen->scene()->objectManager()->xform() );
             if( info.objectID.first == -1 && info.objectID.second == -1 )
             {
@@ -1999,16 +2051,37 @@ bool ObjectEditor::addLocalObjectFile( const QString& filePath, bool fromMcp )
     return true;
 }
 
-// 指定ファイルの時系列を必要に応じて追加し、全行を適用してからモデルで登録状態を確認する。
-ObjectEditor::LocalObjectLoadResult ObjectEditor::loadLocalObjectAndApply( const QString& filePath )
+// 可視化モードに応じて全行を適用するローカル処理、またはサーバの登録応答を待つリモート処理を開始する。
+ObjectEditor::ObjectLoadResult ObjectEditor::loadObjectFromMCP( const QString& requestId, const QString& filePath )
 {
     Q_ASSERT( QThread::currentThread() == thread() );
-    using Result = LocalObjectLoadResult;
+    using Result = ObjectLoadResult;
     if( !ui->browsePushButton->isEnabled() || !ui->applyPushButton->isEnabled() )
         return Result::Disabled;
-    if( *m_viz_mode != Viz::Mode::Local && *m_viz_mode != Viz::Mode::LocalClientAndServer )
+    if( *m_viz_mode == Viz::Mode::Local || *m_viz_mode == Viz::Mode::LocalClientAndServer )
+        return loadLocalObjectForMCP( filePath );
+    if( *m_viz_mode != Viz::Mode::RemoteClientAndServer && *m_viz_mode != Viz::Mode::RemoteInSitu )
         return Result::UnsupportedMode;
+    if( !m_web_sockets->isConnected() ) return Result::NotConnected;
+    if( !m_mcp_object_load_request_id.isEmpty() ) return Result::Busy;
 
+    const auto uuid = QUuid::createUuid().toString( QUuid::WithoutBraces );
+    m_mcp_object_load_request_id = requestId;
+    m_mcp_object_load_uuid = uuid;
+    if( !sendSelectedFile( filePath, uuid, uuid ) )
+    {
+        m_mcp_object_load_request_id.clear();
+        m_mcp_object_load_uuid.clear();
+        return Result::SendFailed;
+    }
+    m_mcp_object_load_timer.start();
+    return Result::Pending;
+}
+
+// 指定ファイルの時系列を必要に応じて追加し、モデルで登録を確認してから全行を適用する。
+ObjectEditor::ObjectLoadResult ObjectEditor::loadLocalObjectForMCP( const QString& filePath )
+{
+    using Result = ObjectLoadResult;
     const QFileInfo fileInfo( filePath );
     static const QRegularExpression seriesPattern( QStringLiteral( R"(\A([^_]+)_([0-9]{5})\z)" ) );
     const auto match = seriesPattern.match( fileInfo.completeBaseName() );
@@ -2054,8 +2127,33 @@ ObjectEditor::LocalObjectLoadResult ObjectEditor::loadLocalObjectAndApply( const
         }
     }
 
+    if( !isRegistered() ) return Result::NotRegistered;
     if( !applyObjectChanges( true ) ) return Result::ApplyFailed;
-    return isRegistered() ? Result::Registered : Result::NotRegistered;
+    return Result::Registered;
+}
+
+// サーバへファイル選択を送信し、MCP の場合は照合用 ID も渡す。送信キューに追加できたかを返す。
+bool ObjectEditor::sendSelectedFile( const QString& filePath, const QString& uuid, const QString& requestId )
+{
+    QJsonObject message{
+        { QString::fromUtf8( Protocol::Key::Event ), QString::fromUtf8( Protocol::Events::SelectedFile ) },
+        { QString::fromUtf8( Protocol::Key::File ), filePath },
+        { QString::fromUtf8( Protocol::Key::UUID ), uuid }
+    };
+    if( !requestId.isEmpty() ) message.insert( QString::fromUtf8( Protocol::Key::RequestId ), requestId );
+    return m_web_sockets->text()->sendTextMessage( QJsonDocument( message ).toJson( QJsonDocument::Compact ) ) > 0;
+}
+
+// 保留中のリモート読み込みを終了し、元の MCP 要求 ID と結果を通知する。
+void ObjectEditor::finishMCPObjectLoad( const QString& code, const QString& message )
+{
+    if( m_mcp_object_load_request_id.isEmpty() ) return;
+
+    m_mcp_object_load_timer.stop();
+    const auto requestId = m_mcp_object_load_request_id;
+    m_mcp_object_load_request_id.clear();
+    m_mcp_object_load_uuid.clear();
+    emit mcpObjectLoadFinished( requestId, code, message );
 }
 
 void ObjectEditor::onBrowse()
@@ -2097,14 +2195,8 @@ void ObjectEditor::onBrowse()
         RemoteFileDialog dlg( m_web_sockets, this );
         if( dlg.exec() == QDialog::Accepted )
         {
-            QString uuid = QUuid::createUuid().toString( QUuid::WithoutBraces );
-            m_web_sockets->text()->sendTextMessage(
-                QJsonDocument( QJsonObject{
-                                  { QString::fromUtf8( Protocol::Key::Event ), QString::fromUtf8( Protocol::Events::SelectedFile ) },
-                                  { QString::fromUtf8( Protocol::Key::File ) , dlg.selectedFile() },
-                                  { QString::fromUtf8( Protocol::Key::UUID ) , uuid }
-                              } ).toJson( QJsonDocument::Compact )
-                );
+            const auto uuid = QUuid::createUuid().toString( QUuid::WithoutBraces );
+            sendSelectedFile( dlg.selectedFile(), uuid );
         }
         break;
     }
@@ -2206,6 +2298,65 @@ void ObjectEditor::onDelete()
         msg[QString::fromUtf8( Protocol::Key::UUID )]  = QString::fromUtf8( info.uuid );
         m_web_sockets->text()->sendTextMessage( QJsonDocument( msg ).toJson( QJsonDocument::Compact ) );
     }
+}
+
+// 指定 UUID の表示設定だけを適用し、モデルとチェック状態の読み戻し結果を返す。
+ObjectEditor::DisplayResult ObjectEditor::setDisplay( const QString& uuid, const bool display )
+{
+    Q_ASSERT( QThread::currentThread() == thread() );
+    if( !m_is_operator || !ui->applyPushButton->isEnabled() ) return DisplayResult::Disabled;
+
+    for( int row = 0; row < m_model->rowCount(); ++row )
+    {
+        auto* nameItem = m_model->item( row, 0 );
+        auto* displayItem = m_model->item( row, 2 );
+        if( !nameItem || !displayItem ) continue;
+
+        const auto value = nameItem->data( Qt::UserRole );
+        if( !value.canConvert<ObjectInfoExtractor::ObjectInfo>() ) continue;
+        auto info = value.value<ObjectInfoExtractor::ObjectInfo>();
+        if( QString::fromUtf8( info.uuid ) != uuid ) continue;
+        if( !displayItem->isEnabled() ) return DisplayResult::Disabled;
+
+        if( info.isDisplay != display && IsServerManagedObject( *m_viz_mode, info.format ) )
+        {
+            const QJsonObject patch{
+                { QString::fromUtf8( Protocol::Key::UUID ), uuid },
+                { QString::fromUtf8( Protocol::Key::IsDisplay ), display }
+            };
+            const QJsonObject message{
+                { QString::fromUtf8( Protocol::Key::Event ), QString::fromUtf8( Protocol::Events::ObjectInfoParameter ) },
+                { QString::fromUtf8( Protocol::Key::Objects ), QJsonArray{ patch } }
+            };
+            if( !m_web_sockets->isConnected() ||
+                m_web_sockets->text()->sendTextMessage( QJsonDocument( message ).toJson( QJsonDocument::Compact ) ) <= 0 )
+            {
+                return DisplayResult::SendFailed;
+            }
+        }
+
+        SetObjectDisplay( info, *displayItem, display );
+        nameItem->setData( QVariant::fromValue( info ), Qt::UserRole );
+
+        const auto appliedValue = nameItem->data( Qt::UserRole );
+        if( !appliedValue.canConvert<ObjectInfoExtractor::ObjectInfo>() ) return DisplayResult::NotApplied;
+        const auto applied = appliedValue.value<ObjectInfoExtractor::ObjectInfo>();
+        if( applied.isDisplay != display || displayItem->checkState() != ( display ? Qt::Checked : Qt::Unchecked ) )
+            return DisplayResult::NotApplied;
+
+        auto* object = applied.objectID.first < 0 ? nullptr : m_screen->scene()->object( applied.objectID.first );
+        if( object )
+        {
+            const int step = m_scene_time_step < 0 ? -1 : ObjectDisplayTimeStep( applied, m_scene_time_step );
+            if( display && step >= 0 && step == m_registered_time_steps.value( applied.objectID.first, -1 ) )
+                object->show();
+            else
+                object->hide();
+            m_screen->update();
+        }
+        return DisplayResult::Applied;
+    }
+    return DisplayResult::NotFound;
 }
 
 void ObjectEditor::onApply()

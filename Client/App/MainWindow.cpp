@@ -257,6 +257,12 @@ void MainWindow::initializeMCP()
              &MainWindow::onMCPServerDisconnectionFinished );
     connect( m_communication, &Communication::mcpInitializationFinished, this,
              &MainWindow::onMCPInitializationFinished );
+    connect( m_object_editor, &ObjectEditor::mcpObjectLoadFinished, this,
+             [this]( const QString& requestId, const QString& code, const QString& message ) {
+                 QVariantMap result;
+                 if( code.isEmpty() ) result.insert( QString::fromUtf8( Protocol::Key::McpObjectRegistered ), true );
+                 emit mcpCommandCompleted( requestId, result, code, message, {} );
+             } );
     connect( m_time_step_control_tool_bar, &TimeStepControlToolBar::dataRequestCompleted, this,
              [this]( int timeStep ) {
                  finishMCPPlayBackControlToolBarOperation( { { QString::fromUtf8( Protocol::Key::TimeStep ), timeStep } } );
@@ -287,7 +293,8 @@ const QHash<QString, MainWindow::MCPCommandHandler>& MainWindow::mcpCommandHandl
         { QString::fromUtf8( Protocol::Events::Initialize ), &MainWindow::handleMCPInitialize },
         { QString::fromUtf8( Protocol::Events::McpDisconnect ), &MainWindow::handleMCPDisconnect },
         { QString::fromUtf8( Protocol::Events::McpSetRepetitionLevel ), &MainWindow::handleMCPSetRepetitionLevel },
-        { QString::fromUtf8( Protocol::Events::McpLoadLocalObject ), &MainWindow::handleMCPLoadLocalObject },
+        { QString::fromUtf8( Protocol::Events::McpLoadObject ), &MainWindow::handleMCPLoadObject },
+        { QString::fromUtf8( Protocol::Events::McpSetDisplay ), &MainWindow::handleMCPSetDisplay },
         { QString::fromUtf8( Protocol::Events::McpOperateTimeStepControlToolBar ), &MainWindow::handleMCPOperateTimeStepControlToolBar },
         { QString::fromUtf8( Protocol::Events::McpOperatePlayBackControlToolBar ), &MainWindow::handleMCPOperatePlayBackControlToolBar }
     };
@@ -350,30 +357,68 @@ MainWindow::MCPCommandResult MainWindow::handleMCPSetRepetitionLevel( const QStr
     return { {}, "permission_denied", "Repetition level control is disabled for this client" };
 }
 
-// ローカルファイルの指定を検証し、ObjectEditor への登録と適用の結果を返す。
-MainWindow::MCPCommandResult MainWindow::handleMCPLoadLocalObject( const QString&, const QJsonObject& arguments )
+// ファイル指定を検証し、ObjectEditor への登録と全行の適用結果を即時または非同期で返す。
+MainWindow::MCPCommandResult MainWindow::handleMCPLoadObject( const QString& requestId, const QJsonObject& arguments )
 {
     const auto filePath = arguments.value( QString::fromUtf8( Protocol::Key::File ) ).toString();
     if( arguments.size() != 1 || filePath.trimmed().isEmpty() || filePath.contains( QChar::Null ) )
-        return { {}, "invalid_arguments", "Specify one non-empty local object file path." };
+        return { {}, "invalid_arguments", "Specify one non-empty object file path." };
 
-    using Result = ObjectEditor::LocalObjectLoadResult;
-    const auto loaded = m_object_editor->loadLocalObjectAndApply( filePath );
+    using Result = ObjectEditor::ObjectLoadResult;
+    const auto loaded = m_object_editor->loadObjectFromMCP( requestId, filePath );
     switch( loaded )
     {
     case Result::Disabled:
         return { {}, "permission_denied", "ObjectEditor controls are disabled for this client." };
     case Result::UnsupportedMode:
-        return { {}, "unsupported_viz_mode", "Local object loading requires Local or LocalClientAndServer mode." };
+        return { {}, "unsupported_viz_mode", "The current visualization mode does not support object loading." };
     case Result::InvalidPath:
         return { {}, "invalid_arguments", "Specify an absolute path to a file named <prefix>_<five-digit step>.<extension>." };
     case Result::LoadFailed:
         return { {}, "local_object_load_failed", "Failed to read the local object file or its initial time step." };
     case Result::ApplyFailed:
         return { {}, "object_apply_failed", "ObjectEditor could not queue the pending changes for the server." };
+    case Result::NotConnected:
+        return { {}, "not_connected", "Connect to the PBVR server before loading a remote object." };
+    case Result::Busy:
+        return { {}, "object_load_in_progress", "A remote object load is already in progress." };
+    case Result::SendFailed:
+        return { {}, "object_load_send_failed", "Could not queue the object load request for the server." };
     case Result::Registered:
+        return { { { QString::fromUtf8( Protocol::Key::McpObjectRegistered ), true } }, {}, {} };
     case Result::NotRegistered:
-        return { { { QString::fromUtf8( Protocol::Key::McpLocalObjectRegistered ), loaded == Result::Registered } }, {}, {} };
+        return { {}, "object_not_registered", "ObjectEditor could not confirm the object registration." };
+    case Result::Pending:
+    {
+        MCPCommandResult response;
+        response.deferred = true;
+        return response;
+    }
+    }
+    Q_UNREACHABLE();
+}
+
+// MCP の表示設定を検証し、対象行への反映結果またはエラーを返す。
+MainWindow::MCPCommandResult MainWindow::handleMCPSetDisplay( const QString&, const QJsonObject& arguments )
+{
+    const auto uuid = arguments.value( QString::fromUtf8( Protocol::Key::UUID ) ).toString();
+    const auto display = arguments.value( QString::fromUtf8( Protocol::Key::IsDisplay ) );
+    if( arguments.size() != 2 || uuid.trimmed().isEmpty() || uuid.contains( QChar::Null ) || !display.isBool() )
+        return { {}, "invalid_arguments", "Specify an ObjectEditor UUID and a boolean IsDisplay value." };
+
+    using Result = ObjectEditor::DisplayResult;
+    const auto applied = m_object_editor->setDisplay( uuid, display.toBool() );
+    switch( applied )
+    {
+    case Result::Disabled:
+        return { {}, "permission_denied", "ObjectEditor controls are disabled for this client." };
+    case Result::NotFound:
+        return { {}, "object_not_found", "No ObjectEditor object matches the specified UUID." };
+    case Result::SendFailed:
+        return { {}, "object_apply_failed", "ObjectEditor could not queue the display setting for the server." };
+    case Result::Applied:
+    case Result::NotApplied:
+        return { { { QString::fromUtf8( Protocol::Key::McpApplied ), applied == Result::Applied } }, {}, {} };
     }
     Q_UNREACHABLE();
 }

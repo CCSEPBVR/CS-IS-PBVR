@@ -8,6 +8,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
+#include <optional>
 #include <algorithm>
 #include <regex>
 #include <cmath>
@@ -2919,14 +2920,102 @@ void Server::selectedFile(uWS::WebSocket<false, true, PerSocket>* ws, const nloh
     std::string file = received[Protocol::Key::File];
     std::string uuid = received[Protocol::Key::UUID];
 
-    ObjectInfoExtractor oie(file);
-    if (auto objectInfoOpt = oie.extractFromLocalFile())
+    const auto requestIdField = received.find(Protocol::Key::RequestId);
+    const std::string requestId = requestIdField != received.end() && requestIdField->is_string()
+        ? requestIdField->get<std::string>() : std::string{};
+    const bool fromMcp = !requestId.empty();
+    const auto sendLoadError = [&](const char* message)
     {
-        objectInfoOpt->uuid = uuid;
-        m_objects->push_back(*objectInfoOpt);
+        nlohmann::json response;
+        response[Protocol::Key::Event] = Protocol::Events::SelectedFile;
+        response[Protocol::Key::RequestId] = requestId;
+        response[Protocol::Key::Status] = false;
+        response[Protocol::Key::Message] = message;
+        ws->send(response.dump(), uWS::OpCode::TEXT);
+    };
+
+    if (fromMcp && !ws->getUserData()->state->isOperator)
+    {
+        sendLoadError("ObjectEditor controls are disabled for this client.");
+        return;
+    }
+
+    std::optional<ObjectInfoExtractor::ObjectInfo> objectInfoOpt;
+    if (fromMcp)
+    {
+        try
+        {
+            std::filesystem::path path(file);
+            if (!path.is_absolute())
+            {
+                sendLoadError("Specify an absolute path on the PBVR server.");
+                return;
+            }
+            if (!std::filesystem::is_regular_file(path))
+            {
+                sendLoadError("The specified object path is not a regular file on the PBVR server.");
+                return;
+            }
+            // 登録情報と描画時に使うパスをサーバの区切り文字に統一する。
+            ObjectInfoExtractor oie(path.make_preferred().string());
+            objectInfoOpt = oie.extractFromLocalFile(true);
+        }
+        catch (const std::exception&)
+        {
+            sendLoadError("Failed to read the object file or its time series on the PBVR server.");
+            return;
+        }
+        if (!objectInfoOpt)
+        {
+            sendLoadError("Failed to read the object file or its time series on the PBVR server.");
+            return;
+        }
+    }
+    else
+    {
+        ObjectInfoExtractor oie(file);
+        objectInfoOpt = oie.extractFromLocalFile();
+    }
+
+    if (objectInfoOpt)
+    {
+        bool alreadyRegistered = false;
+        if (fromMcp)
+        {
+            const auto existing = std::find_if(m_objects->begin(), m_objects->end(),
+                [&](const ObjectInfoExtractor::ObjectInfo& info)
+                {
+                    std::error_code error;
+                    return info.name == objectInfoOpt->name && info.extension == objectInfoOpt->extension &&
+                           info.format == objectInfoOpt->format &&
+                           std::filesystem::equivalent(info.directory, objectInfoOpt->directory, error);
+                });
+            if (existing != m_objects->end())
+            {
+                objectInfoOpt = *existing;
+                // 既存行を受け取るクライアントには、適用済みの値を編集欄の初期値として返す。
+                objectInfoOpt->tmpIsDisplay = existing->isDisplay;
+                objectInfoOpt->tmpIsKeepInitial = existing->isKeepInitial;
+                objectInfoOpt->tmpIsKeepFinal = existing->isKeepFinal;
+                objectInfoOpt->tmpIsFocus = existing->isFocus;
+                objectInfoOpt->tmpParticleLimit = existing->particleLimit;
+                objectInfoOpt->tmpCoordinateX = existing->coordinateX;
+                objectInfoOpt->tmpCoordinateY = existing->coordinateY;
+                objectInfoOpt->tmpCoordinateZ = existing->coordinateZ;
+                objectInfoOpt->tmpPolygonColor = existing->polygonColor;
+                objectInfoOpt->tmpPolygonOpacity = existing->polygonOpacity;
+                alreadyRegistered = true;
+            }
+        }
+        if (!alreadyRegistered)
+        {
+            objectInfoOpt->uuid = uuid;
+            m_objects->push_back(*objectInfoOpt);
+        }
 
         nlohmann::json msg;
         msg[Protocol::Key::Event] = Protocol::Events::SelectedFile;
+        if (fromMcp) msg[Protocol::Key::RequestId] = requestId;
         // 全オブジェクト共通
         msg[Protocol::Key::UUID] = objectInfoOpt->uuid;
         msg[Protocol::Key::TmpIsDisplay] = objectInfoOpt->tmpIsDisplay;
@@ -2976,7 +3065,8 @@ void Server::selectedFile(uWS::WebSocket<false, true, PerSocket>* ws, const nloh
         msg[Protocol::Key::TmpPolygonOpacity] = objectInfoOpt->tmpPolygonOpacity;
         msg[Protocol::Key::PolygonOpacity] = objectInfoOpt->polygonOpacity;
 
-        m_u_web_sockets.publish(k_text_topic, msg.dump(), uWS::OpCode::TEXT);
+        if (alreadyRegistered) ws->send(msg.dump(), uWS::OpCode::TEXT);
+        else m_u_web_sockets.publish(k_text_topic, msg.dump(), uWS::OpCode::TEXT);
     }
 }
 
