@@ -1,4 +1,6 @@
 """TransferFunctionEditorのMCPツール定義。"""
+from typing import Annotated
+
 from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 from pydantic import BaseModel, Field
@@ -11,6 +13,10 @@ class ListColorMapPresetsResult(BaseModel):
     presets: list[str] = Field(min_length=1, description="カラーマップのプリセット名。Color Map Editor の Preset タブの表示順")
 
 
+class SetColorMapPresetResult(BaseModel):
+    applied: bool = Field(strict=True, description="サーバへ送信済みの設定で、指定した伝達関数のカラーマップが指定のプリセットと一致しているか")
+
+
 def register_tools(mcp: FastMCP, transport: FileTransport) -> None:
     """mcp に TransferFunctionEditor のツールを登録し、transport で GUI に要求を送る。"""
 
@@ -19,7 +25,7 @@ def register_tools(mcp: FastMCP, transport: FileTransport) -> None:
         """
         処理内容：Color Map Editor の Preset タブで選択できるカラーマップのプリセット名の一覧を返す。
         LLM向け説明：Transfer Function Editor の「Edit Color Map」で選べるプリセットの名前を確認するときに使う。
-        名前は Preset タブの表示順に並ぶ。カラーマップをプリセットで指定するときは、ここで返る名前をそのまま使う。
+        名前は Preset タブの表示順に並ぶ。set_color_map_preset の name には、ここで返る名前をそのまま指定する。
         完了条件(同期)：要求に対応する成功応答を受け取り、応答にプリセット名の一覧が含まれていること。PBVR サーバへの接続やデータの登録は不要。
         R/W(副作用)：R
         """
@@ -28,6 +34,28 @@ def register_tools(mcp: FastMCP, transport: FileTransport) -> None:
             error = response["error"]
             raise RuntimeError(f"{error['code']}: {error['message']}")
         return ListColorMapPresetsResult(presets=response["result"].get("ColorMapPresets"))
+
+    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, idempotentHint=True))
+    async def set_color_map_preset(
+        tf_index: Annotated[int, Field(strict=True, ge=0, le=15, description="0 始まりの伝達関数の番号。0 が GUI の C1")],
+        name: Annotated[str, Field(strict=True, min_length=1, description="list_color_map_presets が返すプリセット名")],
+    ) -> SetColorMapPresetResult:
+        """
+        処理内容：指定した伝達関数のカラーマップをプリセットに置き換え、Transfer Function Editor の Apply を実行する。
+        LLM向け説明：色の付け方を変えるときに使う。tf_index は 0 始まりで、0 が GUI の C1 に対応する。
+        name には list_color_map_presets が返す名前をそのまま指定する。不透明度、変数、値の範囲は変更しない。
+        rainbow のように一覧と一致しない名前で指示されたときは、list_color_map_presets で候補を確認して最も近いものを選び、選んだ名前をユーザーに伝える。
+        先に connect と initialize を済ませておく。Transfer Function Editor に Apply 前の変更が残っている場合は、それらもまとめて送信される。
+        手動では Color Function で C1 などを選び、Edit Color Map の Preset タブでプリセットを選んで Apply、Transfer Function Editor の Apply、jump の順に操作する。
+        画面に反映するには、このツールの成功後に operate_play_back_control_tool_bar を button="jump" で呼び出す。
+        完了条件(同期)：要求に対応する成功応答を受け取り、サーバへ送信済みの設定で対象のカラーマップが指定のプリセットと一致するかを applied で返す。描画の更新は待たない。
+        R/W(副作用)：W
+        """
+        response = await transport.request("SetColorMapPreset", arguments={"Index": tf_index, "ColorMapPreset": name})
+        if not response["ok"]:
+            error = response["error"]
+            raise RuntimeError(f"{error['code']}: {error['message']}")
+        return SetColorMapPresetResult(applied=response["result"].get("Applied"))
 
 
 # MCPツールの記入例。

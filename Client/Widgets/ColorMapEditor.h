@@ -29,6 +29,8 @@ public:
     QVector<QColor> getColorMap();
     // Preset タブに並ぶ色マップ名を表示順で返す。定義を読み込めない場合は空のリストを返す。
     static QStringList presetNames();
+    // 指定した名前のプリセットの色を返す。該当する名前がない場合は空のリストを返す。
+    static QVector<QColor> presetColors( const QString& name );
 
 private:
     Ui::ColorMapEditor *ui;

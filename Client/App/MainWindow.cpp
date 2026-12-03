@@ -300,6 +300,7 @@ const QHash<QString, MainWindow::MCPCommandHandler>& MainWindow::mcpCommandHandl
         { QString::fromUtf8( Protocol::Events::McpGetState ), &MainWindow::handleMCPGetState },
         { QString::fromUtf8( Protocol::Events::McpGetScreenshot ), &MainWindow::handleMCPGetScreenshot },
         { QString::fromUtf8( Protocol::Events::McpListColorMapPresets ), &MainWindow::handleMCPListColorMapPresets },
+        { QString::fromUtf8( Protocol::Events::McpSetColorMapPreset ), &MainWindow::handleMCPSetColorMapPreset },
         { QString::fromUtf8( Protocol::Events::McpConnect ), &MainWindow::handleMCPConnect },
         { QString::fromUtf8( Protocol::Events::Initialize ), &MainWindow::handleMCPInitialize },
         { QString::fromUtf8( Protocol::Events::McpDisconnect ), &MainWindow::handleMCPDisconnect },
@@ -367,6 +368,40 @@ MainWindow::MCPCommandResult MainWindow::handleMCPListColorMapPresets( const QSt
     QVariantMap result;
     result.insert( QString::fromUtf8( Protocol::Key::McpColorMapPresets ), presets );
     return { result, {}, {} };
+}
+
+// 伝達関数の番号とプリセット名を検証し、カラーマップの適用結果またはエラーを返す。
+MainWindow::MCPCommandResult MainWindow::handleMCPSetColorMapPreset( const QString&, const QJsonObject& arguments )
+{
+    const auto indexValue = arguments.value( QString::fromUtf8( Protocol::Key::Index ) );
+    const auto presetName = arguments.value( QString::fromUtf8( Protocol::Key::McpColorMapPreset ) ).toString();
+    const int index = indexValue.toInt( -1 );
+    if( arguments.size() != 2 || index < 0 || presetName.isEmpty() )
+    {
+        return { {}, "invalid_arguments", "Specify a non-negative integer Index and a non-empty ColorMapPreset name." };
+    }
+
+    using Result = TransferFunctionEditor::ColorMapPresetResult;
+    const auto applied = m_transfer_function_editor->applyColorMapPreset( index, presetName );
+    switch( applied )
+    {
+    case Result::NotConnected:
+        return { {}, "not_connected", "Connect to the PBVR server before changing the color map." };
+    case Result::Unavailable:
+        return { {}, "transfer_function_unavailable", "No transfer function is available. Run initialize first." };
+    case Result::Disabled:
+        return { {}, "permission_denied", "Transfer Function Editor controls are disabled for this client." };
+    case Result::InvalidIndex:
+        return { {}, "invalid_arguments",
+                 QStringLiteral( "tf_index must be less than the number of transfer functions (%1)." )
+                     .arg( m_transfer_function_editor->numberOfTransferFunctions() ) };
+    case Result::UnknownPreset:
+        return { {}, "invalid_arguments", "Unknown color map preset. Use list_color_map_presets to get the valid names." };
+    case Result::Applied:
+    case Result::NotApplied:
+        return { { { QString::fromUtf8( Protocol::Key::McpApplied ), applied == Result::Applied } }, {}, {} };
+    }
+    Q_UNREACHABLE();
 }
 
 // 引数のリピートレベルを適用し、適用後の値またはエラーを返す。

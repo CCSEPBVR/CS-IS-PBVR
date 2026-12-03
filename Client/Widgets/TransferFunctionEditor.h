@@ -32,6 +32,13 @@ public:
     void reset();
     void emitLegendTransferFunctionUpdate();
 
+    enum class ColorMapPresetResult { Applied, NotApplied, Disabled, NotConnected, Unavailable, InvalidIndex, UnknownPreset };
+
+    // 編集中の伝達関数の数を返す。
+    int numberOfTransferFunctions() const;
+    // 指定した伝達関数のカラーマップをプリセットに置き換えて Apply し、送信済みの設定への反映結果を返す。
+    ColorMapPresetResult applyColorMapPreset( int index, const QString& presetName );
+
 signals:
     void transferFunctionUpdate();
     void updateLastSentTransferFunction( TransferFunction* lastSentTransferFunction );

@@ -41,6 +41,17 @@ QStringList ColorMapEditor::presetNames()
     return names;
 }
 
+// 指定した名前のプリセットの色を返す。該当する名前がない場合は空のリストを返す。
+QVector<QColor> ColorMapEditor::presetColors( const QString& name )
+{
+    const QList<QPair<QString, QVector<QColor>>> colorList = loadDefaultColorMap( k_default_color_map_path );
+    for( const auto& preset : colorList )
+    {
+        if( preset.first == name ) return preset.second;
+    }
+    return {};
+}
+
 void ColorMapEditor::initialize()
 {
     ui->tabWidget->setCurrentIndex( 0 );

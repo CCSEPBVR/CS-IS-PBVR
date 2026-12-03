@@ -32,7 +32,7 @@ UTF-8（BOMなし）JSON Linesで、LFまでが1レコードです。CRLFもJSON
 | version | 数値1（Pythonは整数1を送信、PBVRは数値として1との一致を確認） |
 | request_id | 空でない文字列。PythonはUUID v4。照合にはこのIDだけを使う |
 | Command | 文字列。`GetState`、`GetScreenshot`、`ListColorMapPresets`、`SetRepetitionLevel`、`OperatePlayBackControlToolBar`、`OperateTimeStepControlToolBar`、`LoadObject`、`SetDisplay`、`SetKeepInitial`、`SetKeepFinal`、`SetFocus`、`SetObjectColor`、`SetObjectOpacity`、`Connect`、`Initialize`、`Disconnect` のいずれか |
-| Arguments | `GetState`では省略可。`GetScreenshot`、`ListColorMapPresets`、`Disconnect`では省略するか空のオブジェクトを指定。`SetRepetitionLevel`ではリピートレベルを含むオブジェクト（例 `{"RepetitionLevel":8}`）。`OperatePlayBackControlToolBar`では `Button`、`OperateTimeStepControlToolBar`では `Parameter` と `Value`、`LoadObject`では `File`、`SetDisplay`では `UUID` と `IsDisplay`、`SetKeepInitial`では `UUID` と `IsKeepInitial`、`SetKeepFinal`では `UUID` と `IsKeepFinal`、`SetFocus`では `UUID` と `IsFocus`、`SetObjectColor`では `UUID` と `PolygonColor`、`SetObjectOpacity`では `UUID` と `PolygonOpacity` が必須。`Connect`と`Initialize`では省略可。指定方法は下記を参照 |
+| Arguments | `GetState`では省略可。`GetScreenshot`、`ListColorMapPresets`、`Disconnect`では省略するか空のオブジェクトを指定。`SetRepetitionLevel`ではリピートレベルを含むオブジェクト（例 `{"RepetitionLevel":8}`）。`OperatePlayBackControlToolBar`では `Button`、`OperateTimeStepControlToolBar`では `Parameter` と `Value`、`LoadObject`では `File`、`SetDisplay`では `UUID` と `IsDisplay`、`SetKeepInitial`では `UUID` と `IsKeepInitial`、`SetKeepFinal`では `UUID` と `IsKeepFinal`、`SetFocus`では `UUID` と `IsFocus`、`SetObjectColor`では `UUID` と `PolygonColor`、`SetObjectOpacity`では `UUID` と `PolygonOpacity` 、`SetColorMapPreset`では `Index` と `ColorMapPreset` が必須。`Connect`と`Initialize`では省略可。指定方法は下記を参照 |
 | session_id | PBVRのMCPWorker生成ごとに一意なUUID文字列（通常PBVR起動1回に1つ） |
 | ok | boolean |
 | result / error | 成功時result object、失敗時error objectのいずれか |
@@ -123,6 +123,30 @@ Python の `list_color_map_presets` は成功応答を `{"presets":["KVS Default
 | `color_map_presets_unavailable` | プリセットの定義を読み込めなかった |
 
 PBVR の失敗応答は、エラーコードとメッセージを含む MCP ツールエラーとして返ります。
+
+## `SetColorMapPreset`
+
+```json
+{"version":1,"request_id":"2f6a9c14-8b3d-4e57-a1c2-6d9e0f4b7a85","Command":"SetColorMapPreset","Arguments":{"Index":0,"ColorMapPreset":"Viridis (matplotlib)"}}
+```
+
+MCP ツール `set_color_map_preset` は `tf_index` を `Arguments.Index` に、`name` を `Arguments.ColorMapPreset` に変換します。`Index` は 0 始まりで、0 が GUI の C1 に対応します。`ColorMapPreset` には `ListColorMapPresets` が返す名前を指定します。
+
+GUI スレッドで対象の伝達関数のカラーマップをプリセットの色に置き換え、Transfer Function Editor の Apply と同じ処理を実行します。Color Map Editor のダイアログは開きません。
+Apply は前回の送信からの差分をまとめて送るため、Transfer Function Editor に未適用の変更があれば同時に送信します。
+送信済みの設定で対象のカラーマップが指定のプリセットと一致するかを boolean の `result.Applied` で返します。MCP の公開応答は `{"applied":true}` または `{"applied":false}` です。既に同じプリセットが適用済みの場合も `applied` は `true` になります。
+
+Apply だけでは描画は変わりません。反映するには、成功応答を受け取った後で `operate_play_back_control_tool_bar` に `{"button":"jump"}` を渡します。
+GUI の Apply と同様に、データ要求の処理中でも受け付けます。
+
+| エラーコード | 条件 |
+|---|---|
+| `invalid_arguments` | 引数の不足・型違い、伝達関数の数以上の `Index`、または一覧にないプリセット名 |
+| `not_connected` | PBVR サーバに接続していない |
+| `transfer_function_unavailable` | 初回導通の前で、サーバから伝達関数を受信していない |
+| `permission_denied` | Transfer Function Editor を操作できない |
+
+エラー時は伝達関数の設定を変更しません。PBVR のエラーコードとメッセージは MCP ツールエラーとして返ります。
 
 ## `OperatePlayBackControlToolBar`
 

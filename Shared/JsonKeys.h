@@ -154,6 +154,7 @@ inline constexpr std::string_view McpImageData              = "ImageData";
 inline constexpr std::string_view McpImageWidth             = "Width";
 inline constexpr std::string_view McpImageHeight            = "Height";
 inline constexpr std::string_view McpColorMapPresets        = "ColorMapPresets";
+inline constexpr std::string_view McpColorMapPreset         = "ColorMapPreset";
 
 // GlyphEditor
 inline constexpr std::string_view Type                      = "Type"; // FIXME:リモートファイルダイアログと重複している。
@@ -234,6 +235,7 @@ namespace Events
 inline constexpr std::string_view McpGetState                   = "GetState";
 inline constexpr std::string_view McpGetScreenshot              = "GetScreenshot";
 inline constexpr std::string_view McpListColorMapPresets        = "ListColorMapPresets";
+inline constexpr std::string_view McpSetColorMapPreset          = "SetColorMapPreset";
 inline constexpr std::string_view McpConnect                    = "Connect";
 inline constexpr std::string_view McpDisconnect                 = "Disconnect";
 inline constexpr std::string_view McpSetRepetitionLevel         = "SetRepetitionLevel";

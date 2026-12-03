@@ -26,6 +26,7 @@ IPv4 または IPv6 アドレスを指定すると、今回の接続だけホス
 `get_screenshot` は引数なしでPBVRの可視化領域を撮影し、PNG画像を1件返します。通信サイズに応じて画像を縮小し、
 メニューやドックは画像の範囲外です。撮影は進行中のデータ読み込みやタイムステップ変更の完了を待ちません。
 `list_color_map_presets` は引数なしで、Color Map Editor の Preset タブで選択できるカラーマップのプリセット名を `presets` に表示順で返します。PBVR サーバへの接続やデータの登録は不要です。
+`set_color_map_preset` は `tf_index`（0 が GUI の C1）で指定した伝達関数のカラーマップを `name` のプリセットに置き換え、Transfer Function Editor の Apply を実行します。送信済みの設定への反映結果は `applied` に入ります。可視化に反映するときは、続けて `operate_play_back_control_tool_bar` に `{"button":"jump"}` を渡します。
 要求・応答はUTF-8のJSON Linesで、`request_id`により照合します。自動再送は行いません。
 
 通常画面版のWindows・macOS Clientを対象とします。ローカル接続では接続元アプリとPBVRを同一端末で起動します。
@@ -209,7 +210,7 @@ PBVR Clientは起動時に不足している通信ファイルを作成し、既
    args = ["/Users/your-user/path/to/CS-IS-PBVR/Client/MCP/server.py"]
    cwd = "/Users/your-user/path/to/CS-IS-PBVR/Client/MCP"
    tool_timeout_sec = 180
-   enabled_tools = ["get_state", "get_screenshot", "list_color_map_presets", "set_repetition_level", "operate_play_back_control_tool_bar", "operate_time_step_control_tool_bar", "load_object", "set_display", "set_keep_initial", "set_keep_final", "set_focus", "set_object_color", "set_object_opacity", "connect", "initialize", "disconnect"]
+   enabled_tools = ["get_state", "get_screenshot", "list_color_map_presets", "set_color_map_preset", "set_repetition_level", "operate_play_back_control_tool_bar", "operate_time_step_control_tool_bar", "load_object", "set_display", "set_keep_initial", "set_keep_final", "set_focus", "set_object_color", "set_object_opacity", "connect", "initialize", "disconnect"]
 
    [mcp_servers.pbvr.env]
    PBVR_CTRL_DIR = "/Users/your-user/path/to/CS-IS-PBVR/Client/MCP/ctrl"
@@ -347,7 +348,11 @@ Windowsが開いているファイルの削除・置換を拒否する場合、�
 
 1. 両プロセスに同じ既存の絶対通信パスを設定し、PBVR→接続元アプリの順で起動する。
    macOSではMCP受付がWindows専用エラーにならないこと、日本語・空白を含むパスでも接続できることを確認する。
+<<<<<<< HEAD
 2. 公開ツールに`get_state`、`get_screenshot`、`list_color_map_presets`、`set_repetition_level`、`operate_play_back_control_tool_bar`、`operate_time_step_control_tool_bar`、`load_object`、`set_display`、`set_keep_initial`、`set_keep_final`、`set_focus`、`set_object_color`、`set_object_opacity`、`connect`、`initialize`、`disconnect`が表示されることを確認し、`get_state`を呼び出す。
+=======
+2. 公開ツールに`get_state`、`get_screenshot`、`list_color_map_presets`、`set_color_map_preset`、`set_repetition_level`、`operate_play_back_control_tool_bar`、`operate_time_step_control_tool_bar`、`load_object`、`set_display`、`connect`、`initialize`、`disconnect`が表示されることを確認し、`get_state`を呼び出す。
+>>>>>>> c2845a4c (MCPツール set_color_map_preset を追加)
    `ok:true`、空データでは`objects:[]`・`current_time_step:null`を確認する。
    空データの状態で `operate_time_step_control_tool_bar` に `{"parameter":"min","value":0}` を渡し、`time_step_range_unavailable` が返り、Min 欄が変わらないことを確認する。
    データ登録後もGUIの適用済み状態と応答を照合し、取得が設定変更やデータ要求を起こさないことを確認する。
@@ -366,6 +371,8 @@ Windowsが開いているファイルの削除・置換を拒否する場合、�
    PBVR サーバを起動し、未接続の状態から`connect`を引数なしで呼び出して`{"connected":true}`を確認する。
    Communication 画面にサーバ側のボリュームデータファイルパスを設定し、`initialize`を引数なしで呼び出す。`server_point_object_registered: true`と`point_object_uuid`を確認する。Object Editor の Server Point Object と応答の UUID は、`get_state`の`result.objects`で照合する。
    `operate_play_back_control_tool_bar` に `{"button":"jump"}` を渡し、応答の `time_step` を GUI の `Current Time Step` と照合する。
+   初回導通と jump の後、`set_color_map_preset` に `{"tf_index":0,"name":"Viridis (matplotlib)"}` を渡し、`{"applied":true}` と Transfer Function Editor の C1 の Color Map 表示を照合する。続けて `{"button":"jump"}` を渡し、描画の色が変わることを `get_screenshot` で確認する。
+   一覧にない名前、伝達関数の数以上の `tf_index`、初回導通の前、未接続のそれぞれでツールエラーが返り、伝達関数の設定が変わらないことを確認する。
    複数ステップを持つデータで Min・Max 欄と Step Interval 欄の現在値を控える。`operate_time_step_control_tool_bar` で有効な別の値を設定し、`changed: true` と GUI の値を照合する。同じ値を再指定して `changed: false` を確認する。
    `first` と `last` の `time_step` を設定した Min と Max に照合する。Min が Max を超える値や範囲外の値を指定して `invalid_arguments` が返り、GUI の値が変わらないことを確認する。確認後は控えた値に戻す。
    `play`、`reverse`、`keepLast` を順に ON にして、各モードで `checked: true` と GUI の状態を照合する。ON の間に `loop` を切り替えられ、`jump` は `button_disabled` になることを確認する。各モードは同じボタンで OFF にし、`loop` の設定も元に戻す。

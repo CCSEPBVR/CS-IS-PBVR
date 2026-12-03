@@ -9,6 +9,7 @@
 #include <QMessageBox>
 #include <QSaveFile>
 #include <QSignalBlocker>
+#include <QThread>
 #include "../../Shared/TransferFunctionFile.h"
 
 TransferFunctionEditor::TransferFunctionEditor( WebSocketPair* websockets, QWidget *parent )
@@ -70,6 +71,37 @@ void TransferFunctionEditor::reset()
     ui->colorSynthesizerLineEdit  ->clear();
     ui->opacitySynthesizerLineEdit->clear();
     m_has_legend_transfer_function = false;
+}
+
+// 編集中の伝達関数の数を返す。
+int TransferFunctionEditor::numberOfTransferFunctions() const
+{
+    return m_transfer_function ? static_cast<int>( m_transfer_function->count() ) : 0;
+}
+
+// 指定した伝達関数のカラーマップをプリセットに置き換えて Apply し、送信済みの設定への反映結果を返す。
+TransferFunctionEditor::ColorMapPresetResult TransferFunctionEditor::applyColorMapPreset( const int index, const QString& presetName )
+{
+    Q_ASSERT( QThread::currentThread() == thread() );
+    if( !m_web_sockets || !m_web_sockets->isConnected() ) return ColorMapPresetResult::NotConnected;
+    // 初回導通でサーバから伝達関数を受信するまでは、適用する対象がない。
+    if( !m_transfer_function || !m_has_last_sent || !m_has_legend_transfer_function || m_transfer_function->count() == 0 )
+        return ColorMapPresetResult::Unavailable;
+    if( !m_is_operator || !ui->applyPushButton->isEnabled() ) return ColorMapPresetResult::Disabled;
+    if( index < 0 || index >= static_cast<int>( m_transfer_function->count() ) ) return ColorMapPresetResult::InvalidIndex;
+
+    const QVector<QColor> colors = ColorMapEditor::presetColors( presetName );
+    if( colors.isEmpty() ) return ColorMapPresetResult::UnknownPreset;
+
+    // Color Map Editor でプリセットを選んだ場合と同じく、編集中の設定に反映してから Apply する。
+    m_transfer_function->at( static_cast<std::size_t>( index ) ).color.map = toStdVectorColors( colors );
+    updateUIFromUserInput( UpdateTarget::Color );
+    onApply();
+
+    // 送信済みの設定を読み戻し、対象のカラーマップが指定のプリセットと一致するか確認する。
+    if( index >= static_cast<int>( m_last_sent_tf.count() ) ) return ColorMapPresetResult::NotApplied;
+    const auto& sentColorMap = m_last_sent_tf.at( static_cast<std::size_t>( index ) ).color.map;
+    return toQVectorColors( sentColorMap ) == colors ? ColorMapPresetResult::Applied : ColorMapPresetResult::NotApplied;
 }
 
 void TransferFunctionEditor::onOperatorStateUpdate( const bool operatorState )
