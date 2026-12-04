@@ -7,6 +7,8 @@ PBVRは利用者が手動起動します。通信フォルダーごとにPBVR・
 `get_state` は適用済みの状態を取得します。`result.total_particles` は直近のデータ要求完了時に Total Particles ツールバーへ反映された粒子数です。集計対象がなければ `0` を返します。
 `set_repetition_level` はGUIのApplyと同じ経路でリピートレベルを設定し、適用後の値を返します。
 `set_point_size` は登録済みの点群にポイントサイズを適用し、Point Size Control から読み戻した値を返します。
+`set_shading` は指定した方式や係数を Shading Control に適用し、読み戻した設定一式を返します。現在値は `get_state` の `result.shading` で確認できます。方式は `None`、`Lambert`、`Phong`、`Blinn-Phong` を指定できます。
+`set_volume_transform` は GUI の Volume Transform の Apply と同じ処理で表示の位置・大きさ・向きを設定し、適用後の `Translation`、`Scale`、`Rotation`（度）を返します。
 `operate_play_back_control_tool_bar` は指定された GUI ボタンを押し、切り替え後の `checked` または適用済みの `time_step` を返します。
 `operate_time_step_control_tool_bar` は `parameter`（`min`、`max`、`step_interval`）と整数の `value` を受け取り、GUI の設定値が変わったかどうかを `changed` で返します。
 `load_object` は `file_path` に指定したオブジェクトを ObjectEditor に登録します。Local と LocalClientAndServer ではクライアント上、リモート CS とリモート IS ではサーバ上の絶対パスを指定します。登録を確認し、全行の未適用変更を適用した後に `registered` を返します。可視化するときは、続けて `operate_play_back_control_tool_bar` に `{"button":"jump"}` を渡します。
@@ -222,7 +224,7 @@ PBVR Clientは起動時に不足している通信ファイルを作成し、既
    args = ["/Users/your-user/path/to/CS-IS-PBVR/Client/MCP/server.py"]
    cwd = "/Users/your-user/path/to/CS-IS-PBVR/Client/MCP"
    tool_timeout_sec = 180
-   enabled_tools = ["get_state", "get_screenshot", "list_color_map_presets", "set_color_map_preset", "set_opacity_map_expression", "set_transfer_function_range", "set_repetition_level", "set_point_size", "operate_play_back_control_tool_bar", "operate_time_step_control_tool_bar", "load_object", "delete_object", "set_display", "set_keep_initial", "set_keep_final", "set_focus", "set_object_color", "set_object_opacity", "set_particle_limit", "set_object_coordinate", "set_object_export", "connect", "initialize", "disconnect"]
+   enabled_tools = ["get_state", "get_screenshot", "list_color_map_presets", "set_color_map_preset", "set_opacity_map_expression", "set_transfer_function_range", "set_repetition_level", "set_point_size", "set_shading", "set_volume_transform", "operate_play_back_control_tool_bar", "operate_time_step_control_tool_bar", "load_object", "delete_object", "set_display", "set_keep_initial", "set_keep_final", "set_focus", "set_object_color", "set_object_opacity", "set_particle_limit", "set_object_coordinate", "set_object_export", "connect", "initialize", "disconnect"]
 
    [mcp_servers.pbvr.env]
    PBVR_CTRL_DIR = "/Users/your-user/path/to/CS-IS-PBVR/Client/MCP/ctrl"
@@ -360,14 +362,16 @@ Windowsが開いているファイルの削除・置換を拒否する場合、�
 
 1. 両プロセスに同じ既存の絶対通信パスを設定し、PBVR→接続元アプリの順で起動する。
    macOSではMCP受付がWindows専用エラーにならないこと、日本語・空白を含むパスでも接続できることを確認する。
-2. 公開ツールに`get_state`、`get_screenshot`、`list_color_map_presets`、`set_color_map_preset`、`set_opacity_map_expression`、`set_transfer_function_range`、`set_repetition_level`、`set_point_size`、`operate_play_back_control_tool_bar`、`operate_time_step_control_tool_bar`、`load_object`、`delete_object`、`set_display`、`set_keep_initial`、`set_keep_final`、`set_focus`、`set_object_color`、`set_object_opacity`、`set_particle_limit`、`set_object_coordinate`、`set_object_export`、`connect`、`initialize`、`disconnect`が表示されることを確認し、`get_state`を呼び出す。
+2. 公開ツールに`get_state`、`get_screenshot`、`list_color_map_presets`、`set_color_map_preset`、`set_opacity_map_expression`、`set_transfer_function_range`、`set_repetition_level`、`set_point_size`、`set_shading`、`set_volume_transform`、`operate_play_back_control_tool_bar`、`operate_time_step_control_tool_bar`、`load_object`、`delete_object`、`set_display`、`set_keep_initial`、`set_keep_final`、`set_focus`、`set_object_color`、`set_object_opacity`、`set_particle_limit`、`set_object_coordinate`、`set_object_export`、`connect`、`initialize`、`disconnect`が表示されることを確認し、`get_state`を呼び出す。
    `ok:true`、空データでは`objects:[]`・`current_time_step:null`・`total_particles:0`を確認する。
    空データの状態で `operate_time_step_control_tool_bar` に `{"parameter":"min","value":0}` を渡し、`time_step_range_unavailable` が返り、Min 欄が変わらないことを確認する。
    データ登録後もGUIの適用済み状態と応答を照合し、取得が設定変更やデータ要求を起こさないことを確認する。
    現在のリピートレベルを控え、`set_repetition_level`に`{"repetition_level":8}`を渡す。
    応答の`repetition_level`、GUIの現在値、続けて呼んだ`get_state`の`result.repetition_level`が8で一致することを確認し、元の値に戻す。
    表示中の点群がある状態で Point Size Control の値を控え、`set_point_size` に `{"point_size":1.5}` を渡す。応答の `point_size` と GUI の値が 1.5 で一致し、登録済みの点群の表示サイズが変わることを確認する。
+   Shading Control が適用されるオブジェクトを表示し、`get_state` の `result.shading` を控える。`set_shading` に `{"shading_type":"Phong","ambient":0.5}` を渡し、応答と GUI、続けて呼んだ `get_state` の値が一致し、省略した係数が維持されることを確認する。`None` に切り替えて係数を保持したまま陰影が消えることと、`{"ambient":1.01}` が拒否されることを確認し、最後に控えた設定を復元する。
    別の点群を新規登録し、設定が引き継がれないことを確認する。同じ値を再指定し、新規登録した点群にも適用されることを確認する。`1.505` や範囲外の値ではツールエラーが返り、設定が変わらないことを確認してから元の値に戻す。
+   ボリュームデータを表示し、Volume Transform の適用値を控える。`set_volume_transform` に `{"Translation":{"XAxis":0.25,"YAxis":-0.5,"ZAxis":0},"Scale":0.75,"Rotation":{"XAxis":-30,"YAxis":0,"ZAxis":15}}` を渡し、応答、GUI の各入力欄、描画を確認する。タイムステップを切り替え、粒子表示に変換が引き継がれることを確認する。`Scale` を `0` にした要求と `Rotation` の軸を1つ欠いた要求でツールエラーが返り、設定が維持されることを確認してから元の値に戻す。
    `get_screenshot`を引数なしで呼び出し、ホストが受け取ったPNG画像とPBVRの可視化領域を照合する。
    大きな画像では必要に応じて縮小され、ドックに要求ID・寸法・PNGのバイト数、`structured.log`に画像データが記録されることを確認する。
    `list_color_map_presets`を引数なしで呼び出し、`presets`の件数と並びが Transfer Function Editor の「Edit Color Map」で開く Preset タブと一致することを確認する。PBVR サーバに未接続の状態でも成功することを確認する。

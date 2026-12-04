@@ -118,7 +118,10 @@
          <item row="0" column="1">
           <widget class="QDoubleSpinBox" name="scaleDoubleSpinBox">
            <property name="minimum">
-            <double>1.000000000000000</double>
+            <double>0.010000000000000</double>
+           </property>
+           <property name="maximum">
+            <double>99.990000000000000</double>
            </property>
            <property name="singleStep">
             <double>0.010000000000000</double>

@@ -3,6 +3,7 @@
 #include <QPushButton>
 #include <QThread>
 #include <QCoreApplication>
+#include <QHash>
 #include <QJsonArray>
 #include <QSet>
 #include <optional>
@@ -15,6 +16,37 @@
 #include <kvs/PointImporter>
 #include <kvs/PolygonImporter>
 #include <kvs/StochasticPolygonRenderer>
+
+namespace
+{
+using ShadingType = ShadingControl::Type;
+using ShadingSettings = ShadingControl::Settings;
+
+const QHash<QString, ShadingType> shadingTypes{
+    { QStringLiteral( "None" ), ShadingType::Unshaded },
+    { QStringLiteral( "Lambert" ), ShadingType::Lambert },
+    { QStringLiteral( "Phong" ), ShadingType::Phong },
+    { QStringLiteral( "Blinn-Phong" ), ShadingType::BlinnPhong }
+};
+
+const QHash<QString, double ShadingSettings::*> shadingParameters{
+    { QString::fromUtf8( Protocol::Key::McpShadingAmbient ), &ShadingSettings::ambient },
+    { QString::fromUtf8( Protocol::Key::McpShadingDiffuse ), &ShadingSettings::diffuse },
+    { QString::fromUtf8( Protocol::Key::McpShadingSpecular ), &ShadingSettings::specular },
+    { QString::fromUtf8( Protocol::Key::McpShadingShininess ), &ShadingSettings::shininess }
+};
+
+// GUI から読み取った方式と係数を MCP 応答用の項目に変換する。
+QVariantMap shadingResult( const ShadingSettings& settings )
+{
+    QVariantMap result{ { QString::fromUtf8( Protocol::Key::McpShadingType ), shadingTypes.key( settings.type ) } };
+    for( auto parameter = shadingParameters.constBegin(); parameter != shadingParameters.constEnd(); ++parameter )
+    {
+        result.insert( parameter.key(), settings.*( parameter.value() ) );
+    }
+    return result;
+}
+}
 
 MainWindow::MainWindow( kvs::qt::Application& app, QWidget *parent )
     : QMainWindow( parent )
@@ -321,6 +353,8 @@ const QHash<QString, MainWindow::MCPCommandHandler>& MainWindow::mcpCommandHandl
         { QString::fromUtf8( Protocol::Events::McpDisconnect ), &MainWindow::handleMCPDisconnect },
         { QString::fromUtf8( Protocol::Events::McpSetRepetitionLevel ), &MainWindow::handleMCPSetRepetitionLevel },
         { QString::fromUtf8( Protocol::Events::McpSetPointSize ), &MainWindow::handleMCPSetPointSize },
+        { QString::fromUtf8( Protocol::Events::McpSetShading ), &MainWindow::handleMCPSetShading },
+        { QString::fromUtf8( Protocol::Events::McpSetVolumeTransform ), &MainWindow::handleMCPSetVolumeTransform },
         { QString::fromUtf8( Protocol::Events::McpLoadObject ), &MainWindow::handleMCPLoadObject },
         { QString::fromUtf8( Protocol::Events::McpDeleteObject ), &MainWindow::handleMCPDeleteObject },
         { QString::fromUtf8( Protocol::Events::McpSetDisplay ), &MainWindow::handleMCPSetDisplay },
@@ -356,9 +390,11 @@ void MainWindow::handleMCPCommand( const QString& requestId, const QString& comm
 // 現在の画面と描画設定の状態を取得し、応答結果として返す。
 MainWindow::MCPCommandResult MainWindow::handleMCPGetState( const QString&, const QJsonObject& )
 {
-    return { MCPState::collect( m_screen, m_compositor, *m_viz_mode,
-                                m_object_editor, m_time_step_control_tool_bar,
-                                m_total_particles_tool_bar->totalParticles() ), {}, {} };
+    auto result = MCPState::collect( m_screen, m_compositor, *m_viz_mode,
+                                     m_object_editor, m_time_step_control_tool_bar,
+                                     m_total_particles_tool_bar->totalParticles() );
+    result.insert( QString::fromUtf8( Protocol::Key::McpShading ), shadingResult( m_shading_control->settings() ) );
+    return { result, {}, {} };
 }
 
 // GUIスレッドで可視化領域を撮影し、画像または取得エラーを返す。
@@ -570,6 +606,88 @@ MainWindow::MCPCommandResult MainWindow::handleMCPSetPointSize( const QString&, 
         return { {}, "invalid_arguments", "PointSize must fit the point size control's range and decimal precision." };
     }
     return { { { pointSizeKey, *applied } }, {}, {} };
+}
+
+// Volume Transform の全引数を検証して適用し、GUI から読み戻した設定一式またはエラーを返す。
+MainWindow::MCPCommandResult MainWindow::handleMCPSetVolumeTransform( const QString&, const QJsonObject& arguments )
+{
+    const auto translationKey = QString::fromUtf8( Protocol::Key::McpTranslation );
+    const auto scaleKey = QString::fromUtf8( Protocol::Key::McpScale );
+    const auto rotationKey = QString::fromUtf8( Protocol::Key::McpRotation );
+    const auto xKey = QString::fromUtf8( Protocol::Key::McpXAxis );
+    const auto yKey = QString::fromUtf8( Protocol::Key::McpYAxis );
+    const auto zKey = QString::fromUtf8( Protocol::Key::McpZAxis );
+
+    const auto translation = arguments.value( translationKey ).toObject();
+    const auto scale = arguments.value( scaleKey );
+    const auto rotation = arguments.value( rotationKey ).toObject();
+    if( arguments.size() != 3 || translation.size() != 3 || rotation.size() != 3 || !scale.isDouble() ||
+        !translation.value( xKey ).isDouble() || !translation.value( yKey ).isDouble() || !translation.value( zKey ).isDouble() ||
+        !rotation.value( xKey ).isDouble() || !rotation.value( yKey ).isDouble() || !rotation.value( zKey ).isDouble() )
+    {
+        return { {}, "invalid_arguments", "Specify numeric XAxis, YAxis and ZAxis in Translation and Rotation, and a numeric Scale." };
+    }
+
+    const auto applied = m_volume_transform->applySettings( {
+        kvs::Vec3d( translation.value( xKey ).toDouble(), translation.value( yKey ).toDouble(), translation.value( zKey ).toDouble() ),
+        scale.toDouble(),
+        kvs::Vec3d( rotation.value( xKey ).toDouble(), rotation.value( yKey ).toDouble(), rotation.value( zKey ).toDouble() )
+    } );
+    if( !applied )
+    {
+        return { {}, "invalid_arguments", "Volume Transform values must fit the control's ranges and decimal precision." };
+    }
+
+    return { {
+        { translationKey, QVariantMap{ { xKey, applied->translation.x() }, { yKey, applied->translation.y() }, { zKey, applied->translation.z() } } },
+        { scaleKey, applied->scale },
+        { rotationKey, QVariantMap{ { xKey, applied->rotation.x() }, { yKey, applied->rotation.y() }, { zKey, applied->rotation.z() } } }
+    }, {}, {} };
+}
+
+// 指定項目を現在の Shading 設定に反映し、GUI から読み戻した設定一式またはエラーを返す。
+MainWindow::MCPCommandResult MainWindow::handleMCPSetShading( const QString&, const QJsonObject& arguments )
+{
+    if( arguments.isEmpty() )
+    {
+        return { {}, "invalid_arguments", "Specify at least one shading setting." };
+    }
+
+    auto settings = m_shading_control->settings();
+    const auto typeKey = QString::fromUtf8( Protocol::Key::McpShadingType );
+    for( auto argument = arguments.constBegin(); argument != arguments.constEnd(); ++argument )
+    {
+        if( argument.key() == typeKey )
+        {
+            const auto type = shadingTypes.constFind( argument.value().toString() );
+            if( type == shadingTypes.constEnd() )
+            {
+                return { {}, "invalid_arguments", "shading_type must be None, Lambert, Phong, or Blinn-Phong." };
+            }
+            settings.type = type.value();
+            continue;
+        }
+
+        const auto parameter = shadingParameters.constFind( argument.key() );
+        if( parameter == shadingParameters.constEnd() || !argument.value().isDouble() )
+        {
+            return { {}, "invalid_arguments", "Specify only supported numeric shading parameters." };
+        }
+        settings.*( parameter.value() ) = argument.value().toDouble();
+    }
+
+    if( !m_shading_control->applySettings( settings ) )
+    {
+        return { {}, "invalid_arguments",
+                 "Ambient, diffuse and specular must be in [0, 1] and shininess in [0, 100], with at most two decimal places." };
+    }
+
+    const auto applied = shadingResult( m_shading_control->settings() );
+    if( applied != shadingResult( settings ) )
+    {
+        return { {}, "shading_apply_failed", "The shading control did not retain the requested settings." };
+    }
+    return { applied, {}, {} };
 }
 
 // ファイル指定を検証し、ObjectEditor への登録と全行の適用結果を即時または非同期で返す。

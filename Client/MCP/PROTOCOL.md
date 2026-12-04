@@ -31,8 +31,8 @@ UTF-8（BOMなし）JSON Linesで、LFまでが1レコードです。CRLFもJSON
 |---|---|
 | version | 数値1（Pythonは整数1を送信、PBVRは数値として1との一致を確認） |
 | request_id | 空でない文字列。PythonはUUID v4。照合にはこのIDだけを使う |
-| Command | 文字列。`GetState`、`GetScreenshot`、`ListColorMapPresets`、`SetColorMapPreset`、`SetOpacityMapExpression`、`SetTransferFunctionRange`、`SetRepetitionLevel`、`SetPointSize`、`OperatePlayBackControlToolBar`、`OperateTimeStepControlToolBar`、`LoadObject`、`DeleteObject`、`SetDisplay`、`SetKeepInitial`、`SetKeepFinal`、`SetFocus`、`SetObjectColor`、`SetObjectOpacity`、`SetParticleLimit`、`SetObjectCoordinate`、`SetObjectExport`、`Connect`、`Initialize`、`Disconnect` のいずれか |
-| Arguments | `GetState`では省略可。`GetScreenshot`、`ListColorMapPresets`、`Disconnect`では省略するか空のオブジェクトを指定。`SetRepetitionLevel`ではリピートレベルを含むオブジェクト（例 `{"RepetitionLevel":8}`）。`SetPointSize` では数値の `PointSize` のみを指定。`OperatePlayBackControlToolBar`では `Button`、`OperateTimeStepControlToolBar`では `Parameter` と `Value`、`LoadObject`では `File`、`DeleteObject` では `UUID`、`SetDisplay`では `UUID` と `IsDisplay`、`SetKeepInitial`では `UUID` と `IsKeepInitial`、`SetKeepFinal`では `UUID` と `IsKeepFinal`、`SetFocus`では `UUID` と `IsFocus`、`SetObjectColor`では `UUID` と `PolygonColor`、`SetObjectOpacity`では `UUID` と `PolygonOpacity`、`SetColorMapPreset`では `Index` と `ColorMapPreset`、`SetOpacityMapExpression`では `Index` と `Expression`、`SetTransferFunctionRange`では `Index` と `ColorRangeMode` または `OpacityRangeMode`、`SetParticleLimit`では `ParticleLimit` が必須。`SetObjectCoordinate` では文字列の `CoordinateX`、`CoordinateY`、`CoordinateZ` が必須。`SetObjectExport` では真偽値の `IsExport` が必須で、ON のときは文字列の `ExportDirectory` も必須。`Connect`と`Initialize`では省略可。指定方法は下記を参照 |
+| Command | 文字列。`GetState`、`GetScreenshot`、`ListColorMapPresets`、`SetColorMapPreset`、`SetOpacityMapExpression`、`SetTransferFunctionRange`、`SetRepetitionLevel`、`SetPointSize`、`SetShading`、`SetVolumeTransform`、`OperatePlayBackControlToolBar`、`OperateTimeStepControlToolBar`、`LoadObject`、`DeleteObject`、`SetDisplay`、`SetKeepInitial`、`SetKeepFinal`、`SetFocus`、`SetObjectColor`、`SetObjectOpacity`、`SetParticleLimit`、`SetObjectCoordinate`、`SetObjectExport`、`Connect`、`Initialize`、`Disconnect` のいずれか |
+| Arguments | `GetState`では省略可。`GetScreenshot`、`ListColorMapPresets`、`Disconnect`では省略するか空のオブジェクトを指定。`SetRepetitionLevel`ではリピートレベルを含むオブジェクト（例 `{"RepetitionLevel":8}`）。`SetPointSize` では数値の `PointSize` のみを指定。`SetShading` では方式または係数を1項目以上指定。`SetVolumeTransform` では `Translation`、`Scale`、`Rotation` をすべて指定。`OperatePlayBackControlToolBar`では `Button`、`OperateTimeStepControlToolBar`では `Parameter` と `Value`、`LoadObject`では `File`、`DeleteObject` では `UUID`、`SetDisplay`では `UUID` と `IsDisplay`、`SetKeepInitial`では `UUID` と `IsKeepInitial`、`SetKeepFinal`では `UUID` と `IsKeepFinal`、`SetFocus`では `UUID` と `IsFocus`、`SetObjectColor`では `UUID` と `PolygonColor`、`SetObjectOpacity`では `UUID` と `PolygonOpacity`、`SetColorMapPreset`では `Index` と `ColorMapPreset`、`SetOpacityMapExpression`では `Index` と `Expression`、`SetTransferFunctionRange`では `Index` と `ColorRangeMode` または `OpacityRangeMode`、`SetParticleLimit`では `ParticleLimit` が必須。`SetObjectCoordinate` では文字列の `CoordinateX`、`CoordinateY`、`CoordinateZ` が必須。`SetObjectExport` では真偽値の `IsExport` が必須で、ON のときは文字列の `ExportDirectory` も必須。`Connect`と`Initialize`では省略可。指定方法は下記を参照 |
 | session_id | PBVRのMCPWorker生成ごとに一意なUUID文字列（通常PBVR起動1回に1つ） |
 | ok | boolean |
 | result / error | 成功時result object、失敗時error objectのいずれか |
@@ -83,6 +83,56 @@ MCPツール `set_point_size` は、公開引数 `point_size` をファイル要
 要求処理時点でシーンに登録済みの Server Point Object（CS／IS）、KVSML の Point Object、LAS・PTS の点群に適用します。後から新規登録する点群には引き継ぎません。同じ値を再指定すると、その時点の対象に再適用します。対象が0件でもウィジェットへの設定は成功します。
 
 適用と再描画要求の発行後、ファイル応答の `result.PointSize` にウィジェットから読み戻した値を格納します。MCP クライアントには `{"point_size":1.5}` のように返します。
+
+## `SetShading`
+
+MCP ツール `set_shading` は、指定された項目を同名の `Arguments` キーとして送ります。少なくとも1項目が必要です。PBVR は GUI スレッドで全引数を検証し、省略された項目は現在値を維持します。
+
+| キー | 許容値 |
+|---|---|
+| shading_type | 文字列。値は `None`、`Lambert`、`Phong`、`Blinn-Phong` |
+| ambient、diffuse、specular | 0～1 の数値。小数第2位まで |
+| shininess | 0～100 の数値。小数第2位まで |
+
+対象のレンダラーへ適用して再描画を要求し、Shading Control から読み戻した設定一式を返します。ファイル応答の `result`、MCP ツールの成功応答、`get_state` の `result.shading` は同じ項目を持ちます。`None` で保持される係数と、Lambert で保持される Specular および Shininess は、現在の描画には影響しません。
+
+要求例
+
+```json
+{"version":1,"request_id":"cd1a7ca5-d353-4489-ad1a-3451037329fe","Command":"SetShading","Arguments":{"shading_type":"None","ambient":0.5}}
+```
+
+成功時の `result` の例
+
+```json
+{"shading_type":"None","ambient":0.5,"diffuse":0.6,"specular":0.6,"shininess":30}
+```
+
+引数が空の場合や、キー、型、範囲、桁数が不正な場合は、設定を変更せず `invalid_arguments` を返します。適用後の設定が要求値と一致しない場合は `shading_apply_failed` を返します。
+
+## `SetVolumeTransform`
+
+MCP ツール `set_volume_transform` は、3項目を同名の `Arguments` キーとして送ります。すべての値は有限の数値で、小数第2位まで指定できます。
+
+| キー | 許容値 |
+|---|---|
+| Translation | `XAxis`、`YAxis`、`ZAxis` を含むオブジェクト。各軸は −50000～50000 |
+| Scale | 0.01～99.99 の倍率。全軸に同じ倍率を適用 |
+| Rotation | `XAxis`、`YAxis`、`ZAxis` を含むオブジェクト。各軸は −360～360 度 |
+
+PBVR は GUI スレッドで全引数を検証し、既存の Apply と同じくシーンをリセットして、平行移動、等方拡大・縮小、回転を適用します。回転の正方向は右手系で、固定座標軸の X、Y、Z の順に回転します。再描画を要求した後、GUI から読み戻した設定をファイル応答の `result` と MCP ツールの成功応答に返します。キーの不足や型・範囲・精度の不正がある要求には、設定を変更せず `invalid_arguments` を返します。
+
+要求例
+
+```json
+{"version":1,"request_id":"0a8e2427-c923-4688-9c8d-d91ba621ee08","Command":"SetVolumeTransform","Arguments":{"Translation":{"XAxis":0.25,"YAxis":-0.5,"ZAxis":0},"Scale":0.75,"Rotation":{"XAxis":-30,"YAxis":0,"ZAxis":15}}}
+```
+
+成功時の `result` の例
+
+```json
+{"Translation":{"XAxis":0.25,"YAxis":-0.5,"ZAxis":0},"Scale":0.75,"Rotation":{"XAxis":-30,"YAxis":0,"ZAxis":15}}
+```
 
 ## `GetScreenshot`
 
@@ -571,6 +621,7 @@ GUI入力欄の未適用値は読みません。データ要求や設定変更�
 | object_manager_xform | matrix | scene.objectManager().xform()。全体の表示操作用変換。cameraとは別 |
 | repetition_level | integer、無次元 | StochasticRenderingCompositor.repetitionLevel()の適用済み値。LODの一時描画回数ではない |
 | current_time_step | integer/null、ステップ番号 | TimeStepControlToolBar.onDataRequestCompletedで記録した最後の全体完了値。Next入力/pendingではない。完了前・登録データなしではnull |
+| shading | object | Shading Control の現在値。項目名と範囲は `SetShading` の結果と同じ |
 | total_particles | integer、粒子数 | Total Particles ツールバーが直近のデータ要求完了時に集計した値。表示中の粒子描画用 PointObject の頂点数を合計する。起動直後、全データ削除後、切断後、集計対象がない場合は 0 |
 | objects | array of object | ObjectEditorのモデルに登録された全データ。データ登録なしは[]。内部Dummy、補助図形は含めない |
 

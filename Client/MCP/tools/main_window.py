@@ -16,6 +16,7 @@ def register_tools(mcp: FastMCP, transport: FileTransport) -> None:
         処理内容：クライアントのすべてのパラメータの取得を目指す。現時点では、取得に対応している項目をまとめて返す。
         LLM向け説明：現在の取得対象はカメラ、ビューポートの寸法、リピートレベル、適用済みタイムステップ、Total Particles、登録済みオブジェクトの情報など。
         result.total_particles は Total Particles に反映済みの粒子数。集計対象がなければ 0 を返す。
+        result.shading には現在の方式 (shading_type) と ambient、diffuse、specular、shininess が入る。
         Particle Limit を変更した前後の粒子数は、同じタイムステップの読み込みが完了してから比較する。
         完了条件(同期)：要求に対応する成功応答を受け取り、応答に現時点で取得対象としている情報が含まれていること。
         R/W(副作用)：R
