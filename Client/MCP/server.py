@@ -8,6 +8,7 @@ from tools import (
     main_window,
     object_editor,
     play_back_control_tool_bar,
+    point_size_control,
     repetition_level_control,
     time_step_control_tool_bar,
     transfer_function_editor,
@@ -21,6 +22,7 @@ transport = FileTransport.from_environment()
 
 main_window.register_tools(mcp, transport)
 repetition_level_control.register_tools(mcp, transport)
+point_size_control.register_tools(mcp, transport)
 communication.register_tools(mcp, transport)
 play_back_control_tool_bar.register_tools(mcp, transport)
 time_step_control_tool_bar.register_tools(mcp, transport)

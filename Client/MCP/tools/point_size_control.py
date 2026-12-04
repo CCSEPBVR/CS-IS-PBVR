@@ -1,4 +1,39 @@
 """PointSizeControlのMCPツール定義。"""
+from typing import Annotated
+
+from mcp.server.fastmcp import FastMCP
+from pydantic import BaseModel, Field
+
+from transport import FileTransport
+
+
+PointSize = Annotated[
+    float,
+    Field(strict=True, allow_inf_nan=False, ge=0.01, le=99.99, multiple_of=0.01),
+]
+
+
+class SetPointSizeResult(BaseModel):
+    point_size: PointSize = Field(description="ウィジェットから読み戻したポイントサイズ")
+
+
+def register_tools(mcp: FastMCP, transport: FileTransport) -> None:
+    """MCPツールを共有のサーバーと通信経路に登録する。"""
+    @mcp.tool()
+    async def set_point_size(point_size: PointSize) -> SetPointSizeResult:
+        """
+        処理内容：ポイントサイズを設定し、登録済みの対象に適用して再描画を要求する。
+        LLM向け説明：対象はServer Point Object（CS/IS）、KVSMLのPoint Object、LAS・PTSの点群。
+        呼び出し時に登録済みの点群に適用し、後から新規登録する点群には引き継がない。
+        完了条件(同期)：対応する成功応答から、ウィジェットで読み戻したポイントサイズを返す。
+        R/W(副作用)：W
+        """
+        response = await transport.request("SetPointSize", arguments={"PointSize": point_size})
+        if not response["ok"]:
+            error = response["error"]
+            raise RuntimeError(f"{error['code']}: {error['message']}")
+        return SetPointSizeResult(point_size=response["result"].get("PointSize"))
+
 
 # MCPツールの記入例。
 # 公開名、説明、型・制約、ファイル通信のコマンド名とキーを実際の仕様に置き換える。

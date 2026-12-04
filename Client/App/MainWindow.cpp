@@ -320,6 +320,7 @@ const QHash<QString, MainWindow::MCPCommandHandler>& MainWindow::mcpCommandHandl
         { QString::fromUtf8( Protocol::Events::Initialize ), &MainWindow::handleMCPInitialize },
         { QString::fromUtf8( Protocol::Events::McpDisconnect ), &MainWindow::handleMCPDisconnect },
         { QString::fromUtf8( Protocol::Events::McpSetRepetitionLevel ), &MainWindow::handleMCPSetRepetitionLevel },
+        { QString::fromUtf8( Protocol::Events::McpSetPointSize ), &MainWindow::handleMCPSetPointSize },
         { QString::fromUtf8( Protocol::Events::McpLoadObject ), &MainWindow::handleMCPLoadObject },
         { QString::fromUtf8( Protocol::Events::McpDeleteObject ), &MainWindow::handleMCPDeleteObject },
         { QString::fromUtf8( Protocol::Events::McpSetDisplay ), &MainWindow::handleMCPSetDisplay },
@@ -551,6 +552,24 @@ MainWindow::MCPCommandResult MainWindow::handleMCPSetRepetitionLevel( const QStr
         return { {}, "invalid_arguments", "repetition_level must be an integer in the repetition control's range" };
     }
     return { {}, "permission_denied", "Repetition level control is disabled for this client" };
+}
+
+// ポイントサイズの引数を検証して適用し、ウィジェットから読み戻した値またはエラーを返す。
+MainWindow::MCPCommandResult MainWindow::handleMCPSetPointSize( const QString&, const QJsonObject& arguments )
+{
+    const auto pointSizeKey = QString::fromUtf8( Protocol::Key::McpPointSize );
+    const auto pointSize = arguments.value( pointSizeKey );
+    if( arguments.size() != 1 || !pointSize.isDouble() )
+    {
+        return { {}, "invalid_arguments", "Specify one numeric PointSize value." };
+    }
+
+    const auto applied = m_point_size_control->applyPointSize( pointSize.toDouble() );
+    if( !applied )
+    {
+        return { {}, "invalid_arguments", "PointSize must fit the point size control's range and decimal precision." };
+    }
+    return { { { pointSizeKey, *applied } }, {}, {} };
 }
 
 // ファイル指定を検証し、ObjectEditor への登録と全行の適用結果を即時または非同期で返す。

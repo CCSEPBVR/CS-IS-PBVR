@@ -1,6 +1,8 @@
 #include "PointSizeControl.h"
 #include "ui_PointSizeControl.h"
 
+#include <cmath>
+
 PointSizeControl::PointSizeControl( kvs::qt::jaea::Screen* screen, QWidget *parent )
     : QDockWidget( parent )
     , ui( new Ui::PointSizeControl )
@@ -13,6 +15,29 @@ PointSizeControl::PointSizeControl( kvs::qt::jaea::Screen* screen, QWidget *pare
 PointSizeControl::~PointSizeControl()
 {
     delete ui;
+}
+
+// 指定値を登録済みの点群に適用し、ウィジェットから読み戻した値を返す。
+// 範囲外または表示精度で丸めが必要な場合は、設定を変更せず空の値を返す。
+std::optional<double> PointSizeControl::applyPointSize( double pointSize )
+{
+    auto* spinBox = ui->pointSizeDoubleSpinBox;
+    if( !std::isfinite( pointSize ) || pointSize < spinBox->minimum() || pointSize > spinBox->maximum() ||
+        QString::number( pointSize, 'f', spinBox->decimals() ).toDouble() != pointSize )
+    {
+        return std::nullopt;
+    }
+
+    if( spinBox->value() == pointSize )
+    {
+        // 同じ値では valueChanged が発生しないため、現在の登録対象へ明示的に適用する。
+        onPointSizeValueChanged();
+    }
+    else
+    {
+        spinBox->setValue( pointSize );
+    }
+    return spinBox->value();
 }
 
 void PointSizeControl::onLoadParameter( const QString& filePath )
