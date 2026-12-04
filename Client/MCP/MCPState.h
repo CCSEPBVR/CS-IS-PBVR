@@ -17,5 +17,5 @@ QVariantList matrix( const kvs::Mat4& value );
 QVariantMap collect( kvs::qt::jaea::Screen* screen,
                      kvs::StochasticRenderingCompositor* compositor,
                      Viz::Mode mode, const ObjectEditor* objects,
-                     const TimeStepControlToolBar* time );
+                     const TimeStepControlToolBar* time, qulonglong totalParticles );
 }

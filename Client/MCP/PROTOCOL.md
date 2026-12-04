@@ -511,6 +511,7 @@ GUI入力欄の未適用値は読みません。データ要求や設定変更�
 | object_manager_xform | matrix | scene.objectManager().xform()。全体の表示操作用変換。cameraとは別 |
 | repetition_level | integer、無次元 | StochasticRenderingCompositor.repetitionLevel()の適用済み値。LODの一時描画回数ではない |
 | current_time_step | integer/null、ステップ番号 | TimeStepControlToolBar.onDataRequestCompletedで記録した最後の全体完了値。Next入力/pendingではない。完了前・登録データなしではnull |
+| total_particles | integer、粒子数 | Total Particles ツールバーが直近のデータ要求完了時に集計した値。表示中の粒子描画用 PointObject の頂点数を合計する。起動直後、全データ削除後、切断後、集計対象がない場合は 0 |
 | objects | array of object | ObjectEditorのモデルに登録された全データ。データ登録なしは[]。内部Dummy、補助図形は含めない |
 
 cameraのキー：

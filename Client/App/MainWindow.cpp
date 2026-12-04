@@ -345,7 +345,8 @@ void MainWindow::handleMCPCommand( const QString& requestId, const QString& comm
 MainWindow::MCPCommandResult MainWindow::handleMCPGetState( const QString&, const QJsonObject& )
 {
     return { MCPState::collect( m_screen, m_compositor, *m_viz_mode,
-                                m_object_editor, m_time_step_control_tool_bar ), {}, {} };
+                                m_object_editor, m_time_step_control_tool_bar,
+                                m_total_particles_tool_bar->totalParticles() ), {}, {} };
 }
 
 // GUIスレッドで可視化領域を撮影し、画像または取得エラーを返す。
@@ -1332,6 +1333,7 @@ void MainWindow::initializeObjectEditor()
 
         connect( m_object_editor, &ObjectEditor::dataRequestCompleted    , m_time_step_control_tool_bar, &TimeStepControlToolBar::onDataRequestCompleted );
         connect( m_object_editor, &ObjectEditor::allDataRemoved, m_time_step_control_tool_bar, &TimeStepControlToolBar::onAllDataRemoved );
+        connect( m_object_editor, &ObjectEditor::allDataRemoved, m_total_particles_tool_bar, &TotalParticlesToolBar::reset );
         connect( m_object_editor, &ObjectEditor::dataRequestDiscarded, m_time_step_control_tool_bar, &TimeStepControlToolBar::onDataRequestDiscarded );
         connect( m_object_editor, &ObjectEditor::dataRequestDiscarded, m_play_back_control_tool_bar, &PlayBackControlToolBar::onDataRequestCompleted );
     }

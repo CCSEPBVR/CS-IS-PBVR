@@ -4,7 +4,8 @@ Codex、ChatGPT Work（デスクトップアプリ内）、Claude Desktopのい�
 `structured.log` → Python → 接続元アプリの構成です。PythonはPBVRを起動しません。
 PBVRは利用者が手動起動します。通信フォルダーごとにPBVR・Python各1インスタンスを前提とします。
 
-`get_state` は適用済みの状態を取得します。`set_repetition_level` はGUIのApplyと同じ経路でリピートレベルを設定し、適用後の値を返します。
+`get_state` は適用済みの状態を取得します。`result.total_particles` は直近のデータ要求完了時に Total Particles ツールバーへ反映された粒子数です。集計対象がなければ `0` を返します。
+`set_repetition_level` はGUIのApplyと同じ経路でリピートレベルを設定し、適用後の値を返します。
 `operate_play_back_control_tool_bar` は指定された GUI ボタンを押し、切り替え後の `checked` または適用済みの `time_step` を返します。
 `operate_time_step_control_tool_bar` は `parameter`（`min`、`max`、`step_interval`）と整数の `value` を受け取り、GUI の設定値が変わったかどうかを `changed` で返します。
 `load_object` は `file_path` に指定したオブジェクトを ObjectEditor に登録します。Local と LocalClientAndServer ではクライアント上、リモート CS とリモート IS ではサーバ上の絶対パスを指定します。登録を確認し、全行の未適用変更を適用した後に `registered` を返します。可視化するときは、続けて `operate_play_back_control_tool_bar` に `{"button":"jump"}` を渡します。
@@ -353,7 +354,7 @@ Windowsが開いているファイルの削除・置換を拒否する場合、�
 1. 両プロセスに同じ既存の絶対通信パスを設定し、PBVR→接続元アプリの順で起動する。
    macOSではMCP受付がWindows専用エラーにならないこと、日本語・空白を含むパスでも接続できることを確認する。
 2. 公開ツールに`get_state`、`get_screenshot`、`list_color_map_presets`、`set_color_map_preset`、`set_opacity_map_expression`、`set_transfer_function_range`、`set_repetition_level`、`operate_play_back_control_tool_bar`、`operate_time_step_control_tool_bar`、`load_object`、`set_display`、`set_keep_initial`、`set_keep_final`、`set_focus`、`set_object_color`、`set_object_opacity`、`set_particle_limit`、`connect`、`initialize`、`disconnect`が表示されることを確認し、`get_state`を呼び出す。
-   `ok:true`、空データでは`objects:[]`・`current_time_step:null`を確認する。
+   `ok:true`、空データでは`objects:[]`・`current_time_step:null`・`total_particles:0`を確認する。
    空データの状態で `operate_time_step_control_tool_bar` に `{"parameter":"min","value":0}` を渡し、`time_step_range_unavailable` が返り、Min 欄が変わらないことを確認する。
    データ登録後もGUIの適用済み状態と応答を照合し、取得が設定変更やデータ要求を起こさないことを確認する。
    現在のリピートレベルを控え、`set_repetition_level`に`{"repetition_level":8}`を渡す。
@@ -371,6 +372,7 @@ Windowsが開いているファイルの削除・置換を拒否する場合、�
    PBVR サーバを起動し、未接続の状態から`connect`を引数なしで呼び出して`{"connected":true}`を確認する。
    Communication 画面にサーバ側のボリュームデータファイルパスを設定し、`initialize`を引数なしで呼び出す。`server_point_object_registered: true`と`point_object_uuid`を確認する。Object Editor の Server Point Object と応答の UUID は、`get_state`の`result.objects`で照合する。
    CS と IS のそれぞれで Server Point Object が1件のときに `set_particle_limit` を `{"particle_limit":2000000}` で呼び出す。別の種類の行を選択していても対象の Particle Limit が更新され、同じ値の再指定も成功することを確認する。対象が0件または複数件の場合と、範囲外の値を指定した場合はエラーになることを確認する。
+   SPX を CS モードで可視化し、`set_particle_limit` で `1000`、`2000000` の順に設定する。それぞれ `operate_play_back_control_tool_bar` に `{"button":"first"}` を渡し、読み込み完了後の `get_state` で同じ `current_time_step` と GUI の Total Particles に一致する `result.total_particles` を確認し、粒子数を比較する。
    `operate_play_back_control_tool_bar` に `{"button":"jump"}` を渡し、応答の `time_step` を GUI の `Current Time Step` と照合する。
    初回導通と jump の後、`set_color_map_preset` に `{"tf_index":0,"name":"Viridis (matplotlib)"}` を渡し、`{"applied":true}` と Transfer Function Editor の C1 の Color Map 表示を照合する。続けて `{"button":"jump"}` を渡し、描画の色が変わることを `get_screenshot` で確認する。
    一覧にない名前、伝達関数の数以上の `tf_index`、初回導通の前、未接続のそれぞれでツールエラーが返り、伝達関数の設定が変わらないことを確認する。

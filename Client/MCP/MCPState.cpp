@@ -33,7 +33,7 @@ QVariantList MCPState::matrix( const kvs::Mat4& value )
 QVariantMap MCPState::collect( kvs::qt::jaea::Screen* screen,
                               kvs::StochasticRenderingCompositor* compositor,
                               Viz::Mode mode, const ObjectEditor* objects,
-                              const TimeStepControlToolBar* time )
+                              const TimeStepControlToolBar* time, qulonglong totalParticles )
 {
     Q_ASSERT( QThread::currentThread() == QCoreApplication::instance()->thread() );
     QString modeName;
@@ -70,6 +70,7 @@ QVariantMap MCPState::collect( kvs::qt::jaea::Screen* screen,
         { "object_manager_xform", matrix( screen->scene()->objectManager()->xform().toMatrix() ) },
         { "repetition_level", QVariant::fromValue( qulonglong( compositor->repetitionLevel() ) ) },
         { "current_time_step", objectList.isEmpty() || step < 0 ? QVariant() : QVariant( step ) },
+        { "total_particles", QVariant::fromValue( totalParticles ) },
         { "objects", objectList }
     };
 }
