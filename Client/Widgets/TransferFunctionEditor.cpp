@@ -10,6 +10,7 @@
 #include <QSaveFile>
 #include <QSignalBlocker>
 #include <QThread>
+#include <algorithm>
 #include "../../Shared/TransferFunctionFile.h"
 
 TransferFunctionEditor::TransferFunctionEditor( WebSocketPair* websockets, QWidget *parent )
@@ -102,6 +103,48 @@ TransferFunctionEditor::ColorMapPresetResult TransferFunctionEditor::applyColorM
     if( index >= static_cast<int>( m_last_sent_tf.count() ) ) return ColorMapPresetResult::NotApplied;
     const auto& sentColorMap = m_last_sent_tf.at( static_cast<std::size_t>( index ) ).color.map;
     return toQVectorColors( sentColorMap ) == colors ? ColorMapPresetResult::Applied : ColorMapPresetResult::NotApplied;
+}
+
+// 指定した伝達関数の不透明度マップを式の評価結果に置き換えて Apply し、送信済みの設定への反映結果を返す。
+// 反映結果とあわせて、送信済みの不透明度マップの最小値と最大値を minOpacity と maxOpacity に入れる。
+TransferFunctionEditor::OpacityMapExpressionResult TransferFunctionEditor::applyOpacityMapExpression(
+    const int index, const QString& expression, double& minOpacity, double& maxOpacity )
+{
+    Q_ASSERT( QThread::currentThread() == thread() );
+    if( !m_web_sockets || !m_web_sockets->isConnected() ) return OpacityMapExpressionResult::NotConnected;
+    // 初回導通でサーバから伝達関数を受信するまでは、適用する対象がない。
+    if( !m_transfer_function || !m_has_last_sent || !m_has_legend_transfer_function || m_transfer_function->count() == 0 )
+        return OpacityMapExpressionResult::Unavailable;
+    if( !m_is_operator || !ui->applyPushButton->isEnabled() ) return OpacityMapExpressionResult::Disabled;
+    if( index < 0 || index >= static_cast<int>( m_transfer_function->count() ) ) return OpacityMapExpressionResult::InvalidIndex;
+
+    auto expressionError = OpacityMapEditor::ExpressionError::NoError;
+    const QVector<float> opacities = OpacityMapEditor::opacityMapFromExpression( expression, &expressionError );
+    if( expressionError == OpacityMapEditor::ExpressionError::Undefined ) return OpacityMapExpressionResult::UndefinedValue;
+    if( expressionError != OpacityMapEditor::ExpressionError::NoError || opacities.isEmpty() ) return OpacityMapExpressionResult::InvalidExpression;
+
+    // Opacity Map Editor の Expression タブで式を入力した場合と同じく、編集中の設定に反映してから Apply する。
+    m_transfer_function->at( static_cast<std::size_t>( index ) ).opacity.map = toStdVectorOpacities( opacities );
+    updateUIFromUserInput( UpdateTarget::Opacity );
+    onApply();
+
+    // 送信済みの設定を読み戻し、対象の不透明度マップが式の評価結果と一致するか確認する。
+    if( index >= static_cast<int>( m_last_sent_tf.count() ) ) return OpacityMapExpressionResult::NotApplied;
+    const auto& sentOpacityMap = m_last_sent_tf.at( static_cast<std::size_t>( index ) ).opacity.map;
+    if( sentOpacityMap.empty() ) return OpacityMapExpressionResult::NotApplied;
+    const auto sentRange = std::minmax_element( sentOpacityMap.begin(), sentOpacityMap.end() );
+    minOpacity = *sentRange.first;
+    maxOpacity = *sentRange.second;
+
+    // onApply() の差分判定と同じ許容差で比較する。
+    bool same = sentOpacityMap.size() == static_cast<std::size_t>( opacities.size() );
+    for( std::size_t i = 0; same && i < sentOpacityMap.size(); ++i )
+    {
+        const double sent = sentOpacityMap[i];
+        const double expected = opacities.at( static_cast<qsizetype>( i ) );
+        same = std::abs( sent - expected ) <= 1e-7;
+    }
+    return same ? OpacityMapExpressionResult::Applied : OpacityMapExpressionResult::NotApplied;
 }
 
 void TransferFunctionEditor::onOperatorStateUpdate( const bool operatorState )

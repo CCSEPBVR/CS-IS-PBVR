@@ -7,6 +7,7 @@
 #include <QSet>
 #include <optional>
 #include <cmath>
+#include <algorithm>
 #include "../MCP/MCPWorker.h"
 #include "../MCP/MCPState.h"
 #include "../../Shared/JsonKeys.h"
@@ -301,6 +302,7 @@ const QHash<QString, MainWindow::MCPCommandHandler>& MainWindow::mcpCommandHandl
         { QString::fromUtf8( Protocol::Events::McpGetScreenshot ), &MainWindow::handleMCPGetScreenshot },
         { QString::fromUtf8( Protocol::Events::McpListColorMapPresets ), &MainWindow::handleMCPListColorMapPresets },
         { QString::fromUtf8( Protocol::Events::McpSetColorMapPreset ), &MainWindow::handleMCPSetColorMapPreset },
+        { QString::fromUtf8( Protocol::Events::McpSetOpacityMapExpression ), &MainWindow::handleMCPSetOpacityMapExpression },
         { QString::fromUtf8( Protocol::Events::McpConnect ), &MainWindow::handleMCPConnect },
         { QString::fromUtf8( Protocol::Events::Initialize ), &MainWindow::handleMCPInitialize },
         { QString::fromUtf8( Protocol::Events::McpDisconnect ), &MainWindow::handleMCPDisconnect },
@@ -400,6 +402,61 @@ MainWindow::MCPCommandResult MainWindow::handleMCPSetColorMapPreset( const QStri
     case Result::Applied:
     case Result::NotApplied:
         return { { { QString::fromUtf8( Protocol::Key::McpApplied ), applied == Result::Applied } }, {}, {} };
+    }
+    Q_UNREACHABLE();
+}
+
+// 伝達関数の番号と式を検証し、不透明度マップの適用結果またはエラーを返す。
+MainWindow::MCPCommandResult MainWindow::handleMCPSetOpacityMapExpression( const QString&, const QJsonObject& arguments )
+{
+    const auto indexValue = arguments.value( QString::fromUtf8( Protocol::Key::Index ) );
+    const auto expression = arguments.value( QString::fromUtf8( Protocol::Key::McpExpression ) ).toString();
+    const int index = indexValue.toInt( -1 );
+    if( arguments.size() != 2 || index < 0 || expression.isEmpty() )
+    {
+        return { {}, "invalid_arguments", "Specify a non-negative integer Index and a non-empty Expression string." };
+    }
+
+    // 式の解析が不安定になる入力を避けるため、長さと文字の種類を制限する。Python 側の制約と同じ。
+    const auto isAllowed = []( const QChar c )
+    {
+        const auto code = c.unicode();
+        return ( code >= u'0' && code <= u'9' ) || ( code >= u'A' && code <= u'Z' ) || ( code >= u'a' && code <= u'z' ) ||
+               QStringLiteral( "+-*/^(). " ).contains( c );
+    };
+    if( expression.size() > 500 || !std::all_of( expression.cbegin(), expression.cend(), isAllowed ) )
+    {
+        return { {}, "invalid_arguments",
+                 "Expression must be at most 500 characters and use only ASCII letters, digits, spaces, and + - * / ^ ( ) ." };
+    }
+
+    using Result = TransferFunctionEditor::OpacityMapExpressionResult;
+    double minOpacity = 0.0;
+    double maxOpacity = 0.0;
+    const auto applied = m_transfer_function_editor->applyOpacityMapExpression( index, expression, minOpacity, maxOpacity );
+    switch( applied )
+    {
+    case Result::NotConnected:
+        return { {}, "not_connected", "Connect to the PBVR server before changing the opacity map." };
+    case Result::Unavailable:
+        return { {}, "transfer_function_unavailable", "No transfer function is available. Run initialize first." };
+    case Result::Disabled:
+        return { {}, "permission_denied", "Transfer Function Editor controls are disabled for this client." };
+    case Result::InvalidIndex:
+        return { {}, "invalid_arguments",
+                 QStringLiteral( "tf_index must be less than the number of transfer functions (%1)." )
+                     .arg( m_transfer_function_editor->numberOfTransferFunctions() ) };
+    case Result::InvalidExpression:
+        return { {}, "invalid_arguments",
+                 "Invalid expression. Use x, numbers such as 0.5, + - * / ^ ( ), and sin, cos, tan, sqrt, log, exp." };
+    case Result::UndefinedValue:
+        return { {}, "invalid_arguments",
+                 "The expression has no value (NaN) for some x from 0 to 1, for example sqrt or log of a negative number, or 0/0." };
+    case Result::Applied:
+    case Result::NotApplied:
+        return { { { QString::fromUtf8( Protocol::Key::McpApplied ), applied == Result::Applied },
+                   { QString::fromUtf8( Protocol::Key::McpMinOpacity ), minOpacity },
+                   { QString::fromUtf8( Protocol::Key::McpMaxOpacity ), maxOpacity } }, {}, {} };
     }
     Q_UNREACHABLE();
 }

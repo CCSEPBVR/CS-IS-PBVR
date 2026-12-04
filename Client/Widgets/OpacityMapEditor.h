@@ -21,6 +21,12 @@ public:
     void setDefaultOpacityMap( const QVector<float>& colors );
     QVector<float> getOpacityMap();
 
+    enum class ExpressionError { NoError, Syntax, Undefined };
+
+    // Expression タブと同じ手順で式を評価し、256 点の不透明度マップを返す。
+    // 式が誤っている場合（Syntax）と、値を計算できない点がある場合（Undefined）は空のリストを返し、error に理由を入れる。
+    static QVector<float> opacityMapFromExpression( const QString& expression, ExpressionError* error = nullptr );
+
 private:
     Ui::OpacityMapEditor *ui;
     void initialize();

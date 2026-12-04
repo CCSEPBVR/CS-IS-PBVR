@@ -1,6 +1,8 @@
 #include "OpacityMapEditor.h"
 #include "ui_OpacityMapEditor.h"
 
+#include <cmath>
+
 OpacityMapEditor::OpacityMapEditor(QWidget *parent)
     : QDialog(parent)
     , ui(new Ui::OpacityMapEditor)
@@ -85,14 +87,16 @@ void OpacityMapEditor::onTabChanged( int index )
     }
 }
 
-void OpacityMapEditor::onExpressionChanged()
+// Expression タブと同じ手順で式を評価し、256 点の不透明度マップを返す。
+// 式が誤っている場合（Syntax）と、値を計算できない点がある場合（Undefined）は空のリストを返し、error に理由を入れる。
+QVector<float> OpacityMapEditor::opacityMapFromExpression( const QString& expression, ExpressionError* error )
 {
     std::string opacityFunctionExpression;
 
 #ifdef Q_OS_WIN
-    opacityFunctionExpression = ui->opacityLineEdit->text().toLocal8Bit().constData();
+    opacityFunctionExpression = expression.toLocal8Bit().constData();
 #else
-    opacityFunctionExpression = ui->opacityLineEdit->text().toStdString();
+    opacityFunctionExpression = expression.toStdString();
 #endif
 
     const float min_value = 0.0;
@@ -109,25 +113,46 @@ void OpacityMapEditor::onExpressionChanged()
     FuncParser::FunctionParser opacityFunctionParse( opacityFunctionExpression, opacityFunctionExpression.size() + 1 );
     FuncParser::FunctionParser::Error errorOpacity = opacityFunctionParse.express( opacityFunction, variables );
 
-    ui->opacityLineEdit->setStyleSheet( errorOpacity != FuncParser::FunctionParser::ERR_NONE ? "background-color: red;" : "" );
-
-    if( errorOpacity == FuncParser::FunctionParser::ERR_NONE )
+    if( errorOpacity != FuncParser::FunctionParser::ERR_NONE )
     {
-        QVector<float> opacityMap;
+        if( error ) *error = ExpressionError::Syntax;
+        return {};
+    }
 
-        const float stride = ( max_value - min_value ) / ( 256 - 1 );
-        float x = min_value;
-        for ( std::size_t i = 0; i < 256; ++i, x += stride )
+    QVector<float> opacityMap;
+
+    const float stride = ( max_value - min_value ) / ( 256 - 1 );
+    float x = min_value;
+    for ( std::size_t i = 0; i < 256; ++i, x += stride )
+    {
+        float opacity;
+
+        variable_x = x;
+        opacity = opacityFunction.eval();
+        // sqrt や log に負の数を渡した場合や 0/0 のように、値を計算できない点がある式は受け付けない。
+        if( std::isnan( opacity ) )
         {
-            float opacity;
-
-            variable_x = x;
-            opacity = opacityFunction.eval();
-            opacity = ( opacity > 1.0 ) ? 1.0 : ( opacity < 0 ) ? 0 : opacity;
-
-            opacityMap.append( opacity );
+            if( error ) *error = ExpressionError::Undefined;
+            return {};
         }
+        opacity = ( opacity > 1.0 ) ? 1.0 : ( opacity < 0 ) ? 0 : opacity;
 
+        opacityMap.append( opacity );
+    }
+
+    if( error ) *error = ExpressionError::NoError;
+    return opacityMap;
+}
+
+void OpacityMapEditor::onExpressionChanged()
+{
+    ExpressionError error = ExpressionError::NoError;
+    const QVector<float> opacityMap = opacityMapFromExpression( ui->opacityLineEdit->text(), &error );
+
+    ui->opacityLineEdit->setStyleSheet( error != ExpressionError::NoError ? "background-color: red;" : "" );
+
+    if( error == ExpressionError::NoError )
+    {
         ui->opacityMapPalette->setOpacities( opacityMap );
         ui->opacityMapPalette->update();
     }

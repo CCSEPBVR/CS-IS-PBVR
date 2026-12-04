@@ -27,6 +27,7 @@ IPv4 または IPv6 アドレスを指定すると、今回の接続だけホス
 メニューやドックは画像の範囲外です。撮影は進行中のデータ読み込みやタイムステップ変更の完了を待ちません。
 `list_color_map_presets` は引数なしで、Color Map Editor の Preset タブで選択できるカラーマップのプリセット名を `presets` に表示順で返します。PBVR サーバへの接続やデータの登録は不要です。
 `set_color_map_preset` は `tf_index`（0 が GUI の C1）で指定した伝達関数のカラーマップを `name` のプリセットに置き換え、Transfer Function Editor の Apply を実行します。送信済みの設定への反映結果は `applied` に入ります。可視化に反映するときは、続けて `operate_play_back_control_tool_bar` に `{"button":"jump"}` を渡します。
+`set_opacity_map_expression` は `tf_index`（0 が GUI の O1）で指定した伝達関数の不透明度マップを、`x`（値の範囲の下端が 0、上端が 1）の式 `expression` の評価結果に置き換え、Transfer Function Editor の Apply を実行します。送信済みの設定への反映結果は `applied`、不透明度の最小値と最大値は `min_opacity` と `max_opacity` に入ります。可視化に反映するときは、続けて `operate_play_back_control_tool_bar` に `{"button":"jump"}` を渡します。
 要求・応答はUTF-8のJSON Linesで、`request_id`により照合します。自動再送は行いません。
 
 通常画面版のWindows・macOS Clientを対象とします。ローカル接続では接続元アプリとPBVRを同一端末で起動します。
@@ -210,7 +211,7 @@ PBVR Clientは起動時に不足している通信ファイルを作成し、既
    args = ["/Users/your-user/path/to/CS-IS-PBVR/Client/MCP/server.py"]
    cwd = "/Users/your-user/path/to/CS-IS-PBVR/Client/MCP"
    tool_timeout_sec = 180
-   enabled_tools = ["get_state", "get_screenshot", "list_color_map_presets", "set_color_map_preset", "set_repetition_level", "operate_play_back_control_tool_bar", "operate_time_step_control_tool_bar", "load_object", "set_display", "set_keep_initial", "set_keep_final", "set_focus", "set_object_color", "set_object_opacity", "connect", "initialize", "disconnect"]
+   enabled_tools = ["get_state", "get_screenshot", "list_color_map_presets", "set_color_map_preset", "set_opacity_map_expression", "set_repetition_level", "operate_play_back_control_tool_bar", "operate_time_step_control_tool_bar", "load_object", "set_display", "set_keep_initial", "set_keep_final", "set_focus", "set_object_color", "set_object_opacity", "connect", "initialize", "disconnect"]
 
    [mcp_servers.pbvr.env]
    PBVR_CTRL_DIR = "/Users/your-user/path/to/CS-IS-PBVR/Client/MCP/ctrl"
@@ -348,7 +349,7 @@ Windowsが開いているファイルの削除・置換を拒否する場合、�
 
 1. 両プロセスに同じ既存の絶対通信パスを設定し、PBVR→接続元アプリの順で起動する。
    macOSではMCP受付がWindows専用エラーにならないこと、日本語・空白を含むパスでも接続できることを確認する。
-2. 公開ツールに`get_state`、`get_screenshot`、`list_color_map_presets`、`set_color_map_preset`、`set_repetition_level`、`operate_play_back_control_tool_bar`、`operate_time_step_control_tool_bar`、`load_object`、`set_display`、`set_keep_initial`、`set_keep_final`、`set_focus`、`set_object_color`、`set_object_opacity`、`connect`、`initialize`、`disconnect`が表示されることを確認し、`get_state`を呼び出す。
+2. 公開ツールに`get_state`、`get_screenshot`、`list_color_map_presets`、`set_color_map_preset`、`set_opacity_map_expression`、`set_repetition_level`、`operate_play_back_control_tool_bar`、`operate_time_step_control_tool_bar`、`load_object`、`set_display`、`set_keep_initial`、`set_keep_final`、`set_focus`、`set_object_color`、`set_object_opacity`、`connect`、`initialize`、`disconnect`が表示されることを確認し、`get_state`を呼び出す。
    `ok:true`、空データでは`objects:[]`・`current_time_step:null`を確認する。
    空データの状態で `operate_time_step_control_tool_bar` に `{"parameter":"min","value":0}` を渡し、`time_step_range_unavailable` が返り、Min 欄が変わらないことを確認する。
    データ登録後もGUIの適用済み状態と応答を照合し、取得が設定変更やデータ要求を起こさないことを確認する。
@@ -369,6 +370,9 @@ Windowsが開いているファイルの削除・置換を拒否する場合、�
    `operate_play_back_control_tool_bar` に `{"button":"jump"}` を渡し、応答の `time_step` を GUI の `Current Time Step` と照合する。
    初回導通と jump の後、`set_color_map_preset` に `{"tf_index":0,"name":"Viridis (matplotlib)"}` を渡し、`{"applied":true}` と Transfer Function Editor の C1 の Color Map 表示を照合する。続けて `{"button":"jump"}` を渡し、描画の色が変わることを `get_screenshot` で確認する。
    一覧にない名前、伝達関数の数以上の `tf_index`、初回導通の前、未接続のそれぞれでツールエラーが返り、伝達関数の設定が変わらないことを確認する。
+   続けて `set_opacity_map_expression` に `{"tf_index":0,"expression":"exp(0-((x-0.6)/0.1)^2)"}` を渡し、`applied: true`、ほぼ 0 の `min_opacity`、`max_opacity: 1` と Transfer Function Editor の O1 の Opacity Map 表示を照合する。`{"button":"jump"}` を渡し、描画が変わることを `get_screenshot` で確認する。
+   `abs(x)` のような誤った式、`sqrt(x-0.5)` のように値を計算できない点がある式、伝達関数の数以上の `tf_index` のそれぞれでツールエラーが返り、伝達関数の設定が変わらないことを確認する。
+   Opacity Map Editor の Expression タブに `sqrt(x-0.5)` を入力し、入力欄が赤くなって Opacity Map Palette が変わらないことも確認する。確認後は `{"tf_index":0,"expression":"x"}` で線形の不透明度マップに戻す。
    複数ステップを持つデータで Min・Max 欄と Step Interval 欄の現在値を控える。`operate_time_step_control_tool_bar` で有効な別の値を設定し、`changed: true` と GUI の値を照合する。同じ値を再指定して `changed: false` を確認する。
    `first` と `last` の `time_step` を設定した Min と Max に照合する。Min が Max を超える値や範囲外の値を指定して `invalid_arguments` が返り、GUI の値が変わらないことを確認する。確認後は控えた値に戻す。
    `play`、`reverse`、`keepLast` を順に ON にして、各モードで `checked: true` と GUI の状態を照合する。ON の間に `loop` を切り替えられ、`jump` は `button_disabled` になることを確認する。各モードは同じボタンで OFF にし、`loop` の設定も元に戻す。

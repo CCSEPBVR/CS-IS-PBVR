@@ -31,8 +31,8 @@ UTF-8（BOMなし）JSON Linesで、LFまでが1レコードです。CRLFもJSON
 |---|---|
 | version | 数値1（Pythonは整数1を送信、PBVRは数値として1との一致を確認） |
 | request_id | 空でない文字列。PythonはUUID v4。照合にはこのIDだけを使う |
-| Command | 文字列。`GetState`、`GetScreenshot`、`ListColorMapPresets`、`SetColorMapPreset`、`SetRepetitionLevel`、`OperatePlayBackControlToolBar`、`OperateTimeStepControlToolBar`、`LoadObject`、`SetDisplay`、`SetKeepInitial`、`SetKeepFinal`、`SetFocus`、`SetObjectColor`、`SetObjectOpacity`、`Connect`、`Initialize`、`Disconnect` のいずれか |
-| Arguments | `GetState`では省略可。`GetScreenshot`、`ListColorMapPresets`、`Disconnect`では省略するか空のオブジェクトを指定。`SetRepetitionLevel`ではリピートレベルを含むオブジェクト（例 `{"RepetitionLevel":8}`）。`OperatePlayBackControlToolBar`では `Button`、`OperateTimeStepControlToolBar`では `Parameter` と `Value`、`LoadObject`では `File`、`SetDisplay`では `UUID` と `IsDisplay`、`SetKeepInitial`では `UUID` と `IsKeepInitial`、`SetKeepFinal`では `UUID` と `IsKeepFinal`、`SetFocus`では `UUID` と `IsFocus`、`SetObjectColor`では `UUID` と `PolygonColor`、`SetObjectOpacity`では `UUID` と `PolygonOpacity`、`SetColorMapPreset`では `Index` と `ColorMapPreset` が必須。`Connect`と`Initialize`では省略可。指定方法は下記を参照 |
+| Command | 文字列。`GetState`、`GetScreenshot`、`ListColorMapPresets`、`SetColorMapPreset`、`SetOpacityMapExpression`、`SetRepetitionLevel`、`OperatePlayBackControlToolBar`、`OperateTimeStepControlToolBar`、`LoadObject`、`SetDisplay`、`SetKeepInitial`、`SetKeepFinal`、`SetFocus`、`SetObjectColor`、`SetObjectOpacity`、`Connect`、`Initialize`、`Disconnect` のいずれか |
+| Arguments | `GetState`では省略可。`GetScreenshot`、`ListColorMapPresets`、`Disconnect`では省略するか空のオブジェクトを指定。`SetRepetitionLevel`ではリピートレベルを含むオブジェクト（例 `{"RepetitionLevel":8}`）。`OperatePlayBackControlToolBar`では `Button`、`OperateTimeStepControlToolBar`では `Parameter` と `Value`、`LoadObject`では `File`、`SetDisplay`では `UUID` と `IsDisplay`、`SetKeepInitial`では `UUID` と `IsKeepInitial`、`SetKeepFinal`では `UUID` と `IsKeepFinal`、`SetFocus`では `UUID` と `IsFocus`、`SetObjectColor`では `UUID` と `PolygonColor`、`SetObjectOpacity`では `UUID` と `PolygonOpacity`、`SetColorMapPreset`では `Index` と `ColorMapPreset`、`SetOpacityMapExpression`では `Index` と `Expression` が必須。`Connect`と`Initialize`では省略可。指定方法は下記を参照 |
 | session_id | PBVRのMCPWorker生成ごとに一意なUUID文字列（通常PBVR起動1回に1つ） |
 | ok | boolean |
 | result / error | 成功時result object、失敗時error objectのいずれか |
@@ -147,6 +147,36 @@ GUI の Apply と同様に、データ要求の処理中でも受け付けます
 | `permission_denied` | Transfer Function Editor を操作できない |
 
 エラー時は伝達関数の設定を変更しません。PBVR のエラーコードとメッセージは MCP ツールエラーとして返ります。
+
+## `SetOpacityMapExpression`
+
+```json
+{"version":1,"request_id":"7c1e5a92-3f48-4b6d-9a07-e2d4c8b1f563","Command":"SetOpacityMapExpression","Arguments":{"Index":0,"Expression":"exp(0-((x-0.6)/0.1)^2)"}}
+```
+
+MCP ツール `set_opacity_map_expression` は `tf_index` を `Arguments.Index` に、`expression` を `Arguments.Expression` に変換します。`Index` は 0 始まりで、0 が GUI の O1 に対応します。
+`Expression` は 1〜500 文字で、半角の英数字、空白、`+ - * / ^ ( ) .` だけを受け付けます。この制限は Python と PBVR の両方で確認します。
+
+式は Opacity Map Editor の Expression タブと同じ手順で評価します。変数は `x` だけで、`x` が 0 から 1 までの 256 点で計算し、結果を 0〜1 に丸めます。
+使える関数は `sin`、`cos`、`tan`、`sqrt`、`log`（自然対数）、`exp` です。先頭のマイナスは累乗より先に計算されるため、`-a^2` は `(-a)^2` になります。
+GUI スレッドで対象の伝達関数の不透明度マップを評価結果に置き換え、Transfer Function Editor の Apply と同じ処理を実行します。Opacity Map Editor のダイアログは開きません。
+Apply は前回の送信からの差分をまとめて送るため、Transfer Function Editor に未適用の変更があれば同時に送信します。
+
+送信済みの設定で対象の不透明度マップが評価結果と一致するかを boolean の `result.Applied` で、その最小値と最大値を数値の `result.MinOpacity` と `result.MaxOpacity` で返します。
+MCP の公開応答は `{"applied":true,"min_opacity":0.0,"max_opacity":1.0}` の形です。既に同じ不透明度マップが適用済みの場合も `applied` は `true` になります。
+
+Apply だけでは描画は変わりません。反映するには、成功応答を受け取った後で `operate_play_back_control_tool_bar` に `{"button":"jump"}` を渡します。
+GUI の Apply と同様に、データ要求の処理中でも受け付けます。
+
+| エラーコード | 条件 |
+|---|---|
+| `invalid_arguments` | 引数の不足・型違い、使えない文字を含む式や 500 文字を超える式、伝達関数の数以上の `Index`、式の誤り、または `sqrt(x-0.5)` のように値を計算できない点がある式 |
+| `not_connected` | PBVR サーバに接続していない |
+| `transfer_function_unavailable` | 初回導通の前で、サーバから伝達関数を受信していない |
+| `permission_denied` | Transfer Function Editor を操作できない |
+
+エラー時は伝達関数の設定を変更しません。PBVR のエラーコードとメッセージは MCP ツールエラーとして返ります。
+値を計算できない点がある式は、GUI の Expression タブでも入力欄が赤くなり、Opacity Map Palette に反映されません。
 
 ## `OperatePlayBackControlToolBar`
 
