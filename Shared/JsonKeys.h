@@ -57,6 +57,8 @@ inline constexpr std::string_view Dz                        = "Dz";
 // ObjectEditor
 inline constexpr std::string_view Objects                   = "Objects";
 inline constexpr std::string_view UUID                      = "UUID"; // FIXME:リモートファイルダイアログと重複している。
+inline constexpr std::string_view Deleted                   = "Deleted";
+inline constexpr std::string_view FocusUUID                 = "FocusUUID";
 inline constexpr std::string_view TmpIsDisplay              = "TmpIsDisplay";
 inline constexpr std::string_view IsDisplay                 = "IsDisplay";
 inline constexpr std::string_view TmpIsKeepInitial          = "TmpIsKeepInitial";
@@ -248,6 +250,7 @@ inline constexpr std::string_view McpSetRepetitionLevel         = "SetRepetition
 inline constexpr std::string_view McpOperatePlayBackControlToolBar = "OperatePlayBackControlToolBar";
 inline constexpr std::string_view McpOperateTimeStepControlToolBar = "OperateTimeStepControlToolBar";
 inline constexpr std::string_view McpLoadObject                  = "LoadObject";
+inline constexpr std::string_view McpDeleteObject                = "DeleteObject";
 inline constexpr std::string_view McpSetDisplay                  = "SetDisplay";
 inline constexpr std::string_view McpSetKeepInitial              = "SetKeepInitial";
 inline constexpr std::string_view McpSetKeepFinal                = "SetKeepFinal";

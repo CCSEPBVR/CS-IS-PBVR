@@ -31,8 +31,8 @@ UTF-8（BOMなし）JSON Linesで、LFまでが1レコードです。CRLFもJSON
 |---|---|
 | version | 数値1（Pythonは整数1を送信、PBVRは数値として1との一致を確認） |
 | request_id | 空でない文字列。PythonはUUID v4。照合にはこのIDだけを使う |
-| Command | 文字列。`GetState`、`GetScreenshot`、`ListColorMapPresets`、`SetColorMapPreset`、`SetOpacityMapExpression`、`SetTransferFunctionRange`、`SetRepetitionLevel`、`OperatePlayBackControlToolBar`、`OperateTimeStepControlToolBar`、`LoadObject`、`SetDisplay`、`SetKeepInitial`、`SetKeepFinal`、`SetFocus`、`SetObjectColor`、`SetObjectOpacity`、`SetParticleLimit`、`SetObjectCoordinate`、`SetObjectExport`、`Connect`、`Initialize`、`Disconnect` のいずれか |
-| Arguments | `GetState`では省略可。`GetScreenshot`、`ListColorMapPresets`、`Disconnect`では省略するか空のオブジェクトを指定。`SetRepetitionLevel`ではリピートレベルを含むオブジェクト（例 `{"RepetitionLevel":8}`）。`OperatePlayBackControlToolBar`では `Button`、`OperateTimeStepControlToolBar`では `Parameter` と `Value`、`LoadObject`では `File`、`SetDisplay`では `UUID` と `IsDisplay`、`SetKeepInitial`では `UUID` と `IsKeepInitial`、`SetKeepFinal`では `UUID` と `IsKeepFinal`、`SetFocus`では `UUID` と `IsFocus`、`SetObjectColor`では `UUID` と `PolygonColor`、`SetObjectOpacity`では `UUID` と `PolygonOpacity`、`SetColorMapPreset`では `Index` と `ColorMapPreset`、`SetOpacityMapExpression`では `Index` と `Expression`、`SetTransferFunctionRange`では `Index` と `ColorRangeMode` または `OpacityRangeMode`、`SetParticleLimit`では `ParticleLimit` が必須。`SetObjectCoordinate` では文字列の `CoordinateX`、`CoordinateY`、`CoordinateZ` が必須。`SetObjectExport` では真偽値の `IsExport` が必須で、ON のときは文字列の `ExportDirectory` も必須。`Connect`と`Initialize`では省略可。指定方法は下記を参照 |
+| Command | 文字列。`GetState`、`GetScreenshot`、`ListColorMapPresets`、`SetColorMapPreset`、`SetOpacityMapExpression`、`SetTransferFunctionRange`、`SetRepetitionLevel`、`OperatePlayBackControlToolBar`、`OperateTimeStepControlToolBar`、`LoadObject`、`DeleteObject`、`SetDisplay`、`SetKeepInitial`、`SetKeepFinal`、`SetFocus`、`SetObjectColor`、`SetObjectOpacity`、`SetParticleLimit`、`SetObjectCoordinate`、`SetObjectExport`、`Connect`、`Initialize`、`Disconnect` のいずれか |
+| Arguments | `GetState`では省略可。`GetScreenshot`、`ListColorMapPresets`、`Disconnect`では省略するか空のオブジェクトを指定。`SetRepetitionLevel`ではリピートレベルを含むオブジェクト（例 `{"RepetitionLevel":8}`）。`OperatePlayBackControlToolBar`では `Button`、`OperateTimeStepControlToolBar`では `Parameter` と `Value`、`LoadObject`では `File`、`DeleteObject` では `UUID`、`SetDisplay`では `UUID` と `IsDisplay`、`SetKeepInitial`では `UUID` と `IsKeepInitial`、`SetKeepFinal`では `UUID` と `IsKeepFinal`、`SetFocus`では `UUID` と `IsFocus`、`SetObjectColor`では `UUID` と `PolygonColor`、`SetObjectOpacity`では `UUID` と `PolygonOpacity`、`SetColorMapPreset`では `Index` と `ColorMapPreset`、`SetOpacityMapExpression`では `Index` と `Expression`、`SetTransferFunctionRange`では `Index` と `ColorRangeMode` または `OpacityRangeMode`、`SetParticleLimit`では `ParticleLimit` が必須。`SetObjectCoordinate` では文字列の `CoordinateX`、`CoordinateY`、`CoordinateZ` が必須。`SetObjectExport` では真偽値の `IsExport` が必須で、ON のときは文字列の `ExportDirectory` も必須。`Connect`と`Initialize`では省略可。指定方法は下記を参照 |
 | session_id | PBVRのMCPWorker生成ごとに一意なUUID文字列（通常PBVR起動1回に1つ） |
 | ok | boolean |
 | result / error | 成功時result object、失敗時error objectのいずれか |
@@ -284,6 +284,24 @@ ObjectEditor に時系列を登録し、登録済みの場合は既存の行を�
 | `object_apply_failed` | サーバ向けメッセージを送信キューに追加できず、編集が未適用のまま残った。追加した行は再試行で再利用する |
 
 可視化するには、成功応答を受け取った後で `operate_play_back_control_tool_bar` に `{"button":"jump"}` を渡します。
+
+## `DeleteObject`
+
+MCP ツール `delete_object` は、`get_state` の `result.objects[].uuid` から取得した `uuid` を `Arguments.UUID` に変換します。GUI スレッドで対象を ObjectEditor と描画シーンから削除します。対象が唯一の適用済み Focus であれば残った先頭行へ移します。適用済み Focus の全行を含む表示座標範囲を使い、該当行がなければ直前の範囲を保持します。
+
+サーバ管理の対象では、WebSocket の `ObjectDelete` に `RequestId` と `UUID` を指定します。共有オブジェクトに Focus を移す場合は `FocusUUID` も指定し、サーバは移行先を検証した上で削除と Focus 更新を行います。成功応答の `RequestId`、`UUID`、`Status: true`、`Deleted: true` を照合します。サーバは削除通知を購読クライアントに配信します。要求元は ObjectEditor に対象行が残っていないことと削除後の表示状態を確定し、`result.UUID` と `result.Deleted: true` を返します。MCP の公開応答は `{"uuid":"<対象のUUID>","deleted":true}` です。
+
+| エラーコード | 条件 |
+|---|---|
+| `invalid_arguments` | 引数の個数・型が不正、UUID が空、またはヌル文字を含む |
+| `permission_denied` | ObjectEditor の Delete が無効 |
+| `object_not_found` | 指定 UUID の行が存在しない |
+| `object_delete_busy` | 先行するサーバ削除応答を待機中 |
+| `server_disconnected` | 削除に必要なサーバ接続がない、または応答待ちの間に切断された |
+| `object_delete_send_failed` | 削除要求または共有 Focus 更新を送信キューに追加できなかった |
+| `remote_object_delete_failed` | サーバが削除成功を返さなかった |
+| `object_delete_timeout` | サーバの削除応答を期限までに確認できなかった |
+| `object_delete_failed` | 応答の UUID が一致しない、または ObjectEditor で削除を確認できなかった |
 
 ## `SetDisplay`
 

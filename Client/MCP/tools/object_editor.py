@@ -13,6 +13,13 @@ class LoadObjectResult(BaseModel):
     registered: bool = Field(strict=True, description="指定したファイルの時系列が ObjectEditor に登録されているか")
 
 
+class DeleteObjectResult(BaseModel):
+    """ObjectEditor から削除したことを確認した対象と結果。"""
+
+    uuid: str = Field(strict=True, description="削除を確認した ObjectEditor オブジェクトの UUID")
+    deleted: bool = Field(strict=True, description="ObjectEditor からの削除を確認した場合は true")
+
+
 class SetDisplayResult(BaseModel):
     applied: bool = Field(strict=True, description="ObjectEditor の対象行に指定した表示状態が反映されているか")
 
@@ -93,6 +100,29 @@ def register_tools(mcp: FastMCP, transport: FileTransport) -> None:
             error = response["error"]
             raise RuntimeError(f"{error['code']}: {error['message']}")
         return LoadObjectResult(registered=response["result"].get("ObjectRegistered"))
+
+    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=True))
+    async def delete_object(
+        uuid: Annotated[str, Field(strict=True, min_length=1, description="get_state の result.objects[].uuid にある削除対象の UUID")],
+    ) -> DeleteObjectResult:
+        """
+        処理内容：指定した UUID のオブジェクトを ObjectEditor と描画シーンから削除する。
+        サーバ管理の対象はサーバ上の登録も削除し、他の接続クライアントに反映する。
+        LLM向け説明：唯一のフォーカス対象を削除した場合、残っている先頭のオブジェクトにフォーカスが移る。
+        表示座標範囲は残っているフォーカス対象の座標範囲を基準に更新する。
+        フォーカス対象が残らない場合は直前の表示座標範囲を保持する。
+        完了条件(同期)：要求に対応する成功応答を受け取り、ObjectEditor からの削除を確認した UUID と deleted を返す。
+        R/W(副作用)：W
+        """
+        response = await transport.request("DeleteObject", arguments={"UUID": uuid})
+        if not response["ok"]:
+            error = response["error"]
+            raise RuntimeError(f"{error['code']}: {error['message']}")
+
+        result = response["result"]
+        if result.get("UUID") != uuid or result.get("Deleted") is not True:
+            raise RuntimeError("object_delete_failed: PBVR did not confirm deletion of the requested object.")
+        return DeleteObjectResult(uuid=uuid, deleted=True)
 
     @mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, idempotentHint=True))
     async def set_display(

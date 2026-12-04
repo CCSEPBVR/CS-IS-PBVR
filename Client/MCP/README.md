@@ -9,6 +9,7 @@ PBVRは利用者が手動起動します。通信フォルダーごとにPBVR・
 `operate_play_back_control_tool_bar` は指定された GUI ボタンを押し、切り替え後の `checked` または適用済みの `time_step` を返します。
 `operate_time_step_control_tool_bar` は `parameter`（`min`、`max`、`step_interval`）と整数の `value` を受け取り、GUI の設定値が変わったかどうかを `changed` で返します。
 `load_object` は `file_path` に指定したオブジェクトを ObjectEditor に登録します。Local と LocalClientAndServer ではクライアント上、リモート CS とリモート IS ではサーバ上の絶対パスを指定します。登録を確認し、全行の未適用変更を適用した後に `registered` を返します。可視化するときは、続けて `operate_play_back_control_tool_bar` に `{"button":"jump"}` を渡します。
+`delete_object` は `get_state` の `result.objects[].uuid` を `uuid` に指定し、対象を ObjectEditor と描画シーンから削除します。サーバ管理の対象はサーバからも削除され、他の接続クライアントに反映されます。削除後の Focus と表示座標範囲を更新した後に `{"uuid":"<対象のUUID>","deleted":true}` を返します。最後の1件を削除すると直前の表示座標範囲を保持します。
 `set_display` は `get_state` の `result.objects[].uuid` を `object_uuid` に指定して、対象行の表示を `display` の真偽値で切り替えます。ObjectEditor への反映結果は `applied` に入ります。
 `set_keep_initial` は同じ `object_uuid` を指定して、対象行の Keep Initial を `keep_initial` の真偽値で切り替えます。成功時は、設定を確認した `object_uuid` と `keep_initial`、最小タイムステップより前での表示動作を示す `show_before_minimum` を返します。ON にした対象の最小タイムステップのデータが未読み込みの場合は、現在のタイムステップで `operate_play_back_control_tool_bar` に `{"button":"jump"}` を渡して読み込みます。
 
@@ -220,7 +221,7 @@ PBVR Clientは起動時に不足している通信ファイルを作成し、既
    args = ["/Users/your-user/path/to/CS-IS-PBVR/Client/MCP/server.py"]
    cwd = "/Users/your-user/path/to/CS-IS-PBVR/Client/MCP"
    tool_timeout_sec = 180
-   enabled_tools = ["get_state", "get_screenshot", "list_color_map_presets", "set_color_map_preset", "set_opacity_map_expression", "set_transfer_function_range", "set_repetition_level", "operate_play_back_control_tool_bar", "operate_time_step_control_tool_bar", "load_object", "set_display", "set_keep_initial", "set_keep_final", "set_focus", "set_object_color", "set_object_opacity", "set_particle_limit", "set_object_coordinate", "set_object_export", "connect", "initialize", "disconnect"]
+   enabled_tools = ["get_state", "get_screenshot", "list_color_map_presets", "set_color_map_preset", "set_opacity_map_expression", "set_transfer_function_range", "set_repetition_level", "operate_play_back_control_tool_bar", "operate_time_step_control_tool_bar", "load_object", "delete_object", "set_display", "set_keep_initial", "set_keep_final", "set_focus", "set_object_color", "set_object_opacity", "set_particle_limit", "set_object_coordinate", "set_object_export", "connect", "initialize", "disconnect"]
 
    [mcp_servers.pbvr.env]
    PBVR_CTRL_DIR = "/Users/your-user/path/to/CS-IS-PBVR/Client/MCP/ctrl"
@@ -358,7 +359,7 @@ Windowsが開いているファイルの削除・置換を拒否する場合、�
 
 1. 両プロセスに同じ既存の絶対通信パスを設定し、PBVR→接続元アプリの順で起動する。
    macOSではMCP受付がWindows専用エラーにならないこと、日本語・空白を含むパスでも接続できることを確認する。
-2. 公開ツールに`get_state`、`get_screenshot`、`list_color_map_presets`、`set_color_map_preset`、`set_opacity_map_expression`、`set_transfer_function_range`、`set_repetition_level`、`operate_play_back_control_tool_bar`、`operate_time_step_control_tool_bar`、`load_object`、`set_display`、`set_keep_initial`、`set_keep_final`、`set_focus`、`set_object_color`、`set_object_opacity`、`set_particle_limit`、`set_object_coordinate`、`set_object_export`、`connect`、`initialize`、`disconnect`が表示されることを確認し、`get_state`を呼び出す。
+2. 公開ツールに`get_state`、`get_screenshot`、`list_color_map_presets`、`set_color_map_preset`、`set_opacity_map_expression`、`set_transfer_function_range`、`set_repetition_level`、`operate_play_back_control_tool_bar`、`operate_time_step_control_tool_bar`、`load_object`、`delete_object`、`set_display`、`set_keep_initial`、`set_keep_final`、`set_focus`、`set_object_color`、`set_object_opacity`、`set_particle_limit`、`set_object_coordinate`、`set_object_export`、`connect`、`initialize`、`disconnect`が表示されることを確認し、`get_state`を呼び出す。
    `ok:true`、空データでは`objects:[]`・`current_time_step:null`・`total_particles:0`を確認する。
    空データの状態で `operate_time_step_control_tool_bar` に `{"parameter":"min","value":0}` を渡し、`time_step_range_unavailable` が返り、Min 欄が変わらないことを確認する。
    データ登録後もGUIの適用済み状態と応答を照合し、取得が設定変更やデータ要求を起こさないことを確認する。
@@ -405,6 +406,7 @@ Windowsが開いているファイルの削除・置換を拒否する場合、�
    command.txtは次の監視時、structured.logは次の応答書き込み時に異常を検出し、受付を停止することを確認する。
    structured.logへの別ライターの追記、起動時の未完末尾、書き込み権限・同期エラーも確認する。
    OSが操作を拒否した場合は、変更が成功したケースとは区別する。各ケース後は両プロセスを停止して復旧する。
+7. 削除の確認専用に座標範囲が異なる2件を登録し、一方だけを Focus にする。その UUID を `delete_object` に渡し、成功応答、一覧とシーンからの削除、残った先頭行への Focus の移行、表示座標の更新を確認する。最後の1件の削除では直前の表示座標範囲が維持され、同じ UUID を再指定すると `object_not_found` になることを確認する。サーバ管理の対象は、別の接続クライアントの一覧からも消えることを確認する。
 
 macOSもWindowsと同様にファイルID・消費済み部分のハッシュで履歴を検証します。
 macOSではデバイス番号とinodeで同一性を判定し、書き込み後に`fsync`します。

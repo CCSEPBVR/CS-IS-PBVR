@@ -179,6 +179,7 @@ private:
     MCPCommandResult handleMCPSetTransferFunctionRange( const QString&, const QJsonObject& arguments );
     MCPCommandResult handleMCPSetRepetitionLevel( const QString&, const QJsonObject& arguments );
     MCPCommandResult handleMCPLoadObject( const QString& requestId, const QJsonObject& arguments );
+    MCPCommandResult handleMCPDeleteObject( const QString& requestId, const QJsonObject& arguments );
     MCPCommandResult handleMCPSetDisplay( const QString&, const QJsonObject& arguments );
     MCPCommandResult handleMCPSetKeepInitial( const QString&, const QJsonObject& arguments );
     MCPCommandResult handleMCPSetKeepFinal( const QString&, const QJsonObject& arguments );

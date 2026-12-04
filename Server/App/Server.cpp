@@ -3262,12 +3262,31 @@ void Server::selectedFile(uWS::WebSocket<false, true, PerSocket>* ws, const nloh
     }
 }
 
+// UUID の登録を削除して購読中の PBVR クライアントに通知し、要求 ID がある場合は要求元の PBVR クライアントへ結果を返す。
 void Server::receiveObjectDelete(uWS::WebSocket<false, true, PerSocket>* ws, const nlohmann::json& received)
 {
     // std::cout << "[Server] object delete" << std::endl;
-    if (!received.contains(Protocol::Key::UUID) || !received[Protocol::Key::UUID].is_string()) return;
+    const auto requestId = received.find(Protocol::Key::RequestId);
+    const bool correlated = requestId != received.end();
+    if (correlated && (!requestId->is_string() || requestId->get_ref<const std::string&>().empty())) return;
 
-    const std::string uuid = received[Protocol::Key::UUID].get<std::string>();
+    const auto target = received.find(Protocol::Key::UUID);
+    const std::string uuid = target != received.end() && target->is_string() ? target->get<std::string>() : std::string{};
+    const auto sendError = [&](const char* message)
+    {
+        if (!correlated) return;
+        const nlohmann::json response{
+            {Protocol::Key::Event, Protocol::Events::ObjectDelete},
+            {Protocol::Key::RequestId, *requestId},
+            {Protocol::Key::UUID, uuid},
+            {Protocol::Key::Status, false},
+            {Protocol::Key::Message, message}
+        };
+        ws->send(response.dump(), uWS::OpCode::TEXT);
+    };
+    if (uuid.empty()) return sendError("Specify an ObjectEditor UUID.");
+    if (correlated && !ws->getUserData()->state->isOperator)
+        return sendError("ObjectEditor controls are disabled for this client.");
 
     // --- authoritative delete ---
     auto it = std::find_if(m_objects->begin(), m_objects->end(),
@@ -3276,7 +3295,22 @@ void Server::receiveObjectDelete(uWS::WebSocket<false, true, PerSocket>* ws, con
         return info.uuid == uuid;
     });
 
-    if (it == m_objects->end()) return;
+    if (it == m_objects->end()) return sendError("No server object has the specified UUID.");
+
+    auto focus = m_objects->end();
+    const auto focusUuid = received.find(Protocol::Key::FocusUUID);
+    if (correlated && focusUuid != received.end())
+    {
+        if (!focusUuid->is_string() || focusUuid->get_ref<const std::string&>().empty())
+            return sendError("Specify a nonempty replacement Focus UUID.");
+        focus = std::find_if(m_objects->begin(), m_objects->end(),
+            [&](const ObjectInfoExtractor::ObjectInfo& info)
+        {
+            return info.uuid == focusUuid->get_ref<const std::string&>();
+        });
+        if (focus == m_objects->end() || focus == it)
+            return sendError("The replacement Focus object is no longer available.");
+    }
 
     if ( it->format == ObjectInfoExtractor::Format::ClientServerPointObject && it->uuid == m_pot_dataset_id )
     {
@@ -3288,14 +3322,31 @@ void Server::receiveObjectDelete(uWS::WebSocket<false, true, PerSocket>* ws, con
         sendPOTMessage(potSnapshot());
     }
     
-    ServerObjectUtils::DestroyObject( *it );
-    m_objects->erase(it);
-
     nlohmann::json msg;
     msg[Protocol::Key::Event] = Protocol::Events::ObjectDelete;
     msg[Protocol::Key::UUID] = uuid;
+    if (focus != m_objects->end())
+    {
+        focus->isFocus = true;
+        focus->tmpIsFocus = true;
+        msg[Protocol::Key::FocusUUID] = focus->uuid;
+    }
+    ServerObjectUtils::DestroyObject( *it );
+    m_objects->erase(it);
 
-    ws->publish(k_text_topic, msg.dump(), uWS::OpCode::TEXT);
+    if (!correlated)
+    {
+        ws->publish(k_text_topic, msg.dump(), uWS::OpCode::TEXT);
+        return;
+    }
+
+    msg[Protocol::Key::Deleted] = true;
+    auto response = msg;
+    response[Protocol::Key::RequestId] = *requestId;
+    response[Protocol::Key::Status] = true;
+    ws->send(response.dump(), uWS::OpCode::TEXT);
+    // 要求元でも応答が期限切れだった場合に削除通知を反映できるようにする。
+    m_u_web_sockets.publish(k_text_topic, msg.dump(), uWS::OpCode::TEXT);
 }
 
 void Server::assignOperator(int oldOperatorID, int newOperatorID)

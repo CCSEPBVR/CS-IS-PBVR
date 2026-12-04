@@ -177,6 +177,11 @@ ObjectEditor::ObjectEditor( kvs::qt::jaea::Screen* screen, WebSocketPair* websoc
     connect( &m_mcp_object_load_timer, &QTimer::timeout, this, [this]() {
         finishMCPObjectLoad( "object_load_timeout", "Timed out waiting for the server to register the object." );
     } );
+    m_mcp_object_delete_timer.setSingleShot( true );
+    m_mcp_object_delete_timer.setInterval( 110000 );
+    connect( &m_mcp_object_delete_timer, &QTimer::timeout, this, [this]() {
+        finishMCPObjectDelete( { {}, "object_delete_timeout", "Timed out waiting for the server to confirm the object deletion." } );
+    } );
     m_mcp_object_color_timer.setSingleShot( true );
     m_mcp_object_color_timer.setInterval( 110000 );
     connect( &m_mcp_object_color_timer, &QTimer::timeout, this, [this]() {
@@ -290,6 +295,7 @@ ObjectEditor::~ObjectEditor()
 void ObjectEditor::reset()
 {
     finishMCPObjectLoad( "server_disconnected", "The server disconnected during object registration." );
+    finishMCPObjectDelete( { {}, "server_disconnected", "The server disconnected during object deletion." } );
     finishMCPObjectColor( { {}, "server_disconnected", "The server disconnected during the object color update." } );
     finishMCPObjectOpacity( { {}, "server_disconnected", "The server disconnected during the object opacity update." } );
     finishMCPParticleLimit( { {}, "server_disconnected", "The server disconnected during the particle limit update." } );
@@ -1188,85 +1194,35 @@ void ObjectEditor::onReceiveSelectedFile( const QJsonObject& payload )
     if( completesMcpLoad ) applyMcpLoad();
 }
 
+// サーバからの削除通知を反映し、要求元への応答は要求 ID と UUID を照合する。
 void ObjectEditor::onReceiveObjectDelete( const QJsonObject& payload )
 {
-    if( !payload.contains( QString::fromUtf8( Protocol::Key::UUID ) ) ) return;
+    const auto uuid = payload.value( QString::fromUtf8( Protocol::Key::UUID ) ).toString();
+    const auto requestId = payload.value( QString::fromUtf8( Protocol::Key::RequestId ) ).toString();
+    const auto sharedFocusUuid = payload.value( QString::fromUtf8( Protocol::Key::FocusUUID ) ).toString();
+    const auto deleted = payload.value( QString::fromUtf8( Protocol::Key::Deleted ) );
 
-    const QString uuid = payload[QString::fromUtf8( Protocol::Key::UUID )].toString().toUtf8();
-    if( m_mcp_object_coordinate_patch.value( QString::fromUtf8( Protocol::Key::UUID ) ) == QJsonValue( uuid ) )
-        finishMCPObjectCoordinate( { {}, "server_point_object_not_found", "The Server Point Object was removed." } );
-    m_server_polygon_colors_to_confirm.remove( uuid );
-    m_server_polygon_opacities_to_confirm.remove( uuid );
-
-    bool deletedWasFocus = false;
-
-    for( int row = 0; row < m_model->rowCount(); ++row )
+    if( !requestId.isEmpty() )
     {
-        QStandardItem* item = m_model->item( row, 0 );
-        if( !item ) continue;
-
-        QVariant var = item->data( Qt::UserRole );
-        if( !var.canConvert<ObjectInfoExtractor::ObjectInfo>() ) continue;
-
-        auto info = var.value<ObjectInfoExtractor::ObjectInfo>();
-        if( QString::fromUtf8( info.uuid ) != uuid ) continue;
-
-        deletedWasFocus = info.tmpIsFocus;
-
-        if( info.objectID.first != -1 ) m_screen->scene()->removeObject( info.objectID.first );
-
-        m_model->removeRow( row );
-        break;
-    }
-
-    if( deletedWasFocus )
-    {
-        bool otherFocusedFound = false;
-        for( int row = 0; row < m_model->rowCount(); ++row )
+        if( requestId != m_mcp_object_delete_request_id ) return;
+        if( uuid != m_mcp_object_delete_uuid )
         {
-            QStandardItem* item = m_model->item( row, 0 );
-            if( !item ) continue;
-
-            QVariant var = item->data( Qt::UserRole );
-            if( !var.canConvert<ObjectInfoExtractor::ObjectInfo>() ) continue;
-
-            auto info = var.value<ObjectInfoExtractor::ObjectInfo>();
-            if( info.tmpIsFocus ) { otherFocusedFound = true; break; }
+            finishMCPObjectDelete( { {}, "object_delete_failed", "The server response did not match the requested UUID." } );
+            return;
         }
-
-        if( !otherFocusedFound && m_model->rowCount() > 0 )
+        if( !payload.value( QString::fromUtf8( Protocol::Key::Status ) ).toBool() || !deleted.toBool() )
         {
-            QStandardItem* item = m_model->item( 0, 0 );
-            if( item )
-            {
-                QVariant var = item->data( Qt::UserRole );
-                if( var.canConvert<ObjectInfoExtractor::ObjectInfo>() )
-                {
-                    auto info = var.value<ObjectInfoExtractor::ObjectInfo>();
-                    info.tmpIsFocus = true;
-                    item->setData( QVariant::fromValue( info ), Qt::UserRole );
-                }
-            }
+            const auto message = payload.value( QString::fromUtf8( Protocol::Key::Message ) ).toString();
+            finishMCPObjectDelete( { {}, "remote_object_delete_failed",
+                message.isEmpty() ? QString( "The server did not confirm the object deletion." ) : message } );
+            return;
         }
     }
 
-    calculateTotalMinMaxTimeStep();
-
-    if( m_model->rowCount() == 0 )
-    {
-        setWidgetsVisible( m_group_common_object_widgets             , false );
-        setWidgetsVisible( m_group_common_server_point_object_widgets, false );
-        setWidgetsVisible( m_group_client_server_point_object_widgets, false );
-        setWidgetsVisible( m_group_nontexture_polygon_object_widgets , false );
-    }
-
-    m_screen->update();
-
-    QModelIndex currentIndex = ui->treeView->currentIndex();
-    if( currentIndex.isValid() )
-    {
-        updateUI( currentIndex );
-    }
+    if( uuid.isEmpty() ) return;
+    const int row = findObjectRow( uuid );
+    if( row >= 0 ) removeObjectRow( row, deleted.toBool(), sharedFocusUuid );
+    if( !requestId.isEmpty() ) finishMCPObjectDelete( confirmMCPObjectDelete( uuid ) );
 }
 
 void ObjectEditor::onUpdateObjectLatestTimeStep( const QJsonObject& payload )
@@ -2359,76 +2315,107 @@ void ObjectEditor::onDelete()
     const QModelIndexList selectedIndexes = ui->treeView->selectionModel()->selectedIndexes();
     if( selectedIndexes.isEmpty() ) return;
 
-    QModelIndex index = selectedIndexes.first();
-    index = index.sibling( index.row(), 0 );
+    const int row = selectedIndexes.first().row();
+    const auto* item = m_model->item( row, 0 );
+    if( !item ) return;
+    const auto value = item->data( Qt::UserRole );
+    if( !value.canConvert<ObjectInfoExtractor::ObjectInfo>() ) return;
+    const auto info = value.value<ObjectInfoExtractor::ObjectInfo>();
+    const auto uuid = QString::fromUtf8( info.uuid );
+    if( uuid == m_mcp_object_delete_uuid && !m_mcp_object_delete_request_id.isEmpty() ) return;
+    if( !removeObjectRow( row, false ) ) return;
 
-    const QVariant var = index.data( Qt::UserRole );
-    if ( !var.canConvert<ObjectInfoExtractor::ObjectInfo>() ) return;
+    const bool is_remote_mode =
+        ( *m_viz_mode == Viz::Mode::LocalClientAndServer  ||
+         *m_viz_mode == Viz::Mode::RemoteClientAndServer ||
+         *m_viz_mode == Viz::Mode::RemoteInSitu );
+    if( is_remote_mode ) sendObjectDelete( uuid );
+}
 
-    const ObjectInfoExtractor::ObjectInfo info = var.value<ObjectInfoExtractor::ObjectInfo>();
-
-    // NOTE:フォーカス再割当が必要か判定(削除対象がフォーカスで、他にフォーカスが無い場合)
-    bool requireFocusOnOther = false;
-    if( info.tmpIsFocus )
+// UUID に対応するモデルの行番号を返す。対象がなければ -1 を返す。
+int ObjectEditor::findObjectRow( const QString& uuid ) const
+{
+    for( int row = 0; row < m_model->rowCount(); ++row )
     {
-        bool otherFocusedFound = false;
-
-        for( int row = 0; row < m_model->rowCount(); ++row )
-        {
-            if( row == index.row() ) continue;
-
-            QStandardItem* nameItem = m_model->item( row, 0 );
-            if ( !nameItem ) continue;
-
-            const QVariant otherVar = nameItem->data( Qt::UserRole );
-            if( !otherVar.canConvert<ObjectInfoExtractor::ObjectInfo>() ) continue;
-
-            const auto otherInfo = otherVar.value<ObjectInfoExtractor::ObjectInfo>();
-            if( otherInfo.tmpIsFocus )
-            {
-                otherFocusedFound = true;
-                break;
-            }
-        }
-
-        requireFocusOnOther = !otherFocusedFound;
+        const auto* item = m_model->item( row, 0 );
+        if( !item ) continue;
+        const auto value = item->data( Qt::UserRole );
+        if( value.canConvert<ObjectInfoExtractor::ObjectInfo>() &&
+            QString::fromUtf8( value.value<ObjectInfoExtractor::ObjectInfo>().uuid ) == uuid ) return row;
     }
+    return -1;
+}
+
+// 削除対象が唯一のフォーカス対象なら、残る先頭の有効な行を返す。
+QStandardItem* ObjectEditor::replacementFocusItem( const int removedRow, const bool applied ) const
+{
+    const auto removed = m_model->item( removedRow, 0 )->data( Qt::UserRole ).value<ObjectInfoExtractor::ObjectInfo>();
+    // NOTE:フォーカス再割当が必要か判定(削除対象がフォーカスで、他にフォーカスが無い場合)
+    if( !( applied ? removed.isFocus : removed.tmpIsFocus ) ) return nullptr;
+
+    QStandardItem* first = nullptr;
+    for( int row = 0; row < m_model->rowCount(); ++row )
+    {
+        if( row == removedRow ) continue;
+        auto* item = m_model->item( row, 0 );
+        if( !item ) continue;
+        const auto value = item->data( Qt::UserRole );
+        if( !value.canConvert<ObjectInfoExtractor::ObjectInfo>() ) continue;
+        const auto info = value.value<ObjectInfoExtractor::ObjectInfo>();
+        if( applied ? info.isFocus : info.tmpIsFocus ) return nullptr;
+        if( !first ) first = item;
+    }
+    return first;
+}
+
+// モデルとシーンから行を削除する。MCP ではフォーカスと表示座標も確定する。
+bool ObjectEditor::removeObjectRow( const int row, const bool applyFocus, const QString& sharedFocusUuid )
+{
+    auto* item = m_model->item( row, 0 );
+    if( !item ) return false;
+    const auto value = item->data( Qt::UserRole );
+    if( !value.canConvert<ObjectInfoExtractor::ObjectInfo>() ) return false;
+    const auto info = value.value<ObjectInfoExtractor::ObjectInfo>();
+    const auto uuid = QString::fromUtf8( info.uuid );
+
+    const int sharedFocusRow = sharedFocusUuid.isEmpty() ? -1 : findObjectRow( sharedFocusUuid );
+    auto* replacement = sharedFocusRow >= 0 && sharedFocusRow != row
+        ? m_model->item( sharedFocusRow, 0 )
+        : replacementFocusItem( row, applyFocus );
 
     // NOTE: フォーカスを他オブジェクトへ移す（必要な場合のみ、先頭の1つに付与）
-    if( requireFocusOnOther )
+    if( replacement )
     {
-        for( int row = 0; row < m_model->rowCount(); ++row )
-        {
-            if( row == index.row() ){ continue; }
-
-            QStandardItem* item = m_model->item( row, 0 );
-            if( !item ) continue;
-
-            const QVariant v = item->data( Qt::UserRole );
-            if( !v.canConvert<ObjectInfoExtractor::ObjectInfo>() ) continue;
-
-            auto otherInfo = v.value<ObjectInfoExtractor::ObjectInfo>();
-            otherInfo.tmpIsFocus = true;
-            item->setData( QVariant::fromValue( otherInfo ), Qt::UserRole );
-            break; // NOTE:1つだけフォーカス
-        }
+        auto replacementInfo = replacement->data( Qt::UserRole ).value<ObjectInfoExtractor::ObjectInfo>();
+        replacementInfo.tmpIsFocus = true;
+        if( applyFocus ) replacementInfo.isFocus = true;
+        replacement->setData( QVariant::fromValue( replacementInfo ), Qt::UserRole );
     }
 
     // NOTE:シーンから削除
     if( info.objectID.first != -1 )
     {
         m_screen->scene()->removeObject( info.objectID.first );
+        m_registered_time_steps.remove( info.objectID.first );
     }
 
     // NOTE:Modelから削除
-    m_server_polygon_colors_to_confirm.remove( QString::fromUtf8( info.uuid ) );
-    m_server_polygon_opacities_to_confirm.remove( QString::fromUtf8( info.uuid ) );
-    m_model->removeRow( index.row() );
-    if( m_mcp_object_coordinate_patch.value( QString::fromUtf8( Protocol::Key::UUID ) ) == QJsonValue( QString::fromStdString( info.uuid ) ) )
+    m_server_polygon_colors_to_confirm.remove( uuid );
+    m_server_polygon_opacities_to_confirm.remove( uuid );
+    // 受信待ちのデータに削除前の UUID が含まれ得るため、残る行へ適用する前に応答を破棄する。
+    if( m_model->rowCount() > 1 && m_is_waiting_server_request && IsServerManagedObject( *m_viz_mode, info.format ) )
+        ++m_data_generation;
+    if( !m_model->removeRow( row ) ) return false;
+    if( m_mcp_object_color_uuid == uuid )
+        finishMCPObjectColor( { {}, "object_not_found", "The ObjectEditor object was removed." } );
+    if( m_mcp_object_opacity_uuid == uuid )
+        finishMCPObjectOpacity( { {}, "object_not_found", "The ObjectEditor object was removed." } );
+    if( m_mcp_particle_limit_uuid == uuid )
+        finishMCPParticleLimit( { {}, "server_point_object_not_found", "The Server Point Object was removed." } );
+    if( m_mcp_object_coordinate_patch.value( QString::fromUtf8( Protocol::Key::UUID ) ) == QJsonValue( uuid ) )
         finishMCPObjectCoordinate( { {}, "server_point_object_not_found", "The Server Point Object was removed." } );
 
     calculateTotalMinMaxTimeStep();
-    m_screen->update();
 
     // NOTE:全削除時のUI非表示
     if( m_model->rowCount() == 0 )
@@ -2439,18 +2426,111 @@ void ObjectEditor::onDelete()
         setWidgetsVisible( m_group_nontexture_polygon_object_widgets,  false );
     }
 
-    const bool is_remote_mode =
-        ( *m_viz_mode == Viz::Mode::LocalClientAndServer  ||
-         *m_viz_mode == Viz::Mode::RemoteClientAndServer ||
-         *m_viz_mode == Viz::Mode::RemoteInSitu );
-
-    if( is_remote_mode && m_web_sockets->isConnected() )
+    if( applyFocus )
     {
-        QJsonObject msg;
-        msg[QString::fromUtf8( Protocol::Key::Event )] = QString::fromUtf8( Protocol::Events::ObjectDelete );
-        msg[QString::fromUtf8( Protocol::Key::UUID )]  = QString::fromUtf8( info.uuid );
-        m_web_sockets->text()->sendTextMessage( QJsonDocument( msg ).toJson( QJsonDocument::Compact ) );
+        FocusBounds bounds;
+        for( int remaining = 0; remaining < m_model->rowCount(); ++remaining )
+        {
+            const auto* remainingItem = m_model->item( remaining, 0 );
+            if( !remainingItem ) continue;
+            const auto data = remainingItem->data( Qt::UserRole );
+            if( data.canConvert<ObjectInfoExtractor::ObjectInfo>() )
+                bounds.include( data.value<ObjectInfoExtractor::ObjectInfo>() );
+        }
+        if( bounds.hasFocusedObject )
+        {
+            m_result_min_object_coords = bounds.min;
+            m_result_max_object_coords = bounds.max;
+            refreshFocusCoords();
+        }
     }
+
+    m_screen->update();
+    const auto currentIndex = ui->treeView->currentIndex();
+    if( currentIndex.isValid() ) updateUI( currentIndex );
+    return true;
+}
+
+// 削除要求をサーバへ送る。MCP の要求には照合用 ID と、必要なら共有フォーカスの移行先を含める。
+bool ObjectEditor::sendObjectDelete( const QString& uuid, const QString& requestId, const QString& sharedFocusUuid )
+{
+    if( !m_web_sockets->isConnected() ) return false;
+
+    QJsonObject message{
+        { QString::fromUtf8( Protocol::Key::Event ), QString::fromUtf8( Protocol::Events::ObjectDelete ) },
+        { QString::fromUtf8( Protocol::Key::UUID ), uuid }
+    };
+    if( !requestId.isEmpty() ) message.insert( QString::fromUtf8( Protocol::Key::RequestId ), requestId );
+    if( !sharedFocusUuid.isEmpty() ) message.insert( QString::fromUtf8( Protocol::Key::FocusUUID ), sharedFocusUuid );
+    return m_web_sockets->text()->sendTextMessage( QJsonDocument( message ).toJson( QJsonDocument::Compact ) ) > 0;
+}
+
+// 操作権限と対象を確認し、ローカル削除またはサーバ応答待ちを開始する。
+ObjectEditor::ObjectUpdateResult ObjectEditor::deleteObjectFromMCP( const QString& requestId, const QString& uuid )
+{
+    Q_ASSERT( QThread::currentThread() == thread() );
+    if( !m_is_operator || !ui->deletePushButton->isEnabled() )
+        return { {}, "permission_denied", "ObjectEditor controls are disabled for this client." };
+    if( !m_mcp_object_delete_request_id.isEmpty() )
+        return { {}, "object_delete_busy", "Another object deletion is waiting for the server." };
+    const int row = findObjectRow( uuid );
+    if( row < 0 ) return { {}, "object_not_found", "No ObjectEditor object has the specified UUID." };
+
+    const auto info = m_model->item( row, 0 )->data( Qt::UserRole ).value<ObjectInfoExtractor::ObjectInfo>();
+    const auto* replacement = replacementFocusItem( row, true );
+    QString sharedFocusUuid;
+    if( replacement )
+    {
+        const auto replacementInfo = replacement->data( Qt::UserRole ).value<ObjectInfoExtractor::ObjectInfo>();
+        if( IsServerManagedObject( *m_viz_mode, replacementInfo.format ) )
+            sharedFocusUuid = QString::fromUtf8( replacementInfo.uuid );
+    }
+
+    if( IsServerManagedObject( *m_viz_mode, info.format ) )
+    {
+        if( !m_web_sockets->isConnected() )
+            return { {}, "server_disconnected", "Connect to the server before deleting this object." };
+        if( !sendObjectDelete( uuid, requestId, sharedFocusUuid ) )
+            return { {}, "object_delete_send_failed", "Could not send the object deletion request." };
+        m_mcp_object_delete_request_id = requestId;
+        m_mcp_object_delete_uuid = uuid;
+        m_mcp_object_delete_timer.start();
+        return { {}, {}, {}, true };
+    }
+
+    if( !sharedFocusUuid.isEmpty() )
+    {
+        const auto replacementInfo = replacement->data( Qt::UserRole ).value<ObjectInfoExtractor::ObjectInfo>();
+        const QJsonObject patch{
+            { QString::fromUtf8( Protocol::Key::UUID ), sharedFocusUuid },
+            { QString::fromUtf8( Protocol::Key::IsFocus ), true }
+        };
+        if( !sendObjectInfoChanges( QJsonArray{ patch }, replacementInfo.minObjectCoord, replacementInfo.maxObjectCoord ) )
+            return { {}, "object_delete_send_failed", "Could not send the replacement Focus setting." };
+    }
+
+    removeObjectRow( row, true, sharedFocusUuid );
+    return confirmMCPObjectDelete( uuid );
+}
+
+// 対象 UUID がモデルに残っていないことを確認し、MCP 用の削除結果を返す。
+ObjectEditor::ObjectUpdateResult ObjectEditor::confirmMCPObjectDelete( const QString& uuid ) const
+{
+    if( findObjectRow( uuid ) >= 0 )
+        return { {}, "object_delete_failed", "The object is still registered in ObjectEditor." };
+    return { { { QString::fromUtf8( Protocol::Key::UUID ), uuid },
+               { QString::fromUtf8( Protocol::Key::Deleted ), true } }, {}, {} };
+}
+
+// サーバ応答待ちを終了し、元の MCP 要求に削除結果を返す。
+void ObjectEditor::finishMCPObjectDelete( const ObjectUpdateResult& response )
+{
+    if( m_mcp_object_delete_request_id.isEmpty() ) return;
+    const auto requestId = m_mcp_object_delete_request_id;
+    m_mcp_object_delete_timer.stop();
+    m_mcp_object_delete_request_id.clear();
+    m_mcp_object_delete_uuid.clear();
+    emit mcpObjectDeleteFinished( requestId, response );
 }
 
 // 指定 UUID の表示設定だけを適用し、モデルとチェック状態の読み戻し結果を返す。

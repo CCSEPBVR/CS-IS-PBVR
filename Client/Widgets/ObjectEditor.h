@@ -76,6 +76,7 @@ public:
         QString message;
         bool pending = false;
     };
+    ObjectUpdateResult deleteObjectFromMCP( const QString& requestId, const QString& uuid );
     using ObjectColorResult = ObjectUpdateResult;
     ObjectColorResult setObjectColorFromMCP( const QString& requestId, const QString& uuid, const kvs::RGBColor& color );
     ObjectUpdateResult setObjectOpacityFromMCP( const QString& requestId, const QString& uuid, double opacity );
@@ -95,6 +96,7 @@ signals:
     void allDataRemoved();
     void dataRequestDiscarded(); // Finished without applying a current dataset.
     void mcpObjectLoadFinished( const QString& requestId, const QString& code, const QString& message );
+    void mcpObjectDeleteFinished( const QString& requestId, const ObjectUpdateResult& response );
     void mcpObjectColorFinished( const QString& requestId, const ObjectColorResult& response );
     void mcpObjectOpacityFinished( const QString& requestId, const ObjectUpdateResult& response );
     void mcpParticleLimitFinished( const QString& requestId, const ObjectUpdateResult& response );
@@ -155,6 +157,9 @@ private:
     QString m_mcp_object_load_request_id;
     QString m_mcp_object_load_uuid;
     QTimer m_mcp_object_load_timer;
+    QString m_mcp_object_delete_request_id;
+    QString m_mcp_object_delete_uuid;
+    QTimer m_mcp_object_delete_timer;
     QString m_mcp_object_color_request_id;
     QString m_mcp_object_color_uuid;
     kvs::RGBColor m_mcp_object_color;
@@ -190,6 +195,12 @@ private:
     ObjectLoadResult loadLocalObjectForMCP( const QString& filePath );
     bool sendSelectedFile( const QString& filePath, const QString& uuid, const QString& requestId = {} );
     void finishMCPObjectLoad( const QString& code = {}, const QString& message = {} );
+    int findObjectRow( const QString& uuid ) const;
+    QStandardItem* replacementFocusItem( int removedRow, bool applied ) const;
+    bool removeObjectRow( int row, bool applyFocus, const QString& sharedFocusUuid = {} );
+    bool sendObjectDelete( const QString& uuid, const QString& requestId = {}, const QString& sharedFocusUuid = {} );
+    ObjectUpdateResult confirmMCPObjectDelete( const QString& uuid ) const;
+    void finishMCPObjectDelete( const ObjectUpdateResult& response );
     ObjectColorResult updateMCPObjectColor( const QString& uuid, const kvs::RGBColor& color, const QString& remoteRequestId = {} );
     void onMCPObjectColorResponse( const QJsonObject& payload );
     void finishMCPObjectColor( const ObjectColorResult& response );

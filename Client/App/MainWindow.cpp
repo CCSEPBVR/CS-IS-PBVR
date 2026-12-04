@@ -266,6 +266,10 @@ void MainWindow::initializeMCP()
                  if( code.isEmpty() ) result.insert( QString::fromUtf8( Protocol::Key::McpObjectRegistered ), true );
                  emit mcpCommandCompleted( requestId, result, code, message, {} );
              } );
+    connect( m_object_editor, &ObjectEditor::mcpObjectDeleteFinished, this,
+             [this]( const QString& requestId, const ObjectEditor::ObjectUpdateResult& response ) {
+                 emit mcpCommandCompleted( requestId, response.result, response.code, response.message, {} );
+             } );
     connect( m_object_editor, &ObjectEditor::mcpObjectColorFinished, this,
              [this]( const QString& requestId, const ObjectEditor::ObjectColorResult& response ) {
                  emit mcpCommandCompleted( requestId, response.result, response.code, response.message, {} );
@@ -317,6 +321,7 @@ const QHash<QString, MainWindow::MCPCommandHandler>& MainWindow::mcpCommandHandl
         { QString::fromUtf8( Protocol::Events::McpDisconnect ), &MainWindow::handleMCPDisconnect },
         { QString::fromUtf8( Protocol::Events::McpSetRepetitionLevel ), &MainWindow::handleMCPSetRepetitionLevel },
         { QString::fromUtf8( Protocol::Events::McpLoadObject ), &MainWindow::handleMCPLoadObject },
+        { QString::fromUtf8( Protocol::Events::McpDeleteObject ), &MainWindow::handleMCPDeleteObject },
         { QString::fromUtf8( Protocol::Events::McpSetDisplay ), &MainWindow::handleMCPSetDisplay },
         { QString::fromUtf8( Protocol::Events::McpSetKeepInitial ), &MainWindow::handleMCPSetKeepInitial },
         { QString::fromUtf8( Protocol::Events::McpSetKeepFinal ), &MainWindow::handleMCPSetKeepFinal },
@@ -587,6 +592,17 @@ MainWindow::MCPCommandResult MainWindow::handleMCPLoadObject( const QString& req
     }
     }
     Q_UNREACHABLE();
+}
+
+// MCP の対象 UUID を検証し、ObjectEditor に削除を要求する。
+MainWindow::MCPCommandResult MainWindow::handleMCPDeleteObject( const QString& requestId, const QJsonObject& arguments )
+{
+    const auto uuid = arguments.value( QString::fromUtf8( Protocol::Key::UUID ) ).toString();
+    if( arguments.size() != 1 || uuid.trimmed().isEmpty() || uuid.contains( QChar::Null ) )
+        return { {}, "invalid_arguments", "Specify a nonempty ObjectEditor UUID." };
+
+    const auto response = m_object_editor->deleteObjectFromMCP( requestId, uuid );
+    return { response.result, response.code, response.message, {}, response.pending };
 }
 
 // MCP の表示設定を検証し、対象行への反映結果またはエラーを返す。
