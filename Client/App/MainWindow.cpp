@@ -274,6 +274,10 @@ void MainWindow::initializeMCP()
              [this]( const QString& requestId, const ObjectEditor::ObjectUpdateResult& response ) {
                  emit mcpCommandCompleted( requestId, response.result, response.code, response.message, {} );
              } );
+    connect( m_object_editor, &ObjectEditor::mcpParticleLimitFinished, this,
+             [this]( const QString& requestId, const ObjectEditor::ObjectUpdateResult& response ) {
+                 emit mcpCommandCompleted( requestId, response.result, response.code, response.message, {} );
+             } );
     connect( m_time_step_control_tool_bar, &TimeStepControlToolBar::dataRequestCompleted, this,
              [this]( int timeStep ) {
                  finishMCPPlayBackControlToolBarOperation( { { QString::fromUtf8( Protocol::Key::TimeStep ), timeStep } } );
@@ -315,6 +319,7 @@ const QHash<QString, MainWindow::MCPCommandHandler>& MainWindow::mcpCommandHandl
         { QString::fromUtf8( Protocol::Events::McpSetFocus ), &MainWindow::handleMCPSetFocus },
         { QString::fromUtf8( Protocol::Events::McpSetObjectColor ), &MainWindow::handleMCPSetObjectColor },
         { QString::fromUtf8( Protocol::Events::McpSetObjectOpacity ), &MainWindow::handleMCPSetObjectOpacity },
+        { QString::fromUtf8( Protocol::Events::McpSetParticleLimit ), &MainWindow::handleMCPSetParticleLimit },
         { QString::fromUtf8( Protocol::Events::McpOperateTimeStepControlToolBar ), &MainWindow::handleMCPOperateTimeStepControlToolBar },
         { QString::fromUtf8( Protocol::Events::McpOperatePlayBackControlToolBar ), &MainWindow::handleMCPOperatePlayBackControlToolBar }
     };
@@ -713,6 +718,18 @@ MainWindow::MCPCommandResult MainWindow::handleMCPSetObjectOpacity( const QStrin
         return { {}, "invalid_arguments", "Specify an ObjectEditor UUID and an opacity from 0 to 1 in increments of 0.01." };
 
     const auto response = m_object_editor->setObjectOpacityFromMCP( requestId, uuid, normalized );
+    return { response.result, response.code, response.message, {}, response.pending };
+}
+
+// MCP の Particle Limit を整数として検証し、Object Editor に設定を要求する。
+MainWindow::MCPCommandResult MainWindow::handleMCPSetParticleLimit( const QString& requestId, const QJsonObject& arguments )
+{
+    const auto value = arguments.value( QString::fromUtf8( Protocol::Key::ParticleLimit ) );
+    const int particleLimit = value.toInt();
+    if( arguments.size() != 1 || !value.isDouble() || value.toDouble() != particleLimit )
+        return { {}, "invalid_arguments", "Specify an integer particle limit." };
+
+    const auto response = m_object_editor->setParticleLimitFromMCP( requestId, particleLimit );
     return { response.result, response.code, response.message, {}, response.pending };
 }
 

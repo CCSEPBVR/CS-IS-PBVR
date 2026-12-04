@@ -78,6 +78,7 @@ public:
     using ObjectColorResult = ObjectUpdateResult;
     ObjectColorResult setObjectColorFromMCP( const QString& requestId, const QString& uuid, const kvs::RGBColor& color );
     ObjectUpdateResult setObjectOpacityFromMCP( const QString& requestId, const QString& uuid, double opacity );
+    ObjectUpdateResult setParticleLimitFromMCP( const QString& requestId, int particleLimit );
 
 signals:
     void updateStatusBarMessage( const QString& message );
@@ -93,6 +94,7 @@ signals:
     void mcpObjectLoadFinished( const QString& requestId, const QString& code, const QString& message );
     void mcpObjectColorFinished( const QString& requestId, const ObjectColorResult& response );
     void mcpObjectOpacityFinished( const QString& requestId, const ObjectUpdateResult& response );
+    void mcpParticleLimitFinished( const QString& requestId, const ObjectUpdateResult& response );
 
 public slots:
     void onOperatorStateUpdate( const bool operatorState ); // true: 権限有り, false: 権限無し
@@ -161,6 +163,12 @@ private:
     bool m_mcp_object_opacity_superseded = false;
     QTimer m_mcp_object_opacity_timer;
     QSet<QString> m_server_polygon_opacities_to_confirm;
+    QString m_mcp_particle_limit_request_id;
+    QString m_mcp_particle_limit_uuid;
+    int m_mcp_particle_limit = 0;
+    int m_mcp_particle_limit_initial_draft = 0;
+    bool m_mcp_particle_limit_superseded = false;
+    QTimer m_mcp_particle_limit_timer;
 
     void setWidgetsVisible( const QList<QWidget*>& widgets, const bool visible );
     void updateUI( const QModelIndex& index );
@@ -179,6 +187,9 @@ private:
     ObjectUpdateResult updateMCPObjectOpacity( const QString& uuid, double opacity, const QString& remoteRequestId = {} );
     void onMCPObjectOpacityResponse( const QJsonObject& payload );
     void finishMCPObjectOpacity( const ObjectUpdateResult& response );
+    QList<QStandardItem*> serverPointObjects() const;
+    void onMCPParticleLimitResponse( const QJsonObject& payload );
+    void finishMCPParticleLimit( const ObjectUpdateResult& response );
     bool applyObjectChanges( bool requireServerQueue = false );
     bool sendObjectInfoPatch( const QJsonObject& patch, const QString& requestId = {} );
     bool sendObjectInfoChanges( const QJsonArray& patches, const kvs::Vec3& minCoords, const kvs::Vec3& maxCoords );

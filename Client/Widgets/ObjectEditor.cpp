@@ -15,6 +15,7 @@
 #include <cmath>
 #include <exception>
 #include <limits>
+#include <optional>
 
 QVariantList ObjectEditor::mcpObjects() const
 {
@@ -186,6 +187,11 @@ ObjectEditor::ObjectEditor( kvs::qt::jaea::Screen* screen, WebSocketPair* websoc
     connect( &m_mcp_object_opacity_timer, &QTimer::timeout, this, [this]() {
         finishMCPObjectOpacity( { {}, "object_opacity_timeout", "Timed out waiting for the server to confirm the object opacity." } );
     } );
+    m_mcp_particle_limit_timer.setSingleShot( true );
+    m_mcp_particle_limit_timer.setInterval( 110000 );
+    connect( &m_mcp_particle_limit_timer, &QTimer::timeout, this, [this]() {
+        finishMCPParticleLimit( { {}, "particle_limit_timeout", "Timed out waiting for the server to confirm the particle limit." } );
+    } );
 
     // NOTE:(extraOpacityFactor)は一時的に無効にしています。必要になったら下記のコードの削除とextraOpacityFactorに関係するコードのコメント文を元に戻せば使えるはずです。
     ui->extraOpacityFactorLabel->setVisible( false );
@@ -280,6 +286,7 @@ void ObjectEditor::reset()
     finishMCPObjectLoad( "server_disconnected", "The server disconnected during object registration." );
     finishMCPObjectColor( { {}, "server_disconnected", "The server disconnected during the object color update." } );
     finishMCPObjectOpacity( { {}, "server_disconnected", "The server disconnected during the object opacity update." } );
+    finishMCPParticleLimit( { {}, "server_disconnected", "The server disconnected during the particle limit update." } );
     if( !m_model ) { return; }
 
     m_pending_request_time_step = -1;
@@ -889,6 +896,7 @@ void ObjectEditor::onReceiveObjectInfoParameter( const QJsonObject& payload )
     {
         onMCPObjectColorResponse( payload );
         onMCPObjectOpacityResponse( payload );
+        onMCPParticleLimitResponse( payload );
         return;
     }
 
@@ -2882,6 +2890,129 @@ void ObjectEditor::finishMCPObjectOpacity( const ObjectUpdateResult& response )
     emit mcpObjectOpacityFinished( requestId, response );
 }
 
+// Object Editor に登録されている CS と IS のサーバポイントオブジェクトの行を返す。
+QList<QStandardItem*> ObjectEditor::serverPointObjects() const
+{
+    QList<QStandardItem*> objects;
+    for( int row = 0; row < m_model->rowCount(); ++row )
+    {
+        auto* item = m_model->item( row, 0 );
+        if( !item ) continue;
+        const auto value = item->data( Qt::UserRole );
+        if( value.canConvert<ObjectInfoExtractor::ObjectInfo>() &&
+            ObjectInfoExtractor::isServerPointObject( value.value<ObjectInfoExtractor::ObjectInfo>().format ) )
+            objects.append( item );
+    }
+    return objects;
+}
+
+// 値と操作権限を確認し、唯一のサーバポイントオブジェクトに対する更新要求を送る。
+ObjectEditor::ObjectUpdateResult ObjectEditor::setParticleLimitFromMCP( const QString& requestId, int particleLimit )
+{
+    Q_ASSERT( QThread::currentThread() == thread() );
+    const int minimum = ui->particleLimitSpinBox->minimum();
+    const int maximum = ui->particleLimitSpinBox->maximum();
+    if( particleLimit < minimum || particleLimit > maximum )
+        return { {}, "invalid_arguments", QString( "Specify a particle limit from %1 to %2." ).arg( minimum ).arg( maximum ) };
+
+    const auto objects = serverPointObjects();
+    if( objects.isEmpty() )
+        return { {}, "server_point_object_not_found", "Object Editor has no Server Point Object." };
+    if( objects.size() != 1 )
+        return { {}, "multiple_server_point_objects", "Object Editor has multiple Server Point Objects." };
+    if( !m_is_operator || !ui->applyPushButton->isEnabled() || !ui->particleLimitSpinBox->isEnabled() )
+        return { {}, "permission_denied", "ObjectEditor controls are disabled for this client." };
+    if( !m_web_sockets->isConnected() )
+        return { {}, "server_disconnected", "The server is disconnected." };
+    if( !m_mcp_particle_limit_request_id.isEmpty() )
+        return { {}, "particle_limit_busy", "Another particle limit update is waiting for the server." };
+
+    const auto info = objects.first()->data( Qt::UserRole ).value<ObjectInfoExtractor::ObjectInfo>();
+    const auto uuid = QString::fromUtf8( info.uuid );
+    const QJsonObject patch{
+        { QString::fromUtf8( Protocol::Key::UUID ), uuid },
+        { QString::fromUtf8( Protocol::Key::ParticleLimit ), particleLimit }
+    };
+    if( !sendObjectInfoPatch( patch, requestId ) )
+        return { {}, "object_apply_failed", "ObjectEditor could not queue the particle limit update for the server." };
+
+    m_mcp_particle_limit_request_id = requestId;
+    m_mcp_particle_limit_uuid = uuid;
+    m_mcp_particle_limit = particleLimit;
+    m_mcp_particle_limit_initial_draft = info.tmpParticleLimit;
+    m_mcp_particle_limit_superseded = false;
+    m_mcp_particle_limit_timer.start();
+    return { {}, {}, {}, true };
+}
+
+// 対応する成功応答の UUID と値を照合し、対象行の適用済み設定を読み直して返す。
+void ObjectEditor::onMCPParticleLimitResponse( const QJsonObject& payload )
+{
+    const auto requestId = payload.value( QString::fromUtf8( Protocol::Key::RequestId ) ).toString();
+    if( requestId.isEmpty() || requestId != m_mcp_particle_limit_request_id ) return;
+
+    if( !payload.value( QString::fromUtf8( Protocol::Key::Status ) ).toBool() )
+    {
+        const auto message = payload.value( QString::fromUtf8( Protocol::Key::Message ) ).toString();
+        finishMCPParticleLimit( { {}, "remote_particle_limit_failed", message.isEmpty() ?
+            QString( "The server did not confirm the particle limit update." ) : message } );
+        return;
+    }
+
+    const auto uuid = payload.value( QString::fromUtf8( Protocol::Key::UUID ) ).toString();
+    const auto limitKey = QString::fromUtf8( Protocol::Key::ParticleLimit );
+    const int particleLimit = payload.value( limitKey ).toInt( -1 );
+    if( uuid != m_mcp_particle_limit_uuid || particleLimit != m_mcp_particle_limit )
+    {
+        finishMCPParticleLimit( { {}, "object_apply_failed", "The server response did not match the requested UUID and particle limit." } );
+        return;
+    }
+    if( m_mcp_particle_limit_superseded )
+    {
+        finishMCPParticleLimit( { {}, "object_apply_failed", "A newer ObjectEditor change superseded the requested particle limit." } );
+        return;
+    }
+
+    for( auto* item : serverPointObjects() )
+    {
+        auto info = item->data( Qt::UserRole ).value<ObjectInfoExtractor::ObjectInfo>();
+        if( QString::fromUtf8( info.uuid ) != uuid ) continue;
+
+        // 応答待ちの間に入力された未適用の値は保持する。
+        if( info.tmpParticleLimit == m_mcp_particle_limit_initial_draft || info.tmpParticleLimit == info.particleLimit )
+            info.tmpParticleLimit = particleLimit;
+        info.particleLimit = particleLimit;
+        item->setData( QVariant::fromValue( info ), Qt::UserRole );
+
+        const auto applied = item->data( Qt::UserRole ).value<ObjectInfoExtractor::ObjectInfo>();
+        if( QString::fromUtf8( applied.uuid ) != uuid || applied.particleLimit != particleLimit )
+        {
+            finishMCPParticleLimit( { {}, "object_apply_failed", "ObjectEditor could not confirm the applied particle limit." } );
+            return;
+        }
+        if( ui->treeView->currentIndex().row() == item->row() )
+        {
+            const QSignalBlocker blocker( ui->particleLimitSpinBox );
+            ui->particleLimitSpinBox->setValue( applied.tmpParticleLimit );
+        }
+        finishMCPParticleLimit( { { { limitKey, applied.particleLimit } }, {}, {} } );
+        return;
+    }
+
+    finishMCPParticleLimit( { {}, "server_point_object_not_found", "The Server Point Object is no longer registered in Object Editor." } );
+}
+
+// 保留中の Particle Limit 更新を終了し、元の MCP 要求 ID と結果を通知する。
+void ObjectEditor::finishMCPParticleLimit( const ObjectUpdateResult& response )
+{
+    if( m_mcp_particle_limit_request_id.isEmpty() ) return;
+    const auto requestId = m_mcp_particle_limit_request_id;
+    m_mcp_particle_limit_timer.stop();
+    m_mcp_particle_limit_request_id.clear();
+    m_mcp_particle_limit_uuid.clear();
+    emit mcpParticleLimitFinished( requestId, response );
+}
+
 // 設定差分とフォーカス範囲を既存の ObjectInfoParameter メッセージで送信キューに追加する。
 bool ObjectEditor::sendObjectInfoChanges( const QJsonArray& patches, const kvs::Vec3& minCoords, const kvs::Vec3& maxCoords )
 {
@@ -2940,6 +3071,7 @@ bool ObjectEditor::applyObjectChanges( bool requireServerQueue )
     bool supersedesMCPColor = false;
     QSet<QString> changedPolygonOpacities;
     bool supersedesMCPOpacity = false;
+    std::optional<int> appliedPendingParticleLimit;
 
     for( int row = 0; row < m_model->rowCount(); ++row )
     {
@@ -2992,6 +3124,8 @@ bool ObjectEditor::applyObjectChanges( bool requireServerQueue )
         {
             objectInfo.particleLimit = objectInfo.tmpParticleLimit;
             patch[QString::fromUtf8( Protocol::Key::ParticleLimit )] = objectInfo.particleLimit;
+            if( QString::fromUtf8( objectInfo.uuid ) == m_mcp_particle_limit_uuid )
+                appliedPendingParticleLimit = objectInfo.particleLimit;
         }
         // NOTE:(extraOpacityFactor)は一時的に無効にしています。必要になったら下記のコードの削除とextraOpacityFactorに関係するコードのコメント文を元に戻せば使えるはずです。
         // if( objectInfo.extraOpacityFactor != objectInfo.tmpExtraOpacityFactor )
@@ -3082,5 +3216,12 @@ bool ObjectEditor::applyObjectChanges( bool requireServerQueue )
 
     refreshFocusCoords();
 
-    return requireServerQueue || sendChanges();
+    const bool sent = requireServerQueue || sendChanges();
+    if( appliedPendingParticleLimit )
+    {
+        m_mcp_particle_limit_superseded = *appliedPendingParticleLimit != m_mcp_particle_limit;
+        if( !sent )
+            finishMCPParticleLimit( { {}, "object_apply_failed", "A concurrent ObjectEditor change could not be sent to the server." } );
+    }
+    return sent;
 }

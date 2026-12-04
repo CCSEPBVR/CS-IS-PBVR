@@ -31,8 +31,8 @@ UTF-8（BOMなし）JSON Linesで、LFまでが1レコードです。CRLFもJSON
 |---|---|
 | version | 数値1（Pythonは整数1を送信、PBVRは数値として1との一致を確認） |
 | request_id | 空でない文字列。PythonはUUID v4。照合にはこのIDだけを使う |
-| Command | 文字列。`GetState`、`GetScreenshot`、`ListColorMapPresets`、`SetColorMapPreset`、`SetOpacityMapExpression`、`SetTransferFunctionRange`、`SetRepetitionLevel`、`OperatePlayBackControlToolBar`、`OperateTimeStepControlToolBar`、`LoadObject`、`SetDisplay`、`SetKeepInitial`、`SetKeepFinal`、`SetFocus`、`SetObjectColor`、`SetObjectOpacity`、`Connect`、`Initialize`、`Disconnect` のいずれか |
-| Arguments | `GetState`では省略可。`GetScreenshot`、`ListColorMapPresets`、`Disconnect`では省略するか空のオブジェクトを指定。`SetRepetitionLevel`ではリピートレベルを含むオブジェクト（例 `{"RepetitionLevel":8}`）。`OperatePlayBackControlToolBar`では `Button`、`OperateTimeStepControlToolBar`では `Parameter` と `Value`、`LoadObject`では `File`、`SetDisplay`では `UUID` と `IsDisplay`、`SetKeepInitial`では `UUID` と `IsKeepInitial`、`SetKeepFinal`では `UUID` と `IsKeepFinal`、`SetFocus`では `UUID` と `IsFocus`、`SetObjectColor`では `UUID` と `PolygonColor`、`SetObjectOpacity`では `UUID` と `PolygonOpacity`、`SetColorMapPreset`では `Index` と `ColorMapPreset`、`SetOpacityMapExpression`では `Index` と `Expression`、`SetTransferFunctionRange`では `Index` と `ColorRangeMode` または `OpacityRangeMode` が必須。`Connect`と`Initialize`では省略可。指定方法は下記を参照 |
+| Command | 文字列。`GetState`、`GetScreenshot`、`ListColorMapPresets`、`SetColorMapPreset`、`SetOpacityMapExpression`、`SetTransferFunctionRange`、`SetRepetitionLevel`、`OperatePlayBackControlToolBar`、`OperateTimeStepControlToolBar`、`LoadObject`、`SetDisplay`、`SetKeepInitial`、`SetKeepFinal`、`SetFocus`、`SetObjectColor`、`SetObjectOpacity`、`SetParticleLimit`、`Connect`、`Initialize`、`Disconnect` のいずれか |
+| Arguments | `GetState`では省略可。`GetScreenshot`、`ListColorMapPresets`、`Disconnect`では省略するか空のオブジェクトを指定。`SetRepetitionLevel`ではリピートレベルを含むオブジェクト（例 `{"RepetitionLevel":8}`）。`OperatePlayBackControlToolBar`では `Button`、`OperateTimeStepControlToolBar`では `Parameter` と `Value`、`LoadObject`では `File`、`SetDisplay`では `UUID` と `IsDisplay`、`SetKeepInitial`では `UUID` と `IsKeepInitial`、`SetKeepFinal`では `UUID` と `IsKeepFinal`、`SetFocus`では `UUID` と `IsFocus`、`SetObjectColor`では `UUID` と `PolygonColor`、`SetObjectOpacity`では `UUID` と `PolygonOpacity`、`SetColorMapPreset`では `Index` と `ColorMapPreset`、`SetOpacityMapExpression`では `Index` と `Expression`、`SetTransferFunctionRange`では `Index` と `ColorRangeMode` または `OpacityRangeMode`、`SetParticleLimit`では `ParticleLimit` が必須。`Connect`と`Initialize`では省略可。指定方法は下記を参照 |
 | session_id | PBVRのMCPWorker生成ごとに一意なUUID文字列（通常PBVR起動1回に1つ） |
 | ok | boolean |
 | result / error | 成功時result object、失敗時error objectのいずれか |
@@ -381,6 +381,24 @@ MCP ツール `set_object_opacity` は `get_state` の `result.objects[].uuid` �
 | `server_disconnected` | 送信前または応答待ちにサーバとの接続が切れた |
 | `object_opacity_timeout` | サーバ応答を 110 秒以内に受信できなかった |
 | `object_opacity_busy` | 先行する不透明度変更のサーバ応答を待っている |
+
+## `SetParticleLimit`
+
+MCP ツール `set_particle_limit` は `particle_limit` を `Arguments.ParticleLimit` に変換します。指定できる値は 1,000〜900,000,000 の整数です。Object Editor に登録されている CS・IS の Server Point Object が合計1件のときに、その UUID を使ってサーバに更新を要求します。サーバ側でも対象が1件であることを確認してから、共有の粒子生成設定を更新します。
+
+サーバの成功応答の要求 ID、UUID、値を照合し、Object Editor が保持する適用済みの値を確認します。成功応答は `result.ParticleLimit` を含み、MCP では `{"particle_limit":2000000}` の形式で返します。現在値と同じ値を指定したときもサーバ応答を確認します。
+
+| エラーコード | 条件 |
+|---|---|
+| `invalid_arguments` | 値の型または範囲が不正 |
+| `server_point_object_not_found` | Object Editor に対象の Server Point Object が存在しない |
+| `multiple_server_point_objects` | Object Editor に複数の Server Point Object がある |
+| `permission_denied` | Object Editor の Particle Limit を操作できない |
+| `server_disconnected` | サーバに接続していない、または応答待ちに切断した |
+| `particle_limit_busy` | 先行する Particle Limit 更新のサーバ応答を待っている |
+| `particle_limit_timeout` | サーバ応答を 110 秒以内に受信できなかった |
+| `remote_particle_limit_failed` | サーバが更新要求を拒否した、または更新に失敗した |
+| `object_apply_failed` | 送信、応答の照合、または適用値の確認に失敗した |
 
 ## `Connect`
 

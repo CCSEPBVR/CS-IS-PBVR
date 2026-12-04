@@ -2233,8 +2233,8 @@ void Server::receiveGlyphParameter(uWS::WebSocket<false, true, PerSocket>* ws, c
     ws->publish(k_text_topic, received.dump(), uWS::OpCode::TEXT);
 }
 
-// 対象ポリゴンの色または不透明度を更新し、要求 ID と適用値を要求元へ返す。
-void Server::receivePolygonAppearanceRequest(uWS::WebSocket<false, true, PerSocket>* ws, const nlohmann::json& received)
+// 対象オブジェクトの粒子数上限、ポリゴンの色または不透明度を更新し、要求 ID と適用値を要求元へ返す。
+void Server::receiveObjectInfoUpdateRequest(uWS::WebSocket<false, true, PerSocket>* ws, const nlohmann::json& received)
 {
     const auto& requestId = received[Protocol::Key::RequestId];
     if (!requestId.is_string() || requestId.get_ref<const std::string&>().empty()) return;
@@ -2255,19 +2255,29 @@ void Server::receivePolygonAppearanceRequest(uWS::WebSocket<false, true, PerSock
 
     const auto patches = received.find(Protocol::Key::Objects);
     if (patches == received.end() || !patches->is_array() || patches->size() != 1 || !(*patches)[0].is_object())
-        return sendError("Specify exactly one polygon color or opacity update.");
+        return sendError("Specify exactly one object setting update.");
 
     const auto& patch = (*patches)[0];
     const auto uuid = patch.find(Protocol::Key::UUID);
     const auto color = patch.find(Protocol::Key::PolygonColor);
     const auto opacity = patch.find(Protocol::Key::PolygonOpacity);
+    const auto particleLimit = patch.find(Protocol::Key::ParticleLimit);
     if (patch.size() != 2 || uuid == patch.end() || !uuid->is_string() ||
-        (color == patch.end() && opacity == patch.end()))
-        return sendError("Specify an ObjectEditor UUID and either a polygon color or opacity.");
+        (color == patch.end() && opacity == patch.end() && particleLimit == patch.end()))
+        return sendError("Specify an ObjectEditor UUID and a particle limit, polygon color, or polygon opacity.");
 
     const bool updateOpacity = opacity != patch.end();
+    const bool updateParticleLimit = particleLimit != patch.end();
     double normalizedOpacity = 0.0;
-    if (updateOpacity)
+    if (updateParticleLimit)
+    {
+        constexpr int minimum = 1000;
+        constexpr int maximum = 900000000;
+        if (!particleLimit->is_number_integer() ||
+            particleLimit->get<double>() < minimum || particleLimit->get<double>() > maximum)
+            return sendError("Specify an integer particle limit from 1000 to 900000000.");
+    }
+    else if (updateOpacity)
     {
         if (!opacity->is_number())
             return sendError("Specify an opacity from 0 to 1 in increments of 0.01.");
@@ -2293,23 +2303,57 @@ void Server::receivePolygonAppearanceRequest(uWS::WebSocket<false, true, PerSock
         [&](const ObjectInfoExtractor::ObjectInfo& info) { return info.uuid == objectUuid; });
     if (target == m_objects->end())
         return sendError("No server object matches the specified UUID.");
-    if (target->format != ObjectInfoExtractor::PolygonObjectKVSML &&
-        target->format != ObjectInfoExtractor::PolygonObjectSTL)
-        return sendError(updateOpacity ? "Object opacity can only be set for STL and KVSML polygon objects." :
-                                        "Object color can only be set for STL and KVSML polygon objects.");
 
-    if (updateOpacity)
+    if (updateParticleLimit)
     {
-        target->polygonOpacity = target->tmpPolygonOpacity = static_cast<float>(normalizedOpacity);
-        response[Protocol::Key::PolygonOpacity] = std::round(target->polygonOpacity * 100.0) / 100.0;
+        if (!ObjectInfoExtractor::isServerPointObject(target->format))
+            return sendError("Particle limit can only be set for a Server Point Object.");
+        if (std::count_if(m_objects->begin(), m_objects->end(), [](const ObjectInfoExtractor::ObjectInfo& info) {
+                return ObjectInfoExtractor::isServerPointObject(info.format);
+            }) != 1)
+            return sendError("The server has multiple Server Point Objects.");
+
+        const int setting = particleLimit->get<int>();
+        if (target->particleLimit != setting || m_particle_property->m_particle_limit != setting)
+        {
+            try
+            {
+                ParticleProperty candidate = *m_particle_property;
+                candidate.m_particle_limit = setting;
+                refreshObjectParticleParameters(candidate);
+                m_particle_property->m_particle_limit = candidate.m_particle_limit;
+                m_particle_property->m_sampling_step = candidate.m_sampling_step;
+                m_particle_property->m_subpixel_level = candidate.m_subpixel_level;
+            }
+            catch (const std::exception& error)
+            {
+                return sendError(error.what());
+            }
+            target->needSameTimeStepReplace = true;
+        }
+        target->particleLimit = target->tmpParticleLimit = m_particle_property->m_particle_limit;
+        response[Protocol::Key::ParticleLimit] = target->particleLimit;
     }
     else
     {
-        target->polygonColor = kvs::RGBColor((*color)[0].get<int>(), (*color)[1].get<int>(), (*color)[2].get<int>());
-        target->tmpPolygonColor = target->polygonColor;
-        response[Protocol::Key::PolygonColor] = {target->polygonColor.r(), target->polygonColor.g(), target->polygonColor.b()};
+        if (target->format != ObjectInfoExtractor::PolygonObjectKVSML &&
+            target->format != ObjectInfoExtractor::PolygonObjectSTL)
+            return sendError(updateOpacity ? "Object opacity can only be set for STL and KVSML polygon objects." :
+                                            "Object color can only be set for STL and KVSML polygon objects.");
+
+        if (updateOpacity)
+        {
+            target->polygonOpacity = target->tmpPolygonOpacity = static_cast<float>(normalizedOpacity);
+            response[Protocol::Key::PolygonOpacity] = std::round(target->polygonOpacity * 100.0) / 100.0;
+        }
+        else
+        {
+            target->polygonColor = kvs::RGBColor((*color)[0].get<int>(), (*color)[1].get<int>(), (*color)[2].get<int>());
+            target->tmpPolygonColor = target->polygonColor;
+            response[Protocol::Key::PolygonColor] = {target->polygonColor.r(), target->polygonColor.g(), target->polygonColor.b()};
+        }
+        target->needSameTimeStepReplace = true;
     }
-    target->needSameTimeStepReplace = true;
 
     response[Protocol::Key::Status] = true;
     response[Protocol::Key::UUID] = target->uuid;
@@ -2325,7 +2369,7 @@ void Server::receivePolygonAppearanceRequest(uWS::WebSocket<false, true, PerSock
 void Server::receiveObjectInfoParameter(uWS::WebSocket<false, true, PerSocket>* ws, const nlohmann::json& received)
 {
     if (received.contains(Protocol::Key::RequestId))
-        return receivePolygonAppearanceRequest(ws, received);
+        return receiveObjectInfoUpdateRequest(ws, received);
 
     // std::cout << "[Server] object info parameter" << std::endl;
     if (received.contains(Protocol::Key::ResultMinObjectCoords) &&
@@ -2427,26 +2471,32 @@ void Server::receiveObjectInfoParameter(uWS::WebSocket<false, true, PerSocket>* 
         }
     }
 
+    refreshObjectParticleParameters(*m_particle_property);
+
+    ws->publish( k_text_topic, received.dump(), uWS::OpCode::TEXT );
+}
+
+// オブジェクト設定の変更後、CS の粒子生成パラメータを再計算するか、IS のパラメータ JSON を保存する。
+void Server::refreshObjectParticleParameters(ParticleProperty& particleProperty)
+{
     if (m_server_mode == ServerMode::CS)
     {
         // Workerに粒子パラメータを送信する
         if (m_mpi_size > 1)
         {
-            SendParticlePropertySignal(*m_particle_property);
+            SendParticlePropertySignal(particleProperty);
         }
 
         // 粒子パラメータの再計算
-        m_particle_property->m_sampling_step = CalculateSamplingStep(*m_multi_volume_property_list) / m_particle_property->m_extra_opacity_factor;
-        m_particle_property->m_subpixel_level = CalculateSubpixelLevel(*m_particle_property, *m_multi_volume_property_list, *m_particle_property->m_camera);
+        particleProperty.m_sampling_step = CalculateSamplingStep(*m_multi_volume_property_list) / particleProperty.m_extra_opacity_factor;
+        particleProperty.m_subpixel_level = CalculateSubpixelLevel(particleProperty, *m_multi_volume_property_list, *particleProperty.m_camera);
     }
     else // m_server_mode == ServerMode::IS
     {
         // パラメータJSONに粒子パラメータを書き込む
         ParameterFileWriter ppw;
-        ppw.writeTF2Json(*m_particle_property);
+        ppw.writeTF2Json(particleProperty);
     }
-
-    ws->publish( k_text_topic, received.dump(), uWS::OpCode::TEXT );
 }
 
 void Server::receiveServerSideSameTimeStepReplace( uWS::WebSocket<false, true, PerSocket>* ws, const nlohmann::json& received )

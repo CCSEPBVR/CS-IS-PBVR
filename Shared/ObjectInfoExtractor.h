@@ -43,6 +43,12 @@ public:
         LineObjectKVSML         = 11,   // Line Object(.kvsml)
     };
 
+    // CS または IS のサーバポイントオブジェクト形式かを返す。
+    static bool isServerPointObject( Format format )
+    {
+        return format == ClientServerPointObject || format == InsituServerPointObject;
+    }
+
     struct ObjectInfo
     {           
         // Common Object Info

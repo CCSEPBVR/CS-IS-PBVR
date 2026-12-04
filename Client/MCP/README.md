@@ -17,6 +17,8 @@ PBVRは利用者が手動起動します。通信フォルダーごとにPBVR・
 `set_object_color` は `get_state` の `result.objects[].uuid` で描画用に読み込み済みの STL または KVSML ポリゴンを指定し、`color` に `[R, G, B]` の整数（各 0～255）を渡して単色を設定します。描画用ポリゴンで設定値を確認した後に `uuid` と `color` を返します。
 
 `set_object_opacity` は STL またはポリゴン型 KVSML の不透明度を設定します。`id` には `get_state` の `result.objects[].uuid` を指定し、`opacity` には 0〜1 の数値を 0.01 刻みで指定します。0 は完全に透明、1 は完全に不透明です。対象への反映を確認した後に `id` と `opacity` を返します。
+
+`set_particle_limit` は Object Editor に登録されている唯一の Server Point Object（CS または IS）の粒子数の上限を設定します。`particle_limit` に 1,000〜900,000,000 の整数を指定します。伝達関数の Opacity Map をすべて 1 に設定したとき、この値が粒子数の上限となります。サーバの成功応答と適用済みの値を確認した後に `particle_limit` を返します。
 `play`、`reverse`、`keepLast` を ON にすると、そのボタン自身と `loop` が操作できます。
 `connect` は初回導通の前に PBVR サーバへ接続します。`ip_address` を省略すると Communication 画面の設定済みアドレスを使います。
 IPv4 または IPv6 アドレスを指定すると、今回の接続だけホスト部分を置き換えます。両方の WebSocket が接続済みなら `connected: true` を返します。
@@ -212,7 +214,7 @@ PBVR Clientは起動時に不足している通信ファイルを作成し、既
    args = ["/Users/your-user/path/to/CS-IS-PBVR/Client/MCP/server.py"]
    cwd = "/Users/your-user/path/to/CS-IS-PBVR/Client/MCP"
    tool_timeout_sec = 180
-   enabled_tools = ["get_state", "get_screenshot", "list_color_map_presets", "set_color_map_preset", "set_opacity_map_expression", "set_transfer_function_range", "set_repetition_level", "operate_play_back_control_tool_bar", "operate_time_step_control_tool_bar", "load_object", "set_display", "set_keep_initial", "set_keep_final", "set_focus", "set_object_color", "set_object_opacity", "connect", "initialize", "disconnect"]
+   enabled_tools = ["get_state", "get_screenshot", "list_color_map_presets", "set_color_map_preset", "set_opacity_map_expression", "set_transfer_function_range", "set_repetition_level", "operate_play_back_control_tool_bar", "operate_time_step_control_tool_bar", "load_object", "set_display", "set_keep_initial", "set_keep_final", "set_focus", "set_object_color", "set_object_opacity", "set_particle_limit", "connect", "initialize", "disconnect"]
 
    [mcp_servers.pbvr.env]
    PBVR_CTRL_DIR = "/Users/your-user/path/to/CS-IS-PBVR/Client/MCP/ctrl"
@@ -350,7 +352,7 @@ Windowsが開いているファイルの削除・置換を拒否する場合、�
 
 1. 両プロセスに同じ既存の絶対通信パスを設定し、PBVR→接続元アプリの順で起動する。
    macOSではMCP受付がWindows専用エラーにならないこと、日本語・空白を含むパスでも接続できることを確認する。
-2. 公開ツールに`get_state`、`get_screenshot`、`list_color_map_presets`、`set_color_map_preset`、`set_opacity_map_expression`、`set_transfer_function_range`、`set_repetition_level`、`operate_play_back_control_tool_bar`、`operate_time_step_control_tool_bar`、`load_object`、`set_display`、`set_keep_initial`、`set_keep_final`、`set_focus`、`set_object_color`、`set_object_opacity`、`connect`、`initialize`、`disconnect`が表示されることを確認し、`get_state`を呼び出す。
+2. 公開ツールに`get_state`、`get_screenshot`、`list_color_map_presets`、`set_color_map_preset`、`set_opacity_map_expression`、`set_transfer_function_range`、`set_repetition_level`、`operate_play_back_control_tool_bar`、`operate_time_step_control_tool_bar`、`load_object`、`set_display`、`set_keep_initial`、`set_keep_final`、`set_focus`、`set_object_color`、`set_object_opacity`、`set_particle_limit`、`connect`、`initialize`、`disconnect`が表示されることを確認し、`get_state`を呼び出す。
    `ok:true`、空データでは`objects:[]`・`current_time_step:null`を確認する。
    空データの状態で `operate_time_step_control_tool_bar` に `{"parameter":"min","value":0}` を渡し、`time_step_range_unavailable` が返り、Min 欄が変わらないことを確認する。
    データ登録後もGUIの適用済み状態と応答を照合し、取得が設定変更やデータ要求を起こさないことを確認する。
@@ -368,6 +370,7 @@ Windowsが開いているファイルの削除・置換を拒否する場合、�
    同じ対象を `set_object_opacity` の `id` に指定し、`opacity` を `0`、`0.25`、`1` の順で変更する。各応答の ID と不透明度、Object Editor の値と描画を確認する。同じ値の再指定で成功し、`0.255`、範囲外の値、対応外の形式でツールエラーになることを確認する。
    PBVR サーバを起動し、未接続の状態から`connect`を引数なしで呼び出して`{"connected":true}`を確認する。
    Communication 画面にサーバ側のボリュームデータファイルパスを設定し、`initialize`を引数なしで呼び出す。`server_point_object_registered: true`と`point_object_uuid`を確認する。Object Editor の Server Point Object と応答の UUID は、`get_state`の`result.objects`で照合する。
+   CS と IS のそれぞれで Server Point Object が1件のときに `set_particle_limit` を `{"particle_limit":2000000}` で呼び出す。別の種類の行を選択していても対象の Particle Limit が更新され、同じ値の再指定も成功することを確認する。対象が0件または複数件の場合と、範囲外の値を指定した場合はエラーになることを確認する。
    `operate_play_back_control_tool_bar` に `{"button":"jump"}` を渡し、応答の `time_step` を GUI の `Current Time Step` と照合する。
    初回導通と jump の後、`set_color_map_preset` に `{"tf_index":0,"name":"Viridis (matplotlib)"}` を渡し、`{"applied":true}` と Transfer Function Editor の C1 の Color Map 表示を照合する。続けて `{"button":"jump"}` を渡し、描画の色が変わることを `get_screenshot` で確認する。
    一覧にない名前、伝達関数の数以上の `tf_index`、初回導通の前、未接続のそれぞれでツールエラーが返り、伝達関数の設定が変わらないことを確認する。

@@ -253,6 +253,7 @@ inline constexpr std::string_view McpSetKeepFinal                = "SetKeepFinal
 inline constexpr std::string_view McpSetFocus                    = "SetFocus";
 inline constexpr std::string_view McpSetObjectColor              = "SetObjectColor";
 inline constexpr std::string_view McpSetObjectOpacity            = "SetObjectOpacity";
+inline constexpr std::string_view McpSetParticleLimit            = "SetParticleLimit";
 inline constexpr std::string_view Join                          = "Join";
 inline constexpr std::string_view Left                          = "Left";
 inline constexpr std::string_view ID                            = "ID";

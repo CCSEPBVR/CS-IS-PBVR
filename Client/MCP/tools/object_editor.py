@@ -51,6 +51,13 @@ class SetObjectOpacityResult(BaseModel):
     opacity: PolygonOpacity = Field(description="対象オブジェクトに適用された不透明度")
 
 
+ParticleLimit = Annotated[int, Field(strict=True, ge=1000, le=900000000)]
+
+
+class SetParticleLimitResult(BaseModel):
+    particle_limit: ParticleLimit = Field(description="Server Point Object に適用された粒子数の上限")
+
+
 def register_tools(mcp: FastMCP, transport: FileTransport) -> None:
     """mcp に ObjectEditor のツールを登録し、transport で GUI に要求を送る。"""
 
@@ -234,6 +241,27 @@ def register_tools(mcp: FastMCP, transport: FileTransport) -> None:
         if applied.id != id or applied.opacity != requested:
             raise RuntimeError("object_apply_failed: PBVR did not confirm the requested polygon opacity.")
         return applied
+
+    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, idempotentHint=True))
+    async def set_particle_limit(
+        particle_limit: Annotated[ParticleLimit, Field(description="粒子数の上限を 1,000〜900,000,000 の整数で指定")],
+    ) -> SetParticleLimitResult:
+        """
+        処理内容：Object Editor に登録されている唯一の Server Point Object の Particle Limit を設定する。
+        LLM向け説明：Server Point Object の粒子数の上限を設定する。
+        伝達関数の Opacity Map をすべて 1 に設定したとき、この値が粒子数の上限となる。
+        完了条件(同期)：要求に対応する成功応答を受け取り、Object Editor で確認した設定値を返す。
+        R/W(副作用)：W
+        """
+        response = await transport.request("SetParticleLimit", arguments={"ParticleLimit": particle_limit})
+        if not response["ok"]:
+            error = response["error"]
+            raise RuntimeError(f"{error['code']}: {error['message']}")
+
+        applied = response["result"].get("ParticleLimit")
+        if type(applied) is not int or applied != particle_limit:
+            raise RuntimeError("object_apply_failed: PBVR did not confirm the requested particle limit.")
+        return SetParticleLimitResult(particle_limit=applied)
 
 
 # MCPツールの記入例。
