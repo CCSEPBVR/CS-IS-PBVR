@@ -58,6 +58,17 @@ class SetParticleLimitResult(BaseModel):
     particle_limit: ParticleLimit = Field(description="Server Point Object に適用された粒子数の上限")
 
 
+class SetObjectCoordinateResult(BaseModel):
+    object_uuid: str = Field(strict=True, min_length=1, description="座標式を確認した CS Server Point Object の UUID")
+    x: str = Field(strict=True, description="X に適用された座標式")
+    y: str = Field(strict=True, description="Y に適用された座標式")
+    z: str = Field(strict=True, description="Z に適用された座標式")
+
+
+class SetObjectExportResult(BaseModel):
+    enabled: bool = Field(strict=True, description="CS Server Point Object に適用された Export の状態")
+
+
 def register_tools(mcp: FastMCP, transport: FileTransport) -> None:
     """mcp に ObjectEditor のツールを登録し、transport で GUI に要求を送る。"""
 
@@ -262,6 +273,72 @@ def register_tools(mcp: FastMCP, transport: FileTransport) -> None:
         if type(applied) is not int or applied != particle_limit:
             raise RuntimeError("object_apply_failed: PBVR did not confirm the requested particle limit.")
         return SetParticleLimitResult(particle_limit=applied)
+
+    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, idempotentHint=True))
+    async def set_object_coordinate(
+        x: Annotated[str, Field(strict=True, description="X 座標の定数または式。空文字列は元の X 座標を使用")],
+        y: Annotated[str, Field(strict=True, description="Y 座標の定数または式。空文字列は元の Y 座標を使用")],
+        z: Annotated[str, Field(strict=True, description="Z 座標の定数または式。空文字列は元の Z 座標を使用")],
+    ) -> SetObjectCoordinateResult:
+        """
+        処理内容：Object Editor に登録された唯一の Server Point Object の Coordinate を3軸まとめて設定する。
+        LLM向け説明：対象は CS モードの CS 型 Server Point Object のみ。対象が0件または複数件の場合はエラーになる。
+        各軸の座標を定数または式で指定できる。
+        式の x、y、z は変換前の粒子座標。空文字列はその軸に元の座標を使う指定。
+        X 方向へ 10 移動するには x="x+10"、y=""、z="" を渡す。
+        Z 座標を原点基準で 2 倍にするには x=""、y=""、z="2*z" を渡す。
+        X 座標と Y 座標を入れ替えるには x="y"、y="x"、z="" を渡す。
+        全粒子を Z 座標が 0 の平面に投影するには x=""、y=""、z="0" を渡す。
+        ボリュームデータの第1成分 q1 に応じて Z 方向に変位させるには x=""、y=""、z="z+0.1*q1" を渡す。
+        完了条件(同期)：要求に対応する成功応答を受け取り、対象の UUID と Object Editor に反映した座標式を返す。
+        表示粒子には次のデータ要求で反映される。
+        R/W(副作用)：W
+        """
+        response = await transport.request(
+            "SetObjectCoordinate", arguments={"CoordinateX": x, "CoordinateY": y, "CoordinateZ": z}
+        )
+        if not response["ok"]:
+            error = response["error"]
+            raise RuntimeError(f"{error['code']}: {error['message']}")
+
+        result = response["result"]
+        applied = SetObjectCoordinateResult(
+            object_uuid=result.get("UUID"),
+            x=result.get("CoordinateX"),
+            y=result.get("CoordinateY"),
+            z=result.get("CoordinateZ"),
+        )
+        if (applied.x, applied.y, applied.z) != (x, y, z):
+            raise RuntimeError("object_apply_failed: PBVR did not confirm the requested object coordinates.")
+        return applied
+
+    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, idempotentHint=True))
+    async def set_object_export(
+        enabled: Annotated[bool, Field(strict=True, description="true で Export を ON、false で OFF")],
+        output_directory: Annotated[str, Field(strict=True, description="ON のとき必須。PBVR クライアント側にある既存の出力フォルダー")] | None = None,
+    ) -> SetObjectExportResult:
+        """
+        処理内容：Object Editor の Server Point Object の Export を切り替える。
+        LLM向け説明：対象は CS モードの CS 型 Server Point Object のみ。Server Point Object が1件必要。
+        ON にした時点では書き出されず、サーバーから粒子データを受信し、クライアントで点群を
+        登録・更新するときに KVSML と外部バイナリを書き出す。OFF にすると保存先をクリアする。
+        Keep Initial、Keep Final によって範囲外のタイムステップが要求された場合も、
+        出力ファイル名には要求されたタイムステップが使われる。
+        完了条件(同期)：要求に対応する成功応答を受け取り、Object Editor で確認した Export の状態を返す。
+        R/W(副作用)：W
+        """
+        arguments: dict[str, bool | str] = {"IsExport": enabled}
+        if output_directory is not None:
+            arguments["ExportDirectory"] = output_directory
+        response = await transport.request("SetObjectExport", arguments=arguments)
+        if not response["ok"]:
+            error = response["error"]
+            raise RuntimeError(f"{error['code']}: {error['message']}")
+
+        applied = response["result"].get("IsExport")
+        if applied is not enabled:
+            raise RuntimeError("object_apply_failed: PBVR did not confirm the requested export setting.")
+        return SetObjectExportResult(enabled=applied)
 
 
 # MCPツールの記入例。

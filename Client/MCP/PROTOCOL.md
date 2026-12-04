@@ -31,8 +31,8 @@ UTF-8（BOMなし）JSON Linesで、LFまでが1レコードです。CRLFもJSON
 |---|---|
 | version | 数値1（Pythonは整数1を送信、PBVRは数値として1との一致を確認） |
 | request_id | 空でない文字列。PythonはUUID v4。照合にはこのIDだけを使う |
-| Command | 文字列。`GetState`、`GetScreenshot`、`ListColorMapPresets`、`SetColorMapPreset`、`SetOpacityMapExpression`、`SetTransferFunctionRange`、`SetRepetitionLevel`、`OperatePlayBackControlToolBar`、`OperateTimeStepControlToolBar`、`LoadObject`、`SetDisplay`、`SetKeepInitial`、`SetKeepFinal`、`SetFocus`、`SetObjectColor`、`SetObjectOpacity`、`SetParticleLimit`、`Connect`、`Initialize`、`Disconnect` のいずれか |
-| Arguments | `GetState`では省略可。`GetScreenshot`、`ListColorMapPresets`、`Disconnect`では省略するか空のオブジェクトを指定。`SetRepetitionLevel`ではリピートレベルを含むオブジェクト（例 `{"RepetitionLevel":8}`）。`OperatePlayBackControlToolBar`では `Button`、`OperateTimeStepControlToolBar`では `Parameter` と `Value`、`LoadObject`では `File`、`SetDisplay`では `UUID` と `IsDisplay`、`SetKeepInitial`では `UUID` と `IsKeepInitial`、`SetKeepFinal`では `UUID` と `IsKeepFinal`、`SetFocus`では `UUID` と `IsFocus`、`SetObjectColor`では `UUID` と `PolygonColor`、`SetObjectOpacity`では `UUID` と `PolygonOpacity`、`SetColorMapPreset`では `Index` と `ColorMapPreset`、`SetOpacityMapExpression`では `Index` と `Expression`、`SetTransferFunctionRange`では `Index` と `ColorRangeMode` または `OpacityRangeMode`、`SetParticleLimit`では `ParticleLimit` が必須。`Connect`と`Initialize`では省略可。指定方法は下記を参照 |
+| Command | 文字列。`GetState`、`GetScreenshot`、`ListColorMapPresets`、`SetColorMapPreset`、`SetOpacityMapExpression`、`SetTransferFunctionRange`、`SetRepetitionLevel`、`OperatePlayBackControlToolBar`、`OperateTimeStepControlToolBar`、`LoadObject`、`SetDisplay`、`SetKeepInitial`、`SetKeepFinal`、`SetFocus`、`SetObjectColor`、`SetObjectOpacity`、`SetParticleLimit`、`SetObjectCoordinate`、`SetObjectExport`、`Connect`、`Initialize`、`Disconnect` のいずれか |
+| Arguments | `GetState`では省略可。`GetScreenshot`、`ListColorMapPresets`、`Disconnect`では省略するか空のオブジェクトを指定。`SetRepetitionLevel`ではリピートレベルを含むオブジェクト（例 `{"RepetitionLevel":8}`）。`OperatePlayBackControlToolBar`では `Button`、`OperateTimeStepControlToolBar`では `Parameter` と `Value`、`LoadObject`では `File`、`SetDisplay`では `UUID` と `IsDisplay`、`SetKeepInitial`では `UUID` と `IsKeepInitial`、`SetKeepFinal`では `UUID` と `IsKeepFinal`、`SetFocus`では `UUID` と `IsFocus`、`SetObjectColor`では `UUID` と `PolygonColor`、`SetObjectOpacity`では `UUID` と `PolygonOpacity`、`SetColorMapPreset`では `Index` と `ColorMapPreset`、`SetOpacityMapExpression`では `Index` と `Expression`、`SetTransferFunctionRange`では `Index` と `ColorRangeMode` または `OpacityRangeMode`、`SetParticleLimit`では `ParticleLimit` が必須。`SetObjectCoordinate` では文字列の `CoordinateX`、`CoordinateY`、`CoordinateZ` が必須。`SetObjectExport` では真偽値の `IsExport` が必須で、ON のときは文字列の `ExportDirectory` も必須。`Connect`と`Initialize`では省略可。指定方法は下記を参照 |
 | session_id | PBVRのMCPWorker生成ごとに一意なUUID文字列（通常PBVR起動1回に1つ） |
 | ok | boolean |
 | result / error | 成功時result object、失敗時error objectのいずれか |
@@ -399,6 +399,40 @@ MCP ツール `set_particle_limit` は `particle_limit` を `Arguments.ParticleL
 | `particle_limit_timeout` | サーバ応答を 110 秒以内に受信できなかった |
 | `remote_particle_limit_failed` | サーバが更新要求を拒否した、または更新に失敗した |
 | `object_apply_failed` | 送信、応答の照合、または適用値の確認に失敗した |
+
+## `SetObjectCoordinate`
+
+MCP ツール `set_object_coordinate` は必須文字列の `x`、`y`、`z` を `Arguments.CoordinateX`、`Arguments.CoordinateY`、`Arguments.CoordinateZ` に変換します。空文字列は元の座標を使う指定です。Particle Limit と同様に Object Editor の CS・IS の Server Point Object を数えます。CS モードで、その合計が1件かつ対象が CS 型の場合に、その UUID を使って更新を要求します。サーバ側でも同じモード・型・件数を確認します。
+
+サーバの成功応答の要求 ID、UUID、3軸の値を照合し、Object Editor の適用値を確認します。同じ値を指定した場合も成功応答を確認します。ファイル応答の `result` には `UUID` と `CoordinateX`、`CoordinateY`、`CoordinateZ` が含まれ、MCP では `object_uuid`、`x`、`y`、`z` を返します。式の評価と表示粒子の更新は次のデータ要求時に行われます。
+
+| エラーコード | 条件 |
+|---|---|
+| `invalid_arguments` | 3軸の文字列が揃っていないか、NUL 文字を含む |
+| `unsupported_visualization_mode` | CS モード以外で呼び出したか、唯一の対象が IS 型 |
+| `server_point_object_not_found` | Server Point Object が存在しないか、応答待ちに対象が削除された |
+| `multiple_server_point_objects` | Object Editor に複数の Server Point Object がある |
+| `permission_denied` | Object Editor の Coordinate を操作できない |
+| `server_disconnected` | サーバに接続していないか、応答待ちに切断した |
+| `object_coordinate_busy` | 先行する Coordinate 更新のサーバ応答を待っている |
+| `object_coordinate_timeout` | サーバ応答を 110 秒以内に受信できなかった |
+| `remote_object_coordinate_failed` | サーバが更新要求を拒否した |
+| `object_apply_failed` | 送信、応答の照合、または適用値の確認に失敗した |
+
+## `SetObjectExport`
+
+MCP ツール `set_object_export` は `enabled` を `Arguments.IsExport` に、`output_directory` を `Arguments.ExportDirectory` に変換します。対象は CS モードで Object Editor に登録されている唯一の CS 型 Server Point Object です。ON のときは PBVR クライアント上に存在する出力フォルダーを指定します。OFF のときは保存先をクリアします。
+
+クライアントは適用値を確認し、同じ `request_id` の成功応答に `result.IsExport` を入れます。MCP ツールはこれを `enabled` として返します。ファイルは ON の状態で粒子データを受信し、点群を登録・更新するタイミングで書き出します。Keep Initial／Keep Final で範囲外を要求した場合も、出力ファイル名には要求したタイムステップが使われます。
+
+| エラーコード | 条件 |
+|---|---|
+| `invalid_arguments` | `IsExport` が真偽値でない、ON に必要なパスがない、パスが文字列でない、パスに NUL 文字がある、または未知の引数がある |
+| `invalid_export_directory` | ON のときに指定したパスが、クライアント上の既存フォルダーを指していない |
+| `unsupported_visualization_mode` | CS モード以外で呼び出したか、唯一の対象が CS 型でない |
+| `server_point_object_not_found` | Server Point Object が存在しない |
+| `multiple_server_point_objects` | Object Editor に複数の Server Point Object がある |
+| `object_apply_failed` | Object Editor で適用値を確認できなかった |
 
 ## `Connect`
 

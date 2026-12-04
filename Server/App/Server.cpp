@@ -1398,12 +1398,12 @@ void Server::initialize(uWS::WebSocket<false, true, PerSocket>* ws, const nlohma
         objectInfo.elementType = m_multi_volume_property_list->m_list[0].m_elem_type;
         objectInfo.fileType = m_multi_volume_property_list->m_list[0].m_file_type;
         objectInfo.stepNumber = m_multi_volume_property_list->m_total_number_steps;
-        objectInfo.tmpCoordinateX = "";
-        objectInfo.coordinateX = "";
-        objectInfo.tmpCoordinateY = "";
-        objectInfo.coordinateY = "";
-        objectInfo.tmpCoordinateZ = "";
-        objectInfo.coordinateZ = "";
+        if (m_server_mode == ServerMode::CS)
+        {
+            objectInfo.tmpCoordinateX = objectInfo.coordinateX = m_particle_property->m_x_synthesis;
+            objectInfo.tmpCoordinateY = objectInfo.coordinateY = m_particle_property->m_y_synthesis;
+            objectInfo.tmpCoordinateZ = objectInfo.coordinateZ = m_particle_property->m_z_synthesis;
+        }
         objectInfo.isExport = false;
 
         // テスクチャ無しポリゴン(.stlのみ) // FIXME:KVSMLPolygonObjectは不透明度のみ操作できるようにしたほうがいいかもしれません。
@@ -2233,7 +2233,7 @@ void Server::receiveGlyphParameter(uWS::WebSocket<false, true, PerSocket>* ws, c
     ws->publish(k_text_topic, received.dump(), uWS::OpCode::TEXT);
 }
 
-// 対象オブジェクトの粒子数上限、ポリゴンの色または不透明度を更新し、要求 ID と適用値を要求元へ返す。
+// 対象オブジェクトの座標式、粒子数上限、ポリゴンの色または不透明度を更新し、要求 ID と適用値を要求元へ返す。
 void Server::receiveObjectInfoUpdateRequest(uWS::WebSocket<false, true, PerSocket>* ws, const nlohmann::json& received)
 {
     const auto& requestId = received[Protocol::Key::RequestId];
@@ -2262,7 +2262,25 @@ void Server::receiveObjectInfoUpdateRequest(uWS::WebSocket<false, true, PerSocke
     const auto color = patch.find(Protocol::Key::PolygonColor);
     const auto opacity = patch.find(Protocol::Key::PolygonOpacity);
     const auto particleLimit = patch.find(Protocol::Key::ParticleLimit);
-    if (patch.size() != 2 || uuid == patch.end() || !uuid->is_string() ||
+    const auto coordinateX = patch.find(Protocol::Key::CoordinateX);
+    const auto coordinateY = patch.find(Protocol::Key::CoordinateY);
+    const auto coordinateZ = patch.find(Protocol::Key::CoordinateZ);
+    const bool updateCoordinates = coordinateX != patch.end() || coordinateY != patch.end() || coordinateZ != patch.end();
+    if (updateCoordinates)
+    {
+        const auto validCoordinate = [&](nlohmann::json::const_iterator coordinate)
+        {
+            return coordinate != patch.end() && coordinate->is_string() &&
+                coordinate->get_ref<const std::string&>().find('\0') == std::string::npos;
+        };
+        if (uuid == patch.end() || !uuid->is_string())
+            return sendError("Specify an ObjectEditor UUID.");
+        if (patch.size() != 4 || !validCoordinate(coordinateX) || !validCoordinate(coordinateY) || !validCoordinate(coordinateZ))
+            return sendError("Specify three coordinate expressions as strings without null characters.");
+        if (m_server_mode != ServerMode::CS)
+            return sendError("Object coordinates can only be set in CS mode.");
+    }
+    else if (patch.size() != 2 || uuid == patch.end() || !uuid->is_string() ||
         (color == patch.end() && opacity == patch.end() && particleLimit == patch.end()))
         return sendError("Specify an ObjectEditor UUID and a particle limit, polygon color, or polygon opacity.");
 
@@ -2287,7 +2305,7 @@ void Server::receiveObjectInfoUpdateRequest(uWS::WebSocket<false, true, PerSocke
             std::abs(requested - normalizedOpacity) > 1e-9)
             return sendError("Specify an opacity from 0 to 1 in increments of 0.01.");
     }
-    else
+    else if (!updateCoordinates)
     {
         if (!color->is_array() || color->size() != 3)
             return sendError("Specify three RGB integers from 0 to 255.");
@@ -2304,15 +2322,47 @@ void Server::receiveObjectInfoUpdateRequest(uWS::WebSocket<false, true, PerSocke
     if (target == m_objects->end())
         return sendError("No server object matches the specified UUID.");
 
-    if (updateParticleLimit)
+    if (updateCoordinates || updateParticleLimit)
     {
-        if (!ObjectInfoExtractor::isServerPointObject(target->format))
-            return sendError("Particle limit can only be set for a Server Point Object.");
+        if (!ObjectInfoExtractor::isServerPointObject(target->format) ||
+            (updateCoordinates && target->format != ObjectInfoExtractor::ClientServerPointObject))
+            return sendError(updateCoordinates ? "Object coordinates can only be set for a CS Server Point Object." :
+                                                 "Particle limit can only be set for a Server Point Object.");
         if (std::count_if(m_objects->begin(), m_objects->end(), [](const ObjectInfoExtractor::ObjectInfo& info) {
                 return ObjectInfoExtractor::isServerPointObject(info.format);
             }) != 1)
             return sendError("The server has multiple Server Point Objects.");
+    }
 
+    if (updateCoordinates)
+    {
+        const auto& x = coordinateX->get_ref<const std::string&>();
+        const auto& y = coordinateY->get_ref<const std::string&>();
+        const auto& z = coordinateZ->get_ref<const std::string&>();
+        const bool particleCoordinatesChanged = m_particle_property->m_x_synthesis != x ||
+            m_particle_property->m_y_synthesis != y || m_particle_property->m_z_synthesis != z;
+        if (particleCoordinatesChanged)
+        {
+            ParticleProperty candidate = *m_particle_property;
+            candidate.m_x_synthesis = x;
+            candidate.m_y_synthesis = y;
+            candidate.m_z_synthesis = z;
+            if (m_mpi_size > 1) SendParticlePropertySignal(candidate);
+            m_particle_property->m_x_synthesis.swap(candidate.m_x_synthesis);
+            m_particle_property->m_y_synthesis.swap(candidate.m_y_synthesis);
+            m_particle_property->m_z_synthesis.swap(candidate.m_z_synthesis);
+        }
+        if (particleCoordinatesChanged || target->coordinateX != x || target->coordinateY != y || target->coordinateZ != z)
+            target->needSameTimeStepReplace = true;
+        target->tmpCoordinateX = target->coordinateX = x;
+        target->tmpCoordinateY = target->coordinateY = y;
+        target->tmpCoordinateZ = target->coordinateZ = z;
+        response[Protocol::Key::CoordinateX] = target->coordinateX;
+        response[Protocol::Key::CoordinateY] = target->coordinateY;
+        response[Protocol::Key::CoordinateZ] = target->coordinateZ;
+    }
+    else if (updateParticleLimit)
+    {
         const int setting = particleLimit->get<int>();
         if (target->particleLimit != setting || m_particle_property->m_particle_limit != setting)
         {

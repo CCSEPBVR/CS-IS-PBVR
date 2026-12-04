@@ -278,6 +278,10 @@ void MainWindow::initializeMCP()
              [this]( const QString& requestId, const ObjectEditor::ObjectUpdateResult& response ) {
                  emit mcpCommandCompleted( requestId, response.result, response.code, response.message, {} );
              } );
+    connect( m_object_editor, &ObjectEditor::mcpObjectCoordinateFinished, this,
+             [this]( const QString& requestId, const ObjectEditor::ObjectUpdateResult& response ) {
+                 emit mcpCommandCompleted( requestId, response.result, response.code, response.message, {} );
+             } );
     connect( m_time_step_control_tool_bar, &TimeStepControlToolBar::dataRequestCompleted, this,
              [this]( int timeStep ) {
                  finishMCPPlayBackControlToolBarOperation( { { QString::fromUtf8( Protocol::Key::TimeStep ), timeStep } } );
@@ -319,6 +323,8 @@ const QHash<QString, MainWindow::MCPCommandHandler>& MainWindow::mcpCommandHandl
         { QString::fromUtf8( Protocol::Events::McpSetFocus ), &MainWindow::handleMCPSetFocus },
         { QString::fromUtf8( Protocol::Events::McpSetObjectColor ), &MainWindow::handleMCPSetObjectColor },
         { QString::fromUtf8( Protocol::Events::McpSetObjectOpacity ), &MainWindow::handleMCPSetObjectOpacity },
+        { QString::fromUtf8( Protocol::Events::McpSetObjectCoordinate ), &MainWindow::handleMCPSetObjectCoordinate },
+        { QString::fromUtf8( Protocol::Events::McpSetObjectExport ), &MainWindow::handleMCPSetObjectExport },
         { QString::fromUtf8( Protocol::Events::McpSetParticleLimit ), &MainWindow::handleMCPSetParticleLimit },
         { QString::fromUtf8( Protocol::Events::McpOperateTimeStepControlToolBar ), &MainWindow::handleMCPOperateTimeStepControlToolBar },
         { QString::fromUtf8( Protocol::Events::McpOperatePlayBackControlToolBar ), &MainWindow::handleMCPOperatePlayBackControlToolBar }
@@ -720,6 +726,36 @@ MainWindow::MCPCommandResult MainWindow::handleMCPSetObjectOpacity( const QStrin
 
     const auto response = m_object_editor->setObjectOpacityFromMCP( requestId, uuid, normalized );
     return { response.result, response.code, response.message, {}, response.pending };
+}
+
+// MCP の3軸の座標式を検証し、Object Editor に設定を要求する。
+MainWindow::MCPCommandResult MainWindow::handleMCPSetObjectCoordinate( const QString& requestId, const QJsonObject& arguments )
+{
+    const auto x = arguments.value( QString::fromUtf8( Protocol::Key::CoordinateX ) );
+    const auto y = arguments.value( QString::fromUtf8( Protocol::Key::CoordinateY ) );
+    const auto z = arguments.value( QString::fromUtf8( Protocol::Key::CoordinateZ ) );
+    if( arguments.size() != 3 || !x.isString() || !y.isString() || !z.isString() ||
+        x.toString().contains( QChar::Null ) || y.toString().contains( QChar::Null ) || z.toString().contains( QChar::Null ) )
+        return { {}, "invalid_arguments", "Specify three coordinate expressions as strings without null characters." };
+
+    const auto response = m_object_editor->setObjectCoordinateFromMCP( requestId, arguments );
+    return { response.result, response.code, response.message, {}, response.pending };
+}
+
+// MCP の Export 設定を検証し、Object Editor で確認した適用値を返す。
+MainWindow::MCPCommandResult MainWindow::handleMCPSetObjectExport( const QString&, const QJsonObject& arguments )
+{
+    const auto enabled = arguments.value( QString::fromUtf8( Protocol::Key::IsExport ) );
+    const auto directory = arguments.value( QString::fromUtf8( Protocol::Key::ExportDirectory ) );
+    const auto path = directory.toString();
+    const int expectedSize = directory.isUndefined() ? 1 : 2;
+    if( !enabled.isBool() || arguments.size() != expectedSize ||
+        ( !directory.isUndefined() && ( !directory.isString() || path.contains( QChar::Null ) ) ) ||
+        ( enabled.toBool() && path.trimmed().isEmpty() ) )
+        return { {}, "invalid_arguments", "Specify a boolean IsExport and, when enabling export, a non-empty ExportDirectory." };
+
+    const auto response = m_object_editor->setObjectExportFromMCP( enabled.toBool(), path );
+    return { response.result, response.code, response.message, {} };
 }
 
 // MCP の Particle Limit を整数として検証し、Object Editor に設定を要求する。

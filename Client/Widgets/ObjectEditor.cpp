@@ -8,6 +8,7 @@
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QPair>
+#include <QPersistentModelIndex>
 #include <QRegularExpression>
 #include <QSignalBlocker>
 #include <QThread>
@@ -192,6 +193,11 @@ ObjectEditor::ObjectEditor( kvs::qt::jaea::Screen* screen, WebSocketPair* websoc
     connect( &m_mcp_particle_limit_timer, &QTimer::timeout, this, [this]() {
         finishMCPParticleLimit( { {}, "particle_limit_timeout", "Timed out waiting for the server to confirm the particle limit." } );
     } );
+    m_mcp_object_coordinate_timer.setSingleShot( true );
+    m_mcp_object_coordinate_timer.setInterval( 110000 );
+    connect( &m_mcp_object_coordinate_timer, &QTimer::timeout, this, [this]() {
+        finishMCPObjectCoordinate( { {}, "object_coordinate_timeout", "Timed out waiting for the server to confirm the object coordinates." } );
+    } );
 
     // NOTE:(extraOpacityFactor)は一時的に無効にしています。必要になったら下記のコードの削除とextraOpacityFactorに関係するコードのコメント文を元に戻せば使えるはずです。
     ui->extraOpacityFactorLabel->setVisible( false );
@@ -287,6 +293,7 @@ void ObjectEditor::reset()
     finishMCPObjectColor( { {}, "server_disconnected", "The server disconnected during the object color update." } );
     finishMCPObjectOpacity( { {}, "server_disconnected", "The server disconnected during the object opacity update." } );
     finishMCPParticleLimit( { {}, "server_disconnected", "The server disconnected during the particle limit update." } );
+    finishMCPObjectCoordinate( { {}, "server_disconnected", "The server disconnected during the object coordinate update." } );
     if( !m_model ) { return; }
 
     m_pending_request_time_step = -1;
@@ -897,6 +904,7 @@ void ObjectEditor::onReceiveObjectInfoParameter( const QJsonObject& payload )
         onMCPObjectColorResponse( payload );
         onMCPObjectOpacityResponse( payload );
         onMCPParticleLimitResponse( payload );
+        onMCPObjectCoordinateResponse( payload );
         return;
     }
 
@@ -1185,6 +1193,8 @@ void ObjectEditor::onReceiveObjectDelete( const QJsonObject& payload )
     if( !payload.contains( QString::fromUtf8( Protocol::Key::UUID ) ) ) return;
 
     const QString uuid = payload[QString::fromUtf8( Protocol::Key::UUID )].toString().toUtf8();
+    if( m_mcp_object_coordinate_patch.value( QString::fromUtf8( Protocol::Key::UUID ) ) == QJsonValue( uuid ) )
+        finishMCPObjectCoordinate( { {}, "server_point_object_not_found", "The Server Point Object was removed." } );
     m_server_polygon_colors_to_confirm.remove( uuid );
     m_server_polygon_opacities_to_confirm.remove( uuid );
 
@@ -2105,21 +2115,19 @@ void ObjectEditor::onCoordinateLineEditTextChanged()
 
 void ObjectEditor::onExportButtonClicked()
 {
-    bool checked = ui->exportPushButton->isChecked();
+    const auto selectedIndexes = ui->treeView->selectionModel()->selectedIndexes();
+    if( selectedIndexes.isEmpty() ) return;
 
-    if( !checked )
+    const auto selected = selectedIndexes.first();
+    const QPersistentModelIndex index( selected.sibling( selected.row(), 0 ) );
+    if( !ui->exportPushButton->isChecked() )
     {
-        updateSelectedObjectInfoParameter(
-            []( auto &info )
-            {
-                info.isExport       = false;
-                info.exportFilePath = "";
-            }
-            );
+        applyObjectExport( index, {} );
         return;
     }
 
-    QString exportDirPath = QFileDialog::getExistingDirectory(
+    ui->exportPushButton->setChecked( index.data( Qt::UserRole ).value<ObjectInfoExtractor::ObjectInfo>().isExport );
+    const QString exportDirPath = QFileDialog::getExistingDirectory(
         this,
         tr( "Select Export Directory" ),
         QDir::homePath(),
@@ -2127,28 +2135,31 @@ void ObjectEditor::onExportButtonClicked()
         );
 
     // キャンセルされた場合
-    if( exportDirPath.isEmpty() )
-    {
-        ui->exportPushButton->setChecked( false );
-
-        updateSelectedObjectInfoParameter(
-            []( auto &info )
-            {
-                info.isExport       = false;
-                info.exportFilePath = "";
-            }
-            );
-        return;
-    }
+    if( exportDirPath.isEmpty() ) return;
 
     // 正常に選択された場合
-    updateSelectedObjectInfoParameter(
-        [exportDirPath]( auto &info )
-        {
-            info.exportFilePath = exportDirPath.toStdString();
-            info.isExport       = true;
-        }
-        );
+    applyObjectExport( index, exportDirPath );
+}
+
+// 対象行の Export 設定を更新し、モデルに保存された値と選択行のボタンを同期する。
+bool ObjectEditor::applyObjectExport( const QModelIndex& index, const QString& outputDirectory )
+{
+    const auto value = index.data( Qt::UserRole );
+    if( !value.canConvert<ObjectInfoExtractor::ObjectInfo>() ) return false;
+
+    auto info = value.value<ObjectInfoExtractor::ObjectInfo>();
+    if( info.format != ObjectInfoExtractor::ClientServerPointObject ) return false;
+
+    info.isExport = !outputDirectory.isEmpty();
+    info.exportFilePath = outputDirectory.toStdString();
+    if( !m_model->setData( index, QVariant::fromValue( info ), Qt::UserRole ) ) return false;
+
+    const auto applied = index.data( Qt::UserRole ).value<ObjectInfoExtractor::ObjectInfo>();
+    const auto selectedIndexes = ui->treeView->selectionModel()->selectedIndexes();
+    if( !selectedIndexes.isEmpty() && selectedIndexes.first().sibling( selectedIndexes.first().row(), 0 ) == index )
+        ui->exportPushButton->setChecked( applied.isExport );
+
+    return applied.uuid == info.uuid && applied.isExport == info.isExport && applied.exportFilePath == info.exportFilePath;
 }
 
 void ObjectEditor::onColorLabelDoubleClicked()
@@ -2413,6 +2424,8 @@ void ObjectEditor::onDelete()
     m_server_polygon_colors_to_confirm.remove( QString::fromUtf8( info.uuid ) );
     m_server_polygon_opacities_to_confirm.remove( QString::fromUtf8( info.uuid ) );
     m_model->removeRow( index.row() );
+    if( m_mcp_object_coordinate_patch.value( QString::fromUtf8( Protocol::Key::UUID ) ) == QJsonValue( QString::fromStdString( info.uuid ) ) )
+        finishMCPObjectCoordinate( { {}, "server_point_object_not_found", "The Server Point Object was removed." } );
 
     calculateTotalMinMaxTimeStep();
     m_screen->update();
@@ -3013,6 +3026,169 @@ void ObjectEditor::finishMCPParticleLimit( const ObjectUpdateResult& response )
     emit mcpParticleLimitFinished( requestId, response );
 }
 
+// CS モードで唯一のサーバポイントオブジェクトの Export を切り替え、確認した状態を返す。
+ObjectEditor::ObjectUpdateResult ObjectEditor::setObjectExportFromMCP( bool enabled, const QString& outputDirectory )
+{
+    Q_ASSERT( QThread::currentThread() == thread() );
+    if( *m_viz_mode != Viz::Mode::LocalClientAndServer && *m_viz_mode != Viz::Mode::RemoteClientAndServer )
+        return { {}, "unsupported_visualization_mode", "Object export can only be set in CS mode." };
+
+    const auto objects = serverPointObjects();
+    if( objects.isEmpty() )
+        return { {}, "server_point_object_not_found", "Object Editor has no Server Point Object." };
+    if( objects.size() != 1 )
+        return { {}, "multiple_server_point_objects", "Object Editor has multiple Server Point Objects." };
+    const auto index = objects.first()->index();
+    const auto info = index.data( Qt::UserRole ).value<ObjectInfoExtractor::ObjectInfo>();
+    if( info.format != ObjectInfoExtractor::ClientServerPointObject )
+        return { {}, "unsupported_visualization_mode", "Object export can only be set for a CS Server Point Object." };
+
+    QString directory;
+    if( enabled )
+    {
+        const QFileInfo directoryInfo( outputDirectory );
+        if( outputDirectory.isEmpty() || !directoryInfo.isDir() )
+            return { {}, "invalid_export_directory", "The export directory must be an existing directory on the PBVR client." };
+        directory = directoryInfo.absoluteFilePath();
+    }
+
+    if( !applyObjectExport( index, directory ) )
+        return { {}, "object_apply_failed", "Object Editor could not confirm the requested export setting." };
+
+    return { { { QString::fromUtf8( Protocol::Key::IsExport ), enabled } }, {}, {} };
+}
+
+// 唯一のサーバポイントオブジェクトが CS 型の場合に、3軸の座標式の更新を要求する。
+ObjectEditor::ObjectUpdateResult ObjectEditor::setObjectCoordinateFromMCP( const QString& requestId, const QJsonObject& coordinates )
+{
+    Q_ASSERT( QThread::currentThread() == thread() );
+    if( *m_viz_mode != Viz::Mode::LocalClientAndServer && *m_viz_mode != Viz::Mode::RemoteClientAndServer )
+        return { {}, "unsupported_visualization_mode", "Object coordinates can only be set in CS mode." };
+
+    const auto objects = serverPointObjects();
+    if( objects.isEmpty() )
+        return { {}, "server_point_object_not_found", "Object Editor has no Server Point Object." };
+    if( objects.size() != 1 )
+        return { {}, "multiple_server_point_objects", "Object Editor has multiple Server Point Objects." };
+    const auto info = objects.first()->data( Qt::UserRole ).value<ObjectInfoExtractor::ObjectInfo>();
+    if( info.format != ObjectInfoExtractor::ClientServerPointObject )
+        return { {}, "unsupported_visualization_mode", "Object coordinates can only be set for a CS Server Point Object." };
+
+    if( !m_web_sockets->isConnected() )
+        return { {}, "server_disconnected", "The server is disconnected." };
+    if( !m_is_operator || !ui->applyPushButton->isEnabled() )
+        return { {}, "permission_denied", "ObjectEditor controls are disabled for this client." };
+    if( !m_mcp_object_coordinate_request_id.isEmpty() )
+        return { {}, "object_coordinate_busy", "Another object coordinate update is waiting for the server." };
+
+    auto patch = coordinates;
+    patch[QString::fromUtf8( Protocol::Key::UUID )] = QString::fromStdString( info.uuid );
+    if( !sendObjectInfoPatch( patch, requestId ) )
+        return { {}, "object_apply_failed", "ObjectEditor could not queue the coordinate update for the server." };
+
+    m_mcp_object_coordinate_initial_draft = {
+        { QString::fromUtf8( Protocol::Key::CoordinateX ), QString::fromStdString( info.tmpCoordinateX ) },
+        { QString::fromUtf8( Protocol::Key::CoordinateY ), QString::fromStdString( info.tmpCoordinateY ) },
+        { QString::fromUtf8( Protocol::Key::CoordinateZ ), QString::fromStdString( info.tmpCoordinateZ ) }
+    };
+    m_mcp_object_coordinate_request_id = requestId;
+    m_mcp_object_coordinate_patch = patch;
+    m_mcp_object_coordinate_timer.start();
+    return { {}, {}, {}, true };
+}
+
+// 応答の UUID と3軸の値を照合し、モデルに反映した確定値を返す。
+void ObjectEditor::onMCPObjectCoordinateResponse( const QJsonObject& payload )
+{
+    const auto requestId = payload.value( QString::fromUtf8( Protocol::Key::RequestId ) ).toString();
+    if( requestId.isEmpty() || requestId != m_mcp_object_coordinate_request_id ) return;
+
+    if( !payload.value( QString::fromUtf8( Protocol::Key::Status ) ).toBool() )
+    {
+        const auto message = payload.value( QString::fromUtf8( Protocol::Key::Message ) ).toString();
+        finishMCPObjectCoordinate( { {}, "remote_object_coordinate_failed", message.isEmpty() ?
+            QString( "The server did not confirm the coordinate update." ) : message } );
+        return;
+    }
+
+    for( auto it = m_mcp_object_coordinate_patch.constBegin(); it != m_mcp_object_coordinate_patch.constEnd(); ++it )
+    {
+        if( payload.value( it.key() ) == it.value() ) continue;
+        finishMCPObjectCoordinate( { {}, "object_apply_failed", "The server response did not match the requested object UUID and coordinates." } );
+        return;
+    }
+
+    const auto uuidKey = QString::fromUtf8( Protocol::Key::UUID );
+    const auto uuid = payload.value( uuidKey ).toString();
+    const auto objects = serverPointObjects();
+    const auto target = std::find_if( objects.cbegin(), objects.cend(), [&]( const QStandardItem* item )
+    {
+        const auto info = item->data( Qt::UserRole ).value<ObjectInfoExtractor::ObjectInfo>();
+        return info.format == ObjectInfoExtractor::ClientServerPointObject && QString::fromStdString( info.uuid ) == uuid;
+    } );
+    if( target == objects.cend() )
+    {
+        finishMCPObjectCoordinate( { {}, "server_point_object_not_found", "The CS Server Point Object is no longer registered." } );
+        return;
+    }
+
+    auto* item = *target;
+    const auto xKey = QString::fromUtf8( Protocol::Key::CoordinateX );
+    const auto yKey = QString::fromUtf8( Protocol::Key::CoordinateY );
+    const auto zKey = QString::fromUtf8( Protocol::Key::CoordinateZ );
+    auto info = item->data( Qt::UserRole ).value<ObjectInfoExtractor::ObjectInfo>();
+    const auto applyCoordinate = [&]( const QString& key, std::string& applied, std::string& draft )
+    {
+        if( m_mcp_object_coordinate_gui_changes.contains( key ) ) return;
+        const auto confirmed = payload.value( key ).toString().toStdString();
+        // 応答を待つ間に入力された式は未適用の編集として保持する。
+        if( draft == applied || QString::fromStdString( draft ) == m_mcp_object_coordinate_initial_draft.value( key ).toString() )
+            draft = confirmed;
+        applied = confirmed;
+    };
+    applyCoordinate( xKey, info.coordinateX, info.tmpCoordinateX );
+    applyCoordinate( yKey, info.coordinateY, info.tmpCoordinateY );
+    applyCoordinate( zKey, info.coordinateZ, info.tmpCoordinateZ );
+    item->setData( QVariant::fromValue( info ), Qt::UserRole );
+    if( ui->treeView->currentIndex().row() == item->row() )
+    {
+        const QSignalBlocker xBlocker( ui->coordinateXLineEdit );
+        const QSignalBlocker yBlocker( ui->coordinateYLineEdit );
+        const QSignalBlocker zBlocker( ui->coordinateZLineEdit );
+        ui->coordinateXLineEdit->setText( QString::fromStdString( info.tmpCoordinateX ) );
+        ui->coordinateYLineEdit->setText( QString::fromStdString( info.tmpCoordinateY ) );
+        ui->coordinateZLineEdit->setText( QString::fromStdString( info.tmpCoordinateZ ) );
+    }
+
+    const auto applied = item->data( Qt::UserRole ).value<ObjectInfoExtractor::ObjectInfo>();
+    if( applied.coordinateX != payload.value( xKey ).toString().toStdString() ||
+        applied.coordinateY != payload.value( yKey ).toString().toStdString() ||
+        applied.coordinateZ != payload.value( zKey ).toString().toStdString() )
+    {
+        finishMCPObjectCoordinate( { {}, "object_apply_failed", "ObjectEditor could not confirm the requested coordinates after a concurrent change." } );
+        return;
+    }
+    finishMCPObjectCoordinate( { {
+        { uuidKey, QString::fromStdString( applied.uuid ) },
+        { xKey, QString::fromStdString( applied.coordinateX ) },
+        { yKey, QString::fromStdString( applied.coordinateY ) },
+        { zKey, QString::fromStdString( applied.coordinateZ ) }
+    }, {}, {} } );
+}
+
+// 保留中の座標更新を終了し、元の MCP 要求 ID と結果を通知する。
+void ObjectEditor::finishMCPObjectCoordinate( const ObjectUpdateResult& response )
+{
+    if( m_mcp_object_coordinate_request_id.isEmpty() ) return;
+    const auto requestId = m_mcp_object_coordinate_request_id;
+    m_mcp_object_coordinate_timer.stop();
+    m_mcp_object_coordinate_request_id.clear();
+    m_mcp_object_coordinate_patch = {};
+    m_mcp_object_coordinate_initial_draft = {};
+    m_mcp_object_coordinate_gui_changes.clear();
+    emit mcpObjectCoordinateFinished( requestId, response );
+}
+
 // 設定差分とフォーカス範囲を既存の ObjectInfoParameter メッセージで送信キューに追加する。
 bool ObjectEditor::sendObjectInfoChanges( const QJsonArray& patches, const kvs::Vec3& minCoords, const kvs::Vec3& maxCoords )
 {
@@ -3072,6 +3248,7 @@ bool ObjectEditor::applyObjectChanges( bool requireServerQueue )
     QSet<QString> changedPolygonOpacities;
     bool supersedesMCPOpacity = false;
     std::optional<int> appliedPendingParticleLimit;
+    QSet<QString> changedPendingCoordinates;
 
     for( int row = 0; row < m_model->rowCount(); ++row )
     {
@@ -3141,6 +3318,9 @@ bool ObjectEditor::applyObjectChanges( bool requireServerQueue )
             {
                 dst = src;
                 patch[key] = QString::fromUtf8( dst );
+                if( m_mcp_object_coordinate_patch.value( QString::fromUtf8( Protocol::Key::UUID ) ) ==
+                    QJsonValue( QString::fromStdString( objectInfo.uuid ) ) )
+                    changedPendingCoordinates.insert( key );
             }
         };
         updateCoord( QString::fromUtf8( Protocol::Key::CoordinateX ), objectInfo.coordinateX, objectInfo.tmpCoordinateX );
@@ -3217,6 +3397,9 @@ bool ObjectEditor::applyObjectChanges( bool requireServerQueue )
     refreshFocusCoords();
 
     const bool sent = requireServerQueue || sendChanges();
+    if( sent ) m_mcp_object_coordinate_gui_changes.unite( changedPendingCoordinates );
+    else if( !changedPendingCoordinates.isEmpty() )
+        finishMCPObjectCoordinate( { {}, "object_apply_failed", "A concurrent ObjectEditor coordinate change could not be sent to the server." } );
     if( appliedPendingParticleLimit )
     {
         m_mcp_particle_limit_superseded = *appliedPendingParticleLimit != m_mcp_particle_limit;

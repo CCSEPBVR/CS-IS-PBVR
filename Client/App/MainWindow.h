@@ -186,6 +186,8 @@ private:
     MCPCommandResult handleMCPSetObjectColor( const QString& requestId, const QJsonObject& arguments );
     MCPCommandResult handleMCPSetObjectOpacity( const QString& requestId, const QJsonObject& arguments );
     MCPCommandResult handleMCPSetParticleLimit( const QString& requestId, const QJsonObject& arguments );
+    MCPCommandResult handleMCPSetObjectCoordinate( const QString& requestId, const QJsonObject& arguments );
+    MCPCommandResult handleMCPSetObjectExport( const QString& requestId, const QJsonObject& arguments );
     MCPCommandResult handleMCPOperateTimeStepControlToolBar( const QString&, const QJsonObject& arguments );
     MCPCommandResult handleMCPOperatePlayBackControlToolBar( const QString& requestId, const QJsonObject& arguments );
     void finishMCPPlayBackControlToolBarOperation( QVariantMap result, const QString& code = {}, const QString& message = {} );
