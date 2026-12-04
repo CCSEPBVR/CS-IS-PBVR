@@ -4,6 +4,7 @@ import logging
 from mcp.server.fastmcp import FastMCP
 
 from tools import (
+    color_map_selector_tool_bar,
     communication,
     main_window,
     object_editor,
@@ -23,6 +24,7 @@ mcp = FastMCP("PBVR")
 transport = FileTransport.from_environment()
 
 main_window.register_tools(mcp, transport)
+color_map_selector_tool_bar.register_tools(mcp, transport)
 repetition_level_control.register_tools(mcp, transport)
 point_size_control.register_tools(mcp, transport)
 shading_control.register_tools(mcp, transport)

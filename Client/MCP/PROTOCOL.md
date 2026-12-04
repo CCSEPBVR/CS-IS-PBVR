@@ -31,8 +31,8 @@ UTF-8（BOMなし）JSON Linesで、LFまでが1レコードです。CRLFもJSON
 |---|---|
 | version | 数値1（Pythonは整数1を送信、PBVRは数値として1との一致を確認） |
 | request_id | 空でない文字列。PythonはUUID v4。照合にはこのIDだけを使う |
-| Command | 文字列。`GetState`、`GetScreenshot`、`ListColorMapPresets`、`SetColorMapPreset`、`SetOpacityMapExpression`、`SetTransferFunctionRange`、`SetRepetitionLevel`、`SetPointSize`、`SetShading`、`SetVolumeTransform`、`OperatePlayBackControlToolBar`、`OperateTimeStepControlToolBar`、`LoadObject`、`DeleteObject`、`SetDisplay`、`SetKeepInitial`、`SetKeepFinal`、`SetFocus`、`SetObjectColor`、`SetObjectOpacity`、`SetParticleLimit`、`SetObjectCoordinate`、`SetObjectExport`、`Connect`、`Initialize`、`Disconnect` のいずれか |
-| Arguments | `GetState`では省略可。`GetScreenshot`、`ListColorMapPresets`、`Disconnect`では省略するか空のオブジェクトを指定。`SetRepetitionLevel`ではリピートレベルを含むオブジェクト（例 `{"RepetitionLevel":8}`）。`SetPointSize` では数値の `PointSize` のみを指定。`SetShading` では方式または係数を1項目以上指定。`SetVolumeTransform` では `Translation`、`Scale`、`Rotation` をすべて指定。`OperatePlayBackControlToolBar`では `Button`、`OperateTimeStepControlToolBar`では `Parameter` と `Value`、`LoadObject`では `File`、`DeleteObject` では `UUID`、`SetDisplay`では `UUID` と `IsDisplay`、`SetKeepInitial`では `UUID` と `IsKeepInitial`、`SetKeepFinal`では `UUID` と `IsKeepFinal`、`SetFocus`では `UUID` と `IsFocus`、`SetObjectColor`では `UUID` と `PolygonColor`、`SetObjectOpacity`では `UUID` と `PolygonOpacity`、`SetColorMapPreset`では `Index` と `ColorMapPreset`、`SetOpacityMapExpression`では `Index` と `Expression`、`SetTransferFunctionRange`では `Index` と `ColorRangeMode` または `OpacityRangeMode`、`SetParticleLimit`では `ParticleLimit` が必須。`SetObjectCoordinate` では文字列の `CoordinateX`、`CoordinateY`、`CoordinateZ` が必須。`SetObjectExport` では真偽値の `IsExport` が必須で、ON のときは文字列の `ExportDirectory` も必須。`Connect`と`Initialize`では省略可。指定方法は下記を参照 |
+| Command | 文字列。`GetState`、`GetScreenshot`、`ListColorMapPresets`、`SetColorMapSelectorToolBar`、`SetColorMapPreset`、`SetOpacityMapExpression`、`SetTransferFunctionRange`、`SetRepetitionLevel`、`SetPointSize`、`SetShading`、`SetVolumeTransform`、`OperatePlayBackControlToolBar`、`OperateTimeStepControlToolBar`、`LoadObject`、`DeleteObject`、`SetDisplay`、`SetKeepInitial`、`SetKeepFinal`、`SetFocus`、`SetObjectColor`、`SetObjectOpacity`、`SetParticleLimit`、`SetObjectCoordinate`、`SetObjectExport`、`Connect`、`Initialize`、`Disconnect` のいずれか |
+| Arguments | `GetState`では省略可。`GetScreenshot`、`ListColorMapPresets`、`Disconnect`では省略するか空のオブジェクトを指定。`SetColorMapSelectorToolBar` では 0 始まりの整数 `Index` のみを指定。`SetRepetitionLevel`ではリピートレベルを含むオブジェクト（例 `{"RepetitionLevel":8}`）。`SetPointSize` では数値の `PointSize` のみを指定。`SetShading` では方式または係数を1項目以上指定。`SetVolumeTransform` では `Translation`、`Scale`、`Rotation` をすべて指定。`OperatePlayBackControlToolBar`では `Button`、`OperateTimeStepControlToolBar`では `Parameter` と `Value`、`LoadObject`では `File`、`DeleteObject` では `UUID`、`SetDisplay`では `UUID` と `IsDisplay`、`SetKeepInitial`では `UUID` と `IsKeepInitial`、`SetKeepFinal`では `UUID` と `IsKeepFinal`、`SetFocus`では `UUID` と `IsFocus`、`SetObjectColor`では `UUID` と `PolygonColor`、`SetObjectOpacity`では `UUID` と `PolygonOpacity`、`SetColorMapPreset`では `Index` と `ColorMapPreset`、`SetOpacityMapExpression`では `Index` と `Expression`、`SetTransferFunctionRange`では `Index` と `ColorRangeMode` または `OpacityRangeMode`、`SetParticleLimit`では `ParticleLimit` が必須。`SetObjectCoordinate` では文字列の `CoordinateX`、`CoordinateY`、`CoordinateZ` が必須。`SetObjectExport` では真偽値の `IsExport` が必須で、ON のときは文字列の `ExportDirectory` も必須。`Connect`と`Initialize`では省略可。指定方法は下記を参照 |
 | session_id | PBVRのMCPWorker生成ごとに一意なUUID文字列（通常PBVR起動1回に1つ） |
 | ok | boolean |
 | result / error | 成功時result object、失敗時error objectのいずれか |
@@ -273,6 +273,17 @@ GUI の Apply と同様に、データ要求の処理中でも受け付けます
 
 エラー時は伝達関数の設定を変更しません。PBVR のエラーコードとメッセージは MCP ツールエラーとして返ります。
 最小と最大の大小は MCP の要求でだけ確認します。GUI の入力欄の動作は変わりません。
+
+## `SetColorMapSelectorToolBar`
+
+MCP ツール `set_color_map_selector_tool_bar` は、公開引数 `index` を `Arguments.Index` に変換します。値は現在の ColorMapSelectorToolBar の選択肢を指す 0 始まりの整数です。
+
+GUI スレッドで選択し、既存の選択変更処理で凡例のカラーマップと、範囲設定に応じた Server Side MinMax または User Defined MinMax を更新します。選択済みの項目を再指定した場合も成功します。ファイル応答の `result` と MCP ツールの成功応答は、コンボボックスから読み戻した `selected_label` と `selected_index` を返します。たとえば通常モードの `index: 1` では `{"selected_label":"C2","selected_index":1}` を返します。描画完了は待ちません。
+
+| エラーコード | 条件 |
+|---|---|
+| `invalid_arguments` | `Index` が不足、整数でない、または現在の選択肢の範囲外。選択肢が空の場合や余分な引数がある場合も含む |
+| `selection_failed` | 適用後に読み戻したインデックスが指定値と異なる |
 
 ## `OperatePlayBackControlToolBar`
 
@@ -622,6 +633,8 @@ GUI入力欄の未適用値は読みません。データ要求や設定変更�
 | repetition_level | integer、無次元 | StochasticRenderingCompositor.repetitionLevel()の適用済み値。LODの一時描画回数ではない |
 | current_time_step | integer/null、ステップ番号 | TimeStepControlToolBar.onDataRequestCompletedで記録した最後の全体完了値。Next入力/pendingではない。完了前・登録データなしではnull |
 | shading | object | Shading Control の現在値。項目名と範囲は `SetShading` の結果と同じ |
+| color_map_selector.selected_label | string/null | ColorMapSelectorToolBar で選択中の項目の表示名（`C2`、`Variance` など）。未選択の場合は null |
+| color_map_selector.selected_index | integer/null、0 始まり | ColorMapSelectorToolBar で選択中の項目のインデックス。未選択の場合は null |
 | total_particles | integer、粒子数 | Total Particles ツールバーが直近のデータ要求完了時に集計した値。表示中の粒子描画用 PointObject の頂点数を合計する。起動直後、全データ削除後、切断後、集計対象がない場合は 0 |
 | objects | array of object | ObjectEditorのモデルに登録された全データ。データ登録なしは[]。内部Dummy、補助図形は含めない |
 

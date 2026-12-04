@@ -41,6 +41,7 @@ IPv4 または IPv6 アドレスを指定すると、今回の接続だけホス
 `set_color_map_preset` は `tf_index`（0 が GUI の C1）で指定した伝達関数のカラーマップを `name` のプリセットに置き換え、Transfer Function Editor の Apply を実行します。送信済みの設定への反映結果は `applied` に入ります。可視化に反映するときは、続けて `operate_play_back_control_tool_bar` に `{"button":"jump"}` を渡します。
 `set_opacity_map_expression` は `tf_index`（0 が GUI の O1）で指定した伝達関数の不透明度マップを、`x`（値の範囲の下端が 0、上端が 1）の式 `expression` の評価結果に置き換え、Transfer Function Editor の Apply を実行します。送信済みの設定への反映結果は `applied`、不透明度の最小値と最大値は `min_opacity` と `max_opacity` に入ります。可視化に反映するときは、続けて `operate_play_back_control_tool_bar` に `{"button":"jump"}` を渡します。
 `set_transfer_function_range` は `tf_index` で指定した伝達関数の色（`channel` が `color`）または不透明度（`opacity`）について、値の範囲を設定し、Transfer Function Editor の Apply を実行します。`mode` が `user` のときは `range_min` から `range_max` まで、`server` のときはサーバがデータから求めた最小・最大が範囲になります。送信済みの設定への反映結果は `applied`、範囲の決め方と値は `mode`、`user_min`、`user_max`、サーバから届いたデータの最小・最大は `server_min`、`server_max` に入ります。可視化に反映するときは、続けて `operate_play_back_control_tool_bar` に `{"button":"jump"}` を渡します。
+`set_color_map_selector_tool_bar` は、0 始まりの `index` でスクリーンの凡例バーに表示する項目を選択します。適用後の `selected_label` と `selected_index` は、`get_state` の `result.color_map_selector` でも確認できます。
 要求・応答はUTF-8のJSON Linesで、`request_id`により照合します。自動再送は行いません。
 
 通常画面版のWindows・macOS Clientを対象とします。ローカル接続では接続元アプリとPBVRを同一端末で起動します。
@@ -224,7 +225,7 @@ PBVR Clientは起動時に不足している通信ファイルを作成し、既
    args = ["/Users/your-user/path/to/CS-IS-PBVR/Client/MCP/server.py"]
    cwd = "/Users/your-user/path/to/CS-IS-PBVR/Client/MCP"
    tool_timeout_sec = 180
-   enabled_tools = ["get_state", "get_screenshot", "list_color_map_presets", "set_color_map_preset", "set_opacity_map_expression", "set_transfer_function_range", "set_repetition_level", "set_point_size", "set_shading", "set_volume_transform", "operate_play_back_control_tool_bar", "operate_time_step_control_tool_bar", "load_object", "delete_object", "set_display", "set_keep_initial", "set_keep_final", "set_focus", "set_object_color", "set_object_opacity", "set_particle_limit", "set_object_coordinate", "set_object_export", "connect", "initialize", "disconnect"]
+   enabled_tools = ["get_state", "get_screenshot", "list_color_map_presets", "set_color_map_selector_tool_bar", "set_color_map_preset", "set_opacity_map_expression", "set_transfer_function_range", "set_repetition_level", "set_point_size", "set_shading", "set_volume_transform", "operate_play_back_control_tool_bar", "operate_time_step_control_tool_bar", "load_object", "delete_object", "set_display", "set_keep_initial", "set_keep_final", "set_focus", "set_object_color", "set_object_opacity", "set_particle_limit", "set_object_coordinate", "set_object_export", "connect", "initialize", "disconnect"]
 
    [mcp_servers.pbvr.env]
    PBVR_CTRL_DIR = "/Users/your-user/path/to/CS-IS-PBVR/Client/MCP/ctrl"
@@ -362,7 +363,7 @@ Windowsが開いているファイルの削除・置換を拒否する場合、�
 
 1. 両プロセスに同じ既存の絶対通信パスを設定し、PBVR→接続元アプリの順で起動する。
    macOSではMCP受付がWindows専用エラーにならないこと、日本語・空白を含むパスでも接続できることを確認する。
-2. 公開ツールに`get_state`、`get_screenshot`、`list_color_map_presets`、`set_color_map_preset`、`set_opacity_map_expression`、`set_transfer_function_range`、`set_repetition_level`、`set_point_size`、`set_shading`、`set_volume_transform`、`operate_play_back_control_tool_bar`、`operate_time_step_control_tool_bar`、`load_object`、`delete_object`、`set_display`、`set_keep_initial`、`set_keep_final`、`set_focus`、`set_object_color`、`set_object_opacity`、`set_particle_limit`、`set_object_coordinate`、`set_object_export`、`connect`、`initialize`、`disconnect`が表示されることを確認し、`get_state`を呼び出す。
+2. 公開ツールに`get_state`、`get_screenshot`、`list_color_map_presets`、`set_color_map_selector_tool_bar`、`set_color_map_preset`、`set_opacity_map_expression`、`set_transfer_function_range`、`set_repetition_level`、`set_point_size`、`set_shading`、`set_volume_transform`、`operate_play_back_control_tool_bar`、`operate_time_step_control_tool_bar`、`load_object`、`delete_object`、`set_display`、`set_keep_initial`、`set_keep_final`、`set_focus`、`set_object_color`、`set_object_opacity`、`set_particle_limit`、`set_object_coordinate`、`set_object_export`、`connect`、`initialize`、`disconnect`が表示されることを確認し、`get_state`を呼び出す。
    `ok:true`、空データでは`objects:[]`・`current_time_step:null`・`total_particles:0`を確認する。
    空データの状態で `operate_time_step_control_tool_bar` に `{"parameter":"min","value":0}` を渡し、`time_step_range_unavailable` が返り、Min 欄が変わらないことを確認する。
    データ登録後もGUIの適用済み状態と応答を照合し、取得が設定変更やデータ要求を起こさないことを確認する。

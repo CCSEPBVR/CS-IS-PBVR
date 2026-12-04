@@ -174,6 +174,10 @@ inline constexpr std::string_view McpColorMapPreset         = "ColorMapPreset";
 inline constexpr std::string_view McpExpression             = "Expression";
 inline constexpr std::string_view McpMinOpacity             = "MinOpacity";
 inline constexpr std::string_view McpMaxOpacity             = "MaxOpacity";
+inline constexpr std::string_view McpColorMapSelector       = "color_map_selector";
+inline constexpr std::string_view McpColorMapSelectedLabel  = "selected_label";
+inline constexpr std::string_view McpColorMapSelectedIndex  = "selected_index";
+inline constexpr std::string_view McpColorMapSelectorIndex  = "Index";
 
 // GlyphEditor
 inline constexpr std::string_view Type                      = "Type"; // FIXME:リモートファイルダイアログと重複している。
@@ -257,6 +261,7 @@ inline constexpr std::string_view McpListColorMapPresets        = "ListColorMapP
 inline constexpr std::string_view McpSetColorMapPreset          = "SetColorMapPreset";
 inline constexpr std::string_view McpSetOpacityMapExpression    = "SetOpacityMapExpression";
 inline constexpr std::string_view McpSetTransferFunctionRange   = "SetTransferFunctionRange";
+inline constexpr std::string_view McpSetColorMapSelectorToolBar  = "SetColorMapSelectorToolBar";
 inline constexpr std::string_view McpConnect                    = "Connect";
 inline constexpr std::string_view McpDisconnect                 = "Disconnect";
 inline constexpr std::string_view McpSetRepetitionLevel         = "SetRepetitionLevel";

@@ -348,6 +348,7 @@ const QHash<QString, MainWindow::MCPCommandHandler>& MainWindow::mcpCommandHandl
         { QString::fromUtf8( Protocol::Events::McpSetColorMapPreset ), &MainWindow::handleMCPSetColorMapPreset },
         { QString::fromUtf8( Protocol::Events::McpSetOpacityMapExpression ), &MainWindow::handleMCPSetOpacityMapExpression },
         { QString::fromUtf8( Protocol::Events::McpSetTransferFunctionRange ), &MainWindow::handleMCPSetTransferFunctionRange },
+        { QString::fromUtf8( Protocol::Events::McpSetColorMapSelectorToolBar ), &MainWindow::handleMCPSetColorMapSelectorToolBar },
         { QString::fromUtf8( Protocol::Events::McpConnect ), &MainWindow::handleMCPConnect },
         { QString::fromUtf8( Protocol::Events::Initialize ), &MainWindow::handleMCPInitialize },
         { QString::fromUtf8( Protocol::Events::McpDisconnect ), &MainWindow::handleMCPDisconnect },
@@ -394,6 +395,11 @@ MainWindow::MCPCommandResult MainWindow::handleMCPGetState( const QString&, cons
                                      m_object_editor, m_time_step_control_tool_bar,
                                      m_total_particles_tool_bar->totalParticles() );
     result.insert( QString::fromUtf8( Protocol::Key::McpShading ), shadingResult( m_shading_control->settings() ) );
+    const auto selection = m_color_map_bar_selector_tool_bar->currentSelection();
+    result.insert( QString::fromUtf8( Protocol::Key::McpColorMapSelector ), QVariantMap{
+        { QString::fromUtf8( Protocol::Key::McpColorMapSelectedLabel ), selection ? QVariant( selection->label ) : QVariant() },
+        { QString::fromUtf8( Protocol::Key::McpColorMapSelectedIndex ), selection ? QVariant( selection->index ) : QVariant() }
+    } );
     return { result, {}, {} };
 }
 
@@ -570,6 +576,31 @@ MainWindow::MCPCommandResult MainWindow::handleMCPSetTransferFunctionRange( cons
                    { serverMaxKey, state.serverMax } }, {}, {} };
     }
     Q_UNREACHABLE();
+}
+
+// 指定したインデックスを凡例バーの選択に適用し、反映後の表示名とインデックスを返す。
+MainWindow::MCPCommandResult MainWindow::handleMCPSetColorMapSelectorToolBar( const QString&, const QJsonObject& arguments )
+{
+    const int index = arguments.value( QString::fromUtf8( Protocol::Key::McpColorMapSelectorIndex ) ).toInt( -1 );
+    if( arguments.size() != 1 || index < 0 )
+    {
+        return { {}, "invalid_arguments", "Specify one non-negative integer Index value." };
+    }
+
+    const auto selection = m_color_map_bar_selector_tool_bar->selectIndex( index );
+    if( !selection )
+    {
+        return { {}, "invalid_arguments", "Index must refer to an available ColorMapSelectorToolBar item." };
+    }
+    if( selection->index != index )
+    {
+        return { {}, "selection_failed", "The requested ColorMapSelectorToolBar item was not selected." };
+    }
+
+    return { {
+        { QString::fromUtf8( Protocol::Key::McpColorMapSelectedLabel ), selection->label },
+        { QString::fromUtf8( Protocol::Key::McpColorMapSelectedIndex ), selection->index }
+    }, {}, {} };
 }
 
 // 引数のリピートレベルを適用し、適用後の値またはエラーを返す。
