@@ -240,6 +240,7 @@ inline constexpr std::string_view McpGetScreenshot              = "GetScreenshot
 inline constexpr std::string_view McpListColorMapPresets        = "ListColorMapPresets";
 inline constexpr std::string_view McpSetColorMapPreset          = "SetColorMapPreset";
 inline constexpr std::string_view McpSetOpacityMapExpression    = "SetOpacityMapExpression";
+inline constexpr std::string_view McpSetTransferFunctionRange   = "SetTransferFunctionRange";
 inline constexpr std::string_view McpConnect                    = "Connect";
 inline constexpr std::string_view McpDisconnect                 = "Disconnect";
 inline constexpr std::string_view McpSetRepetitionLevel         = "SetRepetitionLevel";

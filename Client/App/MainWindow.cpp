@@ -303,6 +303,7 @@ const QHash<QString, MainWindow::MCPCommandHandler>& MainWindow::mcpCommandHandl
         { QString::fromUtf8( Protocol::Events::McpListColorMapPresets ), &MainWindow::handleMCPListColorMapPresets },
         { QString::fromUtf8( Protocol::Events::McpSetColorMapPreset ), &MainWindow::handleMCPSetColorMapPreset },
         { QString::fromUtf8( Protocol::Events::McpSetOpacityMapExpression ), &MainWindow::handleMCPSetOpacityMapExpression },
+        { QString::fromUtf8( Protocol::Events::McpSetTransferFunctionRange ), &MainWindow::handleMCPSetTransferFunctionRange },
         { QString::fromUtf8( Protocol::Events::McpConnect ), &MainWindow::handleMCPConnect },
         { QString::fromUtf8( Protocol::Events::Initialize ), &MainWindow::handleMCPInitialize },
         { QString::fromUtf8( Protocol::Events::McpDisconnect ), &MainWindow::handleMCPDisconnect },
@@ -457,6 +458,62 @@ MainWindow::MCPCommandResult MainWindow::handleMCPSetOpacityMapExpression( const
         return { { { QString::fromUtf8( Protocol::Key::McpApplied ), applied == Result::Applied },
                    { QString::fromUtf8( Protocol::Key::McpMinOpacity ), minOpacity },
                    { QString::fromUtf8( Protocol::Key::McpMaxOpacity ), maxOpacity } }, {}, {} };
+    }
+    Q_UNREACHABLE();
+}
+
+// 伝達関数の番号と値の範囲の指定を検証し、範囲の適用結果またはエラーを返す。
+MainWindow::MCPCommandResult MainWindow::handleMCPSetTransferFunctionRange( const QString&, const QJsonObject& arguments )
+{
+    // 色と不透明度のどちらの範囲かは、含まれているキーで判別する。キーは Transfer Function Editor がサーバへ送るものと同じ。
+    const bool isColor = arguments.contains( QString::fromUtf8( Protocol::Key::ColorRangeMode ) );
+    const bool isOpacity = arguments.contains( QString::fromUtf8( Protocol::Key::OpacityRangeMode ) );
+    const auto modeKey = QString::fromUtf8( isColor ? Protocol::Key::ColorRangeMode : Protocol::Key::OpacityRangeMode );
+    const auto userMinKey = QString::fromUtf8( isColor ? Protocol::Key::ColorUserRangeMin : Protocol::Key::OpacityUserRangeMin );
+    const auto userMaxKey = QString::fromUtf8( isColor ? Protocol::Key::ColorUserRangeMax : Protocol::Key::OpacityUserRangeMax );
+    const auto serverMinKey = QString::fromUtf8( isColor ? Protocol::Key::ColorServerRangeMin : Protocol::Key::OpacityServerRangeMin );
+    const auto serverMaxKey = QString::fromUtf8( isColor ? Protocol::Key::ColorServerRangeMax : Protocol::Key::OpacityServerRangeMax );
+
+    const int index = arguments.value( QString::fromUtf8( Protocol::Key::Index ) ).toInt( -1 );
+    const int mode = arguments.value( modeKey ).toInt( TransferFunction::Unknown );
+    const auto userMinValue = arguments.value( userMinKey );
+    const auto userMaxValue = arguments.value( userMaxKey );
+    const bool isUserRange = mode == TransferFunction::UserRange && arguments.size() == 4 && userMinValue.isDouble() && userMaxValue.isDouble();
+    const bool isServerSide = mode == TransferFunction::ServerSide && arguments.size() == 2;
+    if( isColor == isOpacity || index < 0 || ( !isUserRange && !isServerSide ) )
+    {
+        return { {}, "invalid_arguments",
+                 "Specify Index and either ColorRangeMode or OpacityRangeMode: 1 with UserRangeMin and UserRangeMax, or 2 without them." };
+    }
+
+    using Result = TransferFunctionEditor::RangeResult;
+    TransferFunctionEditor::RangeState state;
+    const auto applied = m_transfer_function_editor->applyRange(
+        index, isColor ? TransferFunctionEditor::RangeTarget::Color : TransferFunctionEditor::RangeTarget::Opacity,
+        static_cast<TransferFunction::RangeMode>( mode ), userMinValue.toDouble(), userMaxValue.toDouble(), state );
+    switch( applied )
+    {
+    case Result::NotConnected:
+        return { {}, "not_connected", "Connect to the PBVR server before changing the range." };
+    case Result::Unavailable:
+        return { {}, "transfer_function_unavailable", "No transfer function is available. Run initialize first." };
+    case Result::Disabled:
+        return { {}, "permission_denied", "Transfer Function Editor controls are disabled for this client." };
+    case Result::InvalidIndex:
+        return { {}, "invalid_arguments",
+                 QStringLiteral( "tf_index must be less than the number of transfer functions (%1)." )
+                     .arg( m_transfer_function_editor->numberOfTransferFunctions() ) };
+    case Result::InvalidRange:
+        return { {}, "invalid_arguments",
+                 "The range minimum must be less than the maximum after rounding to 8 decimal places, and both must be from -1e17 to 1e17." };
+    case Result::Applied:
+    case Result::NotApplied:
+        return { { { QString::fromUtf8( Protocol::Key::McpApplied ), applied == Result::Applied },
+                   { modeKey, static_cast<int>( state.mode ) },
+                   { userMinKey, state.userMin },
+                   { userMaxKey, state.userMax },
+                   { serverMinKey, state.serverMin },
+                   { serverMaxKey, state.serverMax } }, {}, {} };
     }
     Q_UNREACHABLE();
 }

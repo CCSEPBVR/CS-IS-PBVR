@@ -11,6 +11,7 @@
 #include <QSignalBlocker>
 #include <QThread>
 #include <algorithm>
+#include <cmath>
 #include "../../Shared/TransferFunctionFile.h"
 
 TransferFunctionEditor::TransferFunctionEditor( WebSocketPair* websockets, QWidget *parent )
@@ -145,6 +146,68 @@ TransferFunctionEditor::OpacityMapExpressionResult TransferFunctionEditor::apply
         same = std::abs( sent - expected ) <= 1e-7;
     }
     return same ? OpacityMapExpressionResult::Applied : OpacityMapExpressionResult::NotApplied;
+}
+
+// 指定した伝達関数の色または不透明度について、値の範囲の決め方と最小・最大を設定して Apply し、送信済みの設定への反映結果を返す。
+// userMin と userMax は mode が UserRange の場合だけ使う。反映結果とあわせて、範囲の状態を state に入れる。
+TransferFunctionEditor::RangeResult TransferFunctionEditor::applyRange(
+    const int index, const RangeTarget target, const TransferFunction::RangeMode mode, double userMin, double userMax, RangeState& state )
+{
+    Q_ASSERT( QThread::currentThread() == thread() );
+    if( !m_web_sockets || !m_web_sockets->isConnected() ) return RangeResult::NotConnected;
+    // 初回導通でサーバから伝達関数を受信するまでは、適用する対象がない。
+    if( !m_transfer_function || !m_has_last_sent || !m_has_legend_transfer_function || m_transfer_function->count() == 0 )
+        return RangeResult::Unavailable;
+    if( !m_is_operator || !ui->applyPushButton->isEnabled() ) return RangeResult::Disabled;
+    if( index < 0 || index >= static_cast<int>( m_transfer_function->count() ) ) return RangeResult::InvalidIndex;
+    if( mode != TransferFunction::UserRange && mode != TransferFunction::ServerSide ) return RangeResult::InvalidRange;
+
+    const bool isColor = target == RangeTarget::Color;
+    if( mode == TransferFunction::UserRange )
+    {
+        // User Defined Min Max の入力欄と同じ上下限と小数の桁数で扱う。
+        const QDoubleSpinBox* minSpinBox = isColor ? ui->colorUserDefinedMinDoubleSpinBox : ui->opacityUserDefinedMinDoubleSpinBox;
+        const QDoubleSpinBox* maxSpinBox = isColor ? ui->colorUserDefinedMaxDoubleSpinBox : ui->opacityUserDefinedMaxDoubleSpinBox;
+        if( !std::isfinite( userMin ) || !std::isfinite( userMax ) ) return RangeResult::InvalidRange;
+        if( userMin < minSpinBox->minimum() || userMin > minSpinBox->maximum() ) return RangeResult::InvalidRange;
+        if( userMax < maxSpinBox->minimum() || userMax > maxSpinBox->maximum() ) return RangeResult::InvalidRange;
+        userMin = QString::number( userMin, 'f', minSpinBox->decimals() ).toDouble();
+        userMax = QString::number( userMax, 'f', maxSpinBox->decimals() ).toDouble();
+        // サーバは範囲を単精度で扱うため、単精度でも最小が最大より小さいことを確認する。
+        if( !( static_cast<float>( userMin ) < static_cast<float>( userMax ) ) ) return RangeResult::InvalidRange;
+    }
+
+    // 入力欄やラジオボタンで操作した場合と同じく、編集中の設定に反映してから Apply する。
+    const auto setRange = [&]( auto& function )
+    {
+        function.rangeMode = mode;
+        if( mode == TransferFunction::UserRange ) function.userDefinedMinMax = { userMin, userMax };
+    };
+    if( isColor ) setRange( m_transfer_function->at( static_cast<std::size_t>( index ) ).color );
+    else setRange( m_transfer_function->at( static_cast<std::size_t>( index ) ).opacity );
+    updateUIFromUserInput( isColor ? UpdateTarget::Color : UpdateTarget::Opacity );
+    onApply();
+
+    // 送信済みの設定を読み戻し、範囲の決め方と値が指定の内容と一致するか確認する。
+    if( index >= static_cast<int>( m_last_sent_tf.count() ) ) return RangeResult::NotApplied;
+    const auto readState = [&]( const auto& sent, const auto& editing )
+    {
+        state.mode = sent.rangeMode;
+        state.userMin = sent.userDefinedMinMax.first;
+        state.userMax = sent.userDefinedMinMax.second;
+        // Server Side Min Max の値は、データ要求のたびにサーバから編集中の設定へ届く。
+        state.serverMin = editing.serverSideMinMax.first;
+        state.serverMax = editing.serverSideMinMax.second;
+    };
+    const auto& sentItem = m_last_sent_tf.at( static_cast<std::size_t>( index ) );
+    const auto& editingItem = m_transfer_function->at( static_cast<std::size_t>( index ) );
+    if( isColor ) readState( sentItem.color, editingItem.color );
+    else readState( sentItem.opacity, editingItem.opacity );
+
+    // onApply() の差分判定と同じ許容差で比較する。
+    const bool sameRange = mode != TransferFunction::UserRange ||
+                           ( std::abs( state.userMin - userMin ) <= 1e-12 && std::abs( state.userMax - userMax ) <= 1e-12 );
+    return state.mode == mode && sameRange ? RangeResult::Applied : RangeResult::NotApplied;
 }
 
 void TransferFunctionEditor::onOperatorStateUpdate( const bool operatorState )

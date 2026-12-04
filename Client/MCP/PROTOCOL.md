@@ -31,8 +31,8 @@ UTF-8（BOMなし）JSON Linesで、LFまでが1レコードです。CRLFもJSON
 |---|---|
 | version | 数値1（Pythonは整数1を送信、PBVRは数値として1との一致を確認） |
 | request_id | 空でない文字列。PythonはUUID v4。照合にはこのIDだけを使う |
-| Command | 文字列。`GetState`、`GetScreenshot`、`ListColorMapPresets`、`SetColorMapPreset`、`SetOpacityMapExpression`、`SetRepetitionLevel`、`OperatePlayBackControlToolBar`、`OperateTimeStepControlToolBar`、`LoadObject`、`SetDisplay`、`SetKeepInitial`、`SetKeepFinal`、`SetFocus`、`SetObjectColor`、`SetObjectOpacity`、`Connect`、`Initialize`、`Disconnect` のいずれか |
-| Arguments | `GetState`では省略可。`GetScreenshot`、`ListColorMapPresets`、`Disconnect`では省略するか空のオブジェクトを指定。`SetRepetitionLevel`ではリピートレベルを含むオブジェクト（例 `{"RepetitionLevel":8}`）。`OperatePlayBackControlToolBar`では `Button`、`OperateTimeStepControlToolBar`では `Parameter` と `Value`、`LoadObject`では `File`、`SetDisplay`では `UUID` と `IsDisplay`、`SetKeepInitial`では `UUID` と `IsKeepInitial`、`SetKeepFinal`では `UUID` と `IsKeepFinal`、`SetFocus`では `UUID` と `IsFocus`、`SetObjectColor`では `UUID` と `PolygonColor`、`SetObjectOpacity`では `UUID` と `PolygonOpacity`、`SetColorMapPreset`では `Index` と `ColorMapPreset`、`SetOpacityMapExpression`では `Index` と `Expression` が必須。`Connect`と`Initialize`では省略可。指定方法は下記を参照 |
+| Command | 文字列。`GetState`、`GetScreenshot`、`ListColorMapPresets`、`SetColorMapPreset`、`SetOpacityMapExpression`、`SetTransferFunctionRange`、`SetRepetitionLevel`、`OperatePlayBackControlToolBar`、`OperateTimeStepControlToolBar`、`LoadObject`、`SetDisplay`、`SetKeepInitial`、`SetKeepFinal`、`SetFocus`、`SetObjectColor`、`SetObjectOpacity`、`Connect`、`Initialize`、`Disconnect` のいずれか |
+| Arguments | `GetState`では省略可。`GetScreenshot`、`ListColorMapPresets`、`Disconnect`では省略するか空のオブジェクトを指定。`SetRepetitionLevel`ではリピートレベルを含むオブジェクト（例 `{"RepetitionLevel":8}`）。`OperatePlayBackControlToolBar`では `Button`、`OperateTimeStepControlToolBar`では `Parameter` と `Value`、`LoadObject`では `File`、`SetDisplay`では `UUID` と `IsDisplay`、`SetKeepInitial`では `UUID` と `IsKeepInitial`、`SetKeepFinal`では `UUID` と `IsKeepFinal`、`SetFocus`では `UUID` と `IsFocus`、`SetObjectColor`では `UUID` と `PolygonColor`、`SetObjectOpacity`では `UUID` と `PolygonOpacity`、`SetColorMapPreset`では `Index` と `ColorMapPreset`、`SetOpacityMapExpression`では `Index` と `Expression`、`SetTransferFunctionRange`では `Index` と `ColorRangeMode` または `OpacityRangeMode` が必須。`Connect`と`Initialize`では省略可。指定方法は下記を参照 |
 | session_id | PBVRのMCPWorker生成ごとに一意なUUID文字列（通常PBVR起動1回に1つ） |
 | ok | boolean |
 | result / error | 成功時result object、失敗時error objectのいずれか |
@@ -177,6 +177,44 @@ GUI の Apply と同様に、データ要求の処理中でも受け付けます
 
 エラー時は伝達関数の設定を変更しません。PBVR のエラーコードとメッセージは MCP ツールエラーとして返ります。
 値を計算できない点がある式は、GUI の Expression タブでも入力欄が赤くなり、Opacity Map Palette に反映されません。
+
+## `SetTransferFunctionRange`
+
+```json
+{"version":1,"request_id":"b83d2f6e-1c47-4a95-8e30-5f9a7d2c4b16","Command":"SetTransferFunctionRange","Arguments":{"Index":0,"ColorRangeMode":1,"ColorUserRangeMin":0.2,"ColorUserRangeMax":0.8}}
+```
+
+MCP ツール `set_transfer_function_range` は `tf_index` を `Arguments.Index` に変換します。`Index` は 0 始まりで、0 が GUI の C1 と O1 に対応します。
+範囲の指定には、Transfer Function Editor がサーバへ送るキーをそのまま使います。`channel` が `color` のときは `ColorRangeMode`、`ColorUserRangeMin`、`ColorUserRangeMax`、`opacity` のときは `OpacityRangeMode`、`OpacityUserRangeMin`、`OpacityUserRangeMax` です。1回の要求で指定できるのは色と不透明度のどちらか一方です。
+
+`ColorRangeMode` と `OpacityRangeMode` は、1 が User Defined Min Max（`mode` の `user`）、2 が Server Side Min Max（`mode` の `server`）です。
+1 のときは `UserRangeMin` と `UserRangeMax` が必須で、`range_min` と `range_max` を渡します。2 のときはどちらも指定しません。
+`UserRangeMin` と `UserRangeMax` は、User Defined Min Max の入力欄と同じ上下限（-1e17〜1e17）と桁数（小数第8位への丸め）で扱います。丸めた後の最小が最大以上の場合と、サーバが扱う単精度で最小と最大を区別できない場合は受け付けません。
+
+GUI スレッドで対象の伝達関数の範囲の決め方と値を置き換え、Transfer Function Editor の Apply と同じ処理を実行します。カラーマップ、不透明度マップ、変数は変更しません。
+Apply は前回の送信からの差分をまとめて送るため、Transfer Function Editor に未適用の変更があれば同時に送信します。
+
+成功応答の例です。色を指定した場合は `Color` で始まるキー、不透明度を指定した場合は `Opacity` で始まるキーが入ります。
+
+```json
+{"Applied":true,"ColorRangeMode":1,"ColorUserRangeMin":0.2,"ColorUserRangeMax":0.8,"ColorServerRangeMin":0,"ColorServerRangeMax":1}
+```
+
+`Applied` は、送信済みの設定が指定した範囲の決め方と値に一致するかを表す boolean です。`RangeMode`、`UserRangeMin`、`UserRangeMax` は送信済みの設定、`ServerRangeMin` と `ServerRangeMax` は直近のデータ要求でサーバから届いたデータの最小・最大です。
+MCP の公開応答は `{"applied":true,"mode":"user","user_min":0.2,"user_max":0.8,"server_min":0.0,"server_max":1.0}` の形です。既に同じ範囲が適用済みの場合も `applied` は `true` になります。
+
+Apply だけでは描画は変わりません。反映するには、成功応答を受け取った後で `operate_play_back_control_tool_bar` に `{"button":"jump"}` を渡します。
+GUI の Apply と同様に、データ要求の処理中でも受け付けます。
+
+| エラーコード | 条件 |
+|---|---|
+| `invalid_arguments` | 引数の不足・型違い、色と不透明度の両方を含む指定やどちらも含まない指定、伝達関数の数以上の `Index`、上下限を超える値、または最小が最大以上の範囲 |
+| `not_connected` | PBVR サーバに接続していない |
+| `transfer_function_unavailable` | 初回導通の前で、サーバから伝達関数を受信していない |
+| `permission_denied` | Transfer Function Editor を操作できない |
+
+エラー時は伝達関数の設定を変更しません。PBVR のエラーコードとメッセージは MCP ツールエラーとして返ります。
+最小と最大の大小は MCP の要求でだけ確認します。GUI の入力欄の動作は変わりません。
 
 ## `OperatePlayBackControlToolBar`
 

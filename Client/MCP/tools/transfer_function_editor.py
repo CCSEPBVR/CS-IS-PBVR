@@ -1,5 +1,5 @@
 """TransferFunctionEditorのMCPツール定義。"""
-from typing import Annotated
+from typing import Annotated, Literal
 
 from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
@@ -21,6 +21,20 @@ class SetOpacityMapExpressionResult(BaseModel):
     applied: bool = Field(strict=True, description="サーバへ送信済みの設定で、指定した伝達関数の不透明度マップが式の評価結果と一致しているか")
     min_opacity: float = Field(strict=True, ge=0, le=1, allow_inf_nan=False, description="サーバへ送信済みの不透明度マップの最小値。0 が透明、1 が不透明")
     max_opacity: float = Field(strict=True, ge=0, le=1, allow_inf_nan=False, description="サーバへ送信済みの不透明度マップの最大値。0 が透明、1 が不透明")
+
+
+class SetTransferFunctionRangeResult(BaseModel):
+    applied: bool = Field(strict=True, description="サーバへ送信済みの設定が、指定した範囲の決め方と値に一致しているか")
+    mode: Literal["user", "server"] = Field(description="サーバへ送信済みの範囲の決め方。user は User Defined Min Max、server は Server Side Min Max")
+    user_min: float = Field(strict=True, allow_inf_nan=False, description="サーバへ送信済みの User Defined Min Max の最小値")
+    user_max: float = Field(strict=True, allow_inf_nan=False, description="サーバへ送信済みの User Defined Min Max の最大値")
+    server_min: float = Field(strict=True, allow_inf_nan=False, description="Server Side Min Max の最小値。直近のデータ要求でサーバから届いたデータの最小値")
+    server_max: float = Field(strict=True, allow_inf_nan=False, description="Server Side Min Max の最大値。直近のデータ要求でサーバから届いたデータの最大値")
+
+
+# ファイル通信で使う範囲の決め方の番号（Transfer Function Editor がサーバへ送る値と同じ）
+_RANGE_MODE_NUMBERS = {"user": 1, "server": 2}
+_RANGE_MODE_NAMES = {number: name for name, number in _RANGE_MODE_NUMBERS.items()}
 
 
 def register_tools(mcp: FastMCP, transport: FileTransport) -> None:
@@ -92,6 +106,55 @@ def register_tools(mcp: FastMCP, transport: FileTransport) -> None:
             applied=result.get("Applied"),
             min_opacity=result.get("MinOpacity"),
             max_opacity=result.get("MaxOpacity"),
+        )
+
+    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, idempotentHint=True))
+    async def set_transfer_function_range(
+        tf_index: Annotated[int, Field(strict=True, ge=0, le=15, description="0 始まりの伝達関数の番号。0 が GUI の C1 と O1")],
+        channel: Annotated[Literal["color", "opacity"], Field(description="color は Color Function（C1 など）の範囲、opacity は Opacity Function（O1 など）の範囲")],
+        mode: Annotated[Literal["user", "server"], Field(description="user は range_min から range_max までを範囲にする。server はサーバがデータから求めた最小・最大を範囲にする")],
+        range_min: Annotated[float | None, Field(strict=True, ge=-1e17, le=1e17, allow_inf_nan=False, description="mode が user のときの範囲の下端。実データの値")] = None,
+        range_max: Annotated[float | None, Field(strict=True, ge=-1e17, le=1e17, allow_inf_nan=False, description="mode が user のときの範囲の上端。range_min より大きい実データの値")] = None,
+    ) -> SetTransferFunctionRangeResult:
+        """
+        処理内容：指定した伝達関数の色または不透明度について、値の範囲の決め方と最小・最大を設定し、Transfer Function Editor の Apply を実行する。
+        LLM向け説明：色や不透明度を割り当てる値の範囲を変えるときに使う。範囲の下端がカラーマップや不透明度マップの左端、上端が右端に対応し、範囲の外の値は端の色や不透明度になる。
+        色（channel="color"）と不透明度（channel="opacity"）は別々の範囲を持つ。色か不透明度かを指定せずに範囲を指示されたときは、このツールを2回呼んで両方に同じ範囲を設定し、両方に設定したことをユーザーに伝える。
+        mode="user" は range_min から range_max までを範囲にする。どちらも実データの値で、小数第8位に丸められる。range_min は range_max より小さくする。
+        mode="server" はサーバがデータから求めた最小・最大を範囲にする。このとき range_min と range_max は指定しない。
+        応答の server_min と server_max は、直近のデータ要求でサーバから届いたデータの最小・最大で、範囲を決める目安になる。jump の前は実際のデータと合っていないことがある。
+        tf_index は 0 始まりで、0 が GUI の C1 と O1 に対応する。カラーマップ、不透明度マップ、変数は変更しない。
+        先に connect と initialize を済ませておく。Transfer Function Editor に Apply 前の変更が残っている場合は、それらもまとめて送信される。
+        手動では Color Function または Opacity Function で C1 や O1 を選び、User Defined Min Max か Server Side Min Max を選んで値を入力し、Transfer Function Editor の Apply、jump の順に操作する。
+        画面に反映するには、このツールの成功後に operate_play_back_control_tool_bar を button="jump" で呼び出す。
+        完了条件(同期)：要求に対応する成功応答を受け取り、サーバへ送信済みの設定が指定した内容と一致するかを applied で、送信済みの範囲の決め方と値を mode、user_min、user_max で、サーバから届いた最小・最大を server_min、server_max で返す。描画の更新は待たない。
+        R/W(副作用)：W
+        """
+        if mode == "user":
+            if range_min is None or range_max is None:
+                raise ValueError("range_min and range_max are required when mode is user.")
+            if not range_min < range_max:
+                raise ValueError("range_min must be less than range_max.")
+        elif range_min is not None or range_max is not None:
+            raise ValueError("range_min and range_max must be omitted when mode is server.")
+
+        prefix = "Color" if channel == "color" else "Opacity"
+        arguments = {"Index": tf_index, f"{prefix}RangeMode": _RANGE_MODE_NUMBERS[mode]}
+        if mode == "user":
+            arguments[f"{prefix}UserRangeMin"] = range_min
+            arguments[f"{prefix}UserRangeMax"] = range_max
+        response = await transport.request("SetTransferFunctionRange", arguments=arguments)
+        if not response["ok"]:
+            error = response["error"]
+            raise RuntimeError(f"{error['code']}: {error['message']}")
+        result = response["result"]
+        return SetTransferFunctionRangeResult(
+            applied=result.get("Applied"),
+            mode=_RANGE_MODE_NAMES.get(result.get(f"{prefix}RangeMode")),
+            user_min=result.get(f"{prefix}UserRangeMin"),
+            user_max=result.get(f"{prefix}UserRangeMax"),
+            server_min=result.get(f"{prefix}ServerRangeMin"),
+            server_max=result.get(f"{prefix}ServerRangeMax"),
         )
 
 

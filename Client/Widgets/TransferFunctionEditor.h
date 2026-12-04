@@ -45,6 +45,23 @@ public:
     // 反映結果とあわせて、送信済みの不透明度マップの最小値と最大値を minOpacity と maxOpacity に入れる。
     OpacityMapExpressionResult applyOpacityMapExpression( int index, const QString& expression, double& minOpacity, double& maxOpacity );
 
+    enum class RangeTarget { Color, Opacity };
+    enum class RangeResult { Applied, NotApplied, Disabled, NotConnected, Unavailable, InvalidIndex, InvalidRange };
+
+    // 送信済みの値の範囲の決め方と User Defined Min Max の値、および直近にサーバから届いた Server Side Min Max の値。
+    struct RangeState
+    {
+        TransferFunction::RangeMode mode = TransferFunction::Unknown;
+        double userMin = 0.0;
+        double userMax = 0.0;
+        double serverMin = 0.0;
+        double serverMax = 0.0;
+    };
+
+    // 指定した伝達関数の色または不透明度について、値の範囲の決め方と最小・最大を設定して Apply し、送信済みの設定への反映結果を返す。
+    // userMin と userMax は mode が UserRange の場合だけ使う。反映結果とあわせて、範囲の状態を state に入れる。
+    RangeResult applyRange( int index, RangeTarget target, TransferFunction::RangeMode mode, double userMin, double userMax, RangeState& state );
+
 signals:
     void transferFunctionUpdate();
     void updateLastSentTransferFunction( TransferFunction* lastSentTransferFunction );
