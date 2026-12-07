@@ -31,8 +31,8 @@ UTF-8（BOMなし）JSON Linesで、LFまでが1レコードです。CRLFもJSON
 |---|---|
 | version | 数値1（Pythonは整数1を送信、PBVRは数値として1との一致を確認） |
 | request_id | 空でない文字列。PythonはUUID v4。照合にはこのIDだけを使う |
-| Command | 文字列。`GetState`、`GetScreenshot`、`ListColorMapPresets`、`SetColorMapSelectorToolBar`、`SetColorMapPreset`、`SetOpacityMapExpression`、`SetOpacityMapControlPoints`、`SetTransferFunctionRange`、`SetTransferFunctionVariable`、`SetRepetitionLevel`、`SetPointSize`、`SetShading`、`SetVolumeTransform`、`OperatePlayBackControlToolBar`、`OperateTimeStepControlToolBar`、`LoadObject`、`DeleteObject`、`SetDisplay`、`SetKeepInitial`、`SetKeepFinal`、`SetFocus`、`SetObjectColor`、`SetObjectOpacity`、`SetParticleLimit`、`SetObjectCoordinate`、`SetObjectExport`、`Connect`、`Initialize`、`Disconnect`、`SetAnimationImageCapture`、`SetAnimationInterpolation`、`GetAnimationKeyFrame`、`DeleteAnimationKeyFrame`、`DeleteAnimationAllKeyFrames`、`PlayAnimation`、`SaveAnimationKeyFrames`、`LoadAnimationKeyFrames` のいずれか |
-| Arguments | `GetState`では省略可。`GetScreenshot`、`ListColorMapPresets`、`Disconnect`では省略するか空のオブジェクトを指定。`SetColorMapSelectorToolBar` では 0 始まりの整数 `Index` のみを指定。`SetRepetitionLevel`ではリピートレベルを含むオブジェクト（例 `{"RepetitionLevel":8}`）。`SetPointSize` では数値の `PointSize` のみを指定。`SetShading` では方式または係数を1項目以上指定。`SetVolumeTransform` では `Translation`、`Scale`、`Rotation` をすべて指定。`OperatePlayBackControlToolBar`では `Button`、`OperateTimeStepControlToolBar`では `Parameter` と `Value`、`LoadObject`では `File`、`DeleteObject` では `UUID`、`SetDisplay`では `UUID` と `IsDisplay`、`SetKeepInitial`では `UUID` と `IsKeepInitial`、`SetKeepFinal`では `UUID` と `IsKeepFinal`、`SetFocus`では `UUID` と `IsFocus`、`SetObjectColor`では `UUID` と `PolygonColor`、`SetObjectOpacity`では `UUID` と `PolygonOpacity`、`SetColorMapPreset`では `Index` と `ColorMapPreset`、`SetOpacityMapExpression`では `Index` と `Expression`、`SetOpacityMapControlPoints`では `Index` と `ControlPoints`、`SetTransferFunctionRange`では `Index` と `ColorRangeMode` または `OpacityRangeMode`、`SetTransferFunctionVariable`では `Index` と `ColorVariable` または `OpacityVariable`、`SetParticleLimit`では `ParticleLimit` が必須。`SetObjectCoordinate` では文字列の `CoordinateX`、`CoordinateY`、`CoordinateZ` が必須。`SetObjectExport` では真偽値の `IsExport` が必須で、ON のときは文字列の `ExportDirectory` も必須。`Connect`と`Initialize`では省略可。指定方法は下記を参照 |
+| Command | 文字列。`GetState`、`GetScreenshot`、`ListColorMapPresets`、`SetColorMapSelectorToolBar`、`SetColorMapPreset`、`SetOpacityMapExpression`、`SetOpacityMapControlPoints`、`SetTransferFunctionRange`、`SetTransferFunctionVariable`、`SetRepetitionLevel`、`SetPointSize`、`SetColorMapBar`、`SetOrientationAxis`、`SetBackGroundColor`、`SetResolution`、`SetLabel`、`SetFontColor`、`SetShading`、`SetVolumeTransform`、`OperatePlayBackControlToolBar`、`OperateTimeStepControlToolBar`、`LoadObject`、`DeleteObject`、`SetDisplay`、`SetKeepInitial`、`SetKeepFinal`、`SetFocus`、`SetObjectColor`、`SetObjectOpacity`、`SetParticleLimit`、`SetObjectCoordinate`、`SetObjectExport`、`Connect`、`Initialize`、`Disconnect`、`SetAnimationImageCapture`、`SetAnimationInterpolation`、`GetAnimationKeyFrame`、`DeleteAnimationKeyFrame`、`DeleteAnimationAllKeyFrames`、`PlayAnimation`、`SaveAnimationKeyFrames`、`LoadAnimationKeyFrames` のいずれか |
+| Arguments | `GetState`では省略可。`GetScreenshot`、`ListColorMapPresets`、`Disconnect`では省略するか空のオブジェクトを指定。`SetColorMapSelectorToolBar` では 0 始まりの整数 `Index` のみを指定。`SetRepetitionLevel`ではリピートレベルを含むオブジェクト（例 `{"RepetitionLevel":8}`）。`SetPointSize` では数値の `PointSize` のみを指定。`SetShading` では方式または係数を1項目以上指定。Preference の6コマンドでは下表の引数をすべて指定。`SetVolumeTransform` では `Translation`、`Scale`、`Rotation` をすべて指定。`OperatePlayBackControlToolBar`では `Button`、`OperateTimeStepControlToolBar`では `Parameter` と `Value`、`LoadObject`では `File`、`DeleteObject` では `UUID`、`SetDisplay`では `UUID` と `IsDisplay`、`SetKeepInitial`では `UUID` と `IsKeepInitial`、`SetKeepFinal`では `UUID` と `IsKeepFinal`、`SetFocus`では `UUID` と `IsFocus`、`SetObjectColor`では `UUID` と `PolygonColor`、`SetObjectOpacity`では `UUID` と `PolygonOpacity`、`SetColorMapPreset`では `Index` と `ColorMapPreset`、`SetOpacityMapExpression`では `Index` と `Expression`、`SetOpacityMapControlPoints`では `Index` と `ControlPoints`、`SetTransferFunctionRange`では `Index` と `ColorRangeMode` または `OpacityRangeMode`、`SetTransferFunctionVariable`では `Index` と `ColorVariable` または `OpacityVariable`、`SetParticleLimit`では `ParticleLimit` が必須。`SetObjectCoordinate` では文字列の `CoordinateX`、`CoordinateY`、`CoordinateZ` が必須。`SetObjectExport` では真偽値の `IsExport` が必須で、ON のときは文字列の `ExportDirectory` も必須。`Connect`と`Initialize`では省略可。指定方法は下記を参照 |
 | session_id | PBVRのMCPWorker生成ごとに一意なUUID文字列（通常PBVR起動1回に1つ） |
 | ok | boolean |
 | result / error | 成功時result object、失敗時error objectのいずれか |
@@ -56,6 +56,21 @@ GUIスレッドがRepetition Level Controlの入力範囲と操作可否を確�
 タイムアウトは応答が期限までに観測できなかったことだけを意味します。
 ロック取得後の送信から待機終了までを1要求として直列化し、待ち行列の待ち時間は期限に含みません。
 キャンセル時も実行中のファイル処理の終了を待ってからロックを解放します。
+
+## Preference
+
+| Command | Arguments | 成功時の result |
+|---|---|---|
+| `SetColorMapBar` | `IsDisplay`（真偽値）、`Caption`（文字列）、`OrientationType`（0 = Horizontal、1 = Vertical） | `display`、`caption`、`orientation_type` |
+| `SetOrientationAxis` | `IsDisplay`（真偽値）、`AxisType`（0 = CorneredAxis、1 = CenteredAxis、2 = NoneAxis）、`BoxType`（0 = WiredBox、1 = SolidBox） | `display`、`axis_type`、`box_type` |
+| `SetBackGroundColor` | `Color`（RGB 配列） | `color` |
+| `SetResolution` | `Width`（310～3840）、`Height`（310～2160）。どちらも論理ピクセル単位の整数 | `width`、`height` |
+| `SetLabel` | `ShowFps`（FPS 表示の真偽値）、`ShowTimeStep`（現在のタイムステップ表示の真偽値） | `show_fps`、`show_time_step` |
+| `SetFontColor` | `Color`（RGB 配列） | `color` |
+
+各引数は必須です。RGB は赤・緑・青の順で各 0～255 の整数を指定します。ファイル要求の全引数を検証してから GUI スレッドで適用します。凡例バーとオリエンテーションボックスは非表示時もキャプションや向き、形式を適用します。Python は対応する要求の成功応答を待ち、描画側で確認した値を返します。入力が不正な場合は `invalid_arguments`、読み戻し値が要求に一致しない場合は `preference_apply_failed` を返します。寸法が一致しない場合は `resolution_mismatch` とし、エラーメッセージに実寸の幅と高さを含めます。
+
+`GetState` の `result.color_map_bar`、`result.orientation_axis`、`result.labels` は対応する成功応答と同じ項目を持ちます。`result.background_color` と `result.font_color` は RGB 配列です。実寸は `result.viewport.width` と `result.viewport.height` で確認できます。
 
 ## Animation Control
 

@@ -190,6 +190,12 @@ private:
     MCPCommandResult handleMCPSaveAnimationKeyFrames( const QString&, const QJsonObject& arguments );
     MCPCommandResult handleMCPLoadAnimationKeyFrames( const QString&, const QJsonObject& arguments );
     MCPCommandResult handleMCPSetPointSize( const QString&, const QJsonObject& arguments );
+    MCPCommandResult handleMCPSetColorMapBar( const QString&, const QJsonObject& arguments );
+    MCPCommandResult handleMCPSetOrientationAxis( const QString&, const QJsonObject& arguments );
+    MCPCommandResult handleMCPSetBackGroundColor( const QString&, const QJsonObject& arguments );
+    MCPCommandResult handleMCPSetResolution( const QString&, const QJsonObject& arguments );
+    MCPCommandResult handleMCPSetLabel( const QString&, const QJsonObject& arguments );
+    MCPCommandResult handleMCPSetFontColor( const QString&, const QJsonObject& arguments );
     MCPCommandResult handleMCPSetShading( const QString&, const QJsonObject& arguments );
     MCPCommandResult handleMCPSetVolumeTransform( const QString&, const QJsonObject& arguments );
     MCPCommandResult handleMCPLoadObject( const QString& requestId, const QJsonObject& arguments );

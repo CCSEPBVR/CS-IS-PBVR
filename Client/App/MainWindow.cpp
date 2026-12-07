@@ -12,6 +12,7 @@
 #include "../MCP/MCPWorker.h"
 #include "../MCP/MCPState.h"
 #include "../../Shared/JsonKeys.h"
+#include <kvs/Background>
 #include <kvs/EventTimer>
 #include <kvs/PointImporter>
 #include <kvs/PolygonImporter>
@@ -46,6 +47,58 @@ QVariantMap shadingResult( const ShadingSettings& settings )
     }
     return result;
 }
+
+#ifndef OPENXR_SCREEN
+// 描画側から凡例バーの表示と形式を読み戻す。
+QVariantMap colorMapBarResult( const kvs::ColorMapBar& bar )
+{
+    return {
+        { QString::fromUtf8( Protocol::Key::McpDisplayResult ), bar.isVisible() },
+        { QString::fromUtf8( Protocol::Key::McpCaptionResult ), QString::fromStdString( bar.caption() ) },
+        { QString::fromUtf8( Protocol::Key::McpOrientationTypeResult ), int( bar.orientation() ) }
+    };
+}
+
+// 描画側からオリエンテーションボックスの表示と形式を読み戻す。
+QVariantMap orientationAxisResult( const kvs::OrientationAxis& axis )
+{
+    return {
+        { QString::fromUtf8( Protocol::Key::McpDisplayResult ), axis.isVisible() },
+        { QString::fromUtf8( Protocol::Key::McpAxisTypeResult ), int( axis.axisType() ) },
+        { QString::fromUtf8( Protocol::Key::McpBoxTypeResult ), int( axis.boxType() ) }
+    };
+}
+
+// 描画側から FPS とタイムステップの表示状態を読み戻す。
+QVariantMap labelResult( const kvs::Label& fps, const kvs::Label& timeStep )
+{
+    return {
+        { QString::fromUtf8( Protocol::Key::McpShowFpsResult ), fps.isVisible() },
+        { QString::fromUtf8( Protocol::Key::McpShowTimeStepResult ), timeStep.isVisible() }
+    };
+}
+
+// RGB の各成分を MCP 応答用の配列に変換する。
+QVariantList rgbResult( const kvs::RGBColor& color )
+{
+    return { int( color.r() ), int( color.g() ), int( color.b() ) };
+}
+
+// 必須の RGB 配列を検証し、全成分が有効な場合に色を返す。
+std::optional<kvs::RGBColor> preferenceColorArgument( const QJsonObject& arguments )
+{
+    const auto components = arguments.value( QString::fromUtf8( Protocol::Key::McpPreferenceColor ) ).toArray();
+    if( arguments.size() != 1 || components.size() != 3 ) return std::nullopt;
+
+    const int red = components[0].toInt( -1 );
+    const int green = components[1].toInt( -1 );
+    const int blue = components[2].toInt( -1 );
+    if( red < 0 || red > 255 || green < 0 || green > 255 || blue < 0 || blue > 255 )
+        return std::nullopt;
+
+    return kvs::RGBColor( red, green, blue );
+}
+#endif
 }
 
 MainWindow::MainWindow( kvs::qt::Application& app, QWidget *parent )
@@ -364,6 +417,12 @@ const QHash<QString, MainWindow::MCPCommandHandler>& MainWindow::mcpCommandHandl
         { QString::fromUtf8( Protocol::Events::McpSaveAnimationKeyFrames ), &MainWindow::handleMCPSaveAnimationKeyFrames },
         { QString::fromUtf8( Protocol::Events::McpLoadAnimationKeyFrames ), &MainWindow::handleMCPLoadAnimationKeyFrames },
         { QString::fromUtf8( Protocol::Events::McpSetPointSize ), &MainWindow::handleMCPSetPointSize },
+        { QString::fromUtf8( Protocol::Events::McpSetColorMapBar ), &MainWindow::handleMCPSetColorMapBar },
+        { QString::fromUtf8( Protocol::Events::McpSetOrientationAxis ), &MainWindow::handleMCPSetOrientationAxis },
+        { QString::fromUtf8( Protocol::Events::McpSetBackGroundColor ), &MainWindow::handleMCPSetBackGroundColor },
+        { QString::fromUtf8( Protocol::Events::McpSetResolution ), &MainWindow::handleMCPSetResolution },
+        { QString::fromUtf8( Protocol::Events::McpSetLabel ), &MainWindow::handleMCPSetLabel },
+        { QString::fromUtf8( Protocol::Events::McpSetFontColor ), &MainWindow::handleMCPSetFontColor },
         { QString::fromUtf8( Protocol::Events::McpSetShading ), &MainWindow::handleMCPSetShading },
         { QString::fromUtf8( Protocol::Events::McpSetVolumeTransform ), &MainWindow::handleMCPSetVolumeTransform },
         { QString::fromUtf8( Protocol::Events::McpLoadObject ), &MainWindow::handleMCPLoadObject },
@@ -398,6 +457,109 @@ void MainWindow::handleMCPCommand( const QString& requestId, const QString& comm
     emit mcpCommandCompleted( requestId, response.result, response.code, response.message, response.screenshot );
 }
 
+// 凡例バーの全引数を検証し、描画側で確認した値を返す。
+MainWindow::MCPCommandResult MainWindow::handleMCPSetColorMapBar( const QString&, const QJsonObject& arguments )
+{
+    const auto display = arguments.value( QString::fromUtf8( Protocol::Key::IsDisplay ) );
+    const auto caption = arguments.value( QString::fromUtf8( Protocol::Key::McpPreferenceCaption ) );
+    const int orientation = arguments.value( QString::fromUtf8( Protocol::Key::McpPreferenceOrientationType ) ).toInt( -1 );
+    if( arguments.size() != 3 || !display.isBool() || !caption.isString() ||
+        orientation < Preference::Horizontal || orientation > Preference::Vertical )
+        return { {}, "invalid_arguments", "Specify IsDisplay, Caption, and OrientationType (0 or 1)." };
+
+    if( !m_preference->setColorMapBarSetting( display.toBool(), caption.toString(),
+                                             static_cast<Preference::OrientationType>( orientation ) ) )
+        return { {}, "invalid_arguments", "Caption must fit the Preference text field and contain no NUL characters." };
+
+    const auto& bar = *m_color_map_bar;
+    if( bar.isVisible() != display.toBool() || QString::fromStdString( bar.caption() ) != caption.toString() ||
+        int( bar.orientation() ) != orientation )
+        return { {}, "preference_apply_failed", "The color map bar settings did not match the request." };
+
+    return { colorMapBarResult( bar ), {}, {} };
+}
+
+// オリエンテーションボックスの全引数を検証し、描画側で確認した値を返す。
+MainWindow::MCPCommandResult MainWindow::handleMCPSetOrientationAxis( const QString&, const QJsonObject& arguments )
+{
+    const auto display = arguments.value( QString::fromUtf8( Protocol::Key::IsDisplay ) );
+    const int axisType = arguments.value( QString::fromUtf8( Protocol::Key::McpPreferenceAxisType ) ).toInt( -1 );
+    const int boxType = arguments.value( QString::fromUtf8( Protocol::Key::McpPreferenceBoxType ) ).toInt( -1 );
+    if( arguments.size() != 3 || !display.isBool() || axisType < Preference::CorneredAxis ||
+        axisType > Preference::NoneAxis || boxType < Preference::WiredBox || boxType > Preference::SolidBox )
+        return { {}, "invalid_arguments", "Specify IsDisplay, AxisType (0 to 2), and BoxType (0 or 1)." };
+
+    m_preference->setOrientationAxisSetting( display.toBool(), static_cast<Preference::AxisType>( axisType ),
+                                             static_cast<Preference::BoxType>( boxType ) );
+    const auto& axis = *m_orientation_axis;
+    if( axis.isVisible() != display.toBool() || int( axis.axisType() ) != axisType || int( axis.boxType() ) != boxType )
+        return { {}, "preference_apply_failed", "The orientation axis settings did not match the request." };
+
+    return { orientationAxisResult( axis ), {}, {} };
+}
+
+// 背景色を検証し、シーンに適用された色を返す。
+MainWindow::MCPCommandResult MainWindow::handleMCPSetBackGroundColor( const QString&, const QJsonObject& arguments )
+{
+    const auto color = preferenceColorArgument( arguments );
+    if( !color ) return { {}, "invalid_arguments", "Specify three RGB integers from 0 to 255." };
+
+    m_preference->setBackgroundColorSetting( QColor( color->r(), color->g(), color->b() ) );
+    const auto applied = rgbResult( m_screen->scene()->background()->color() );
+    if( applied != rgbResult( *color ) )
+        return { {}, "preference_apply_failed", "The screen background color did not match the request." };
+
+    return { { { QString::fromUtf8( Protocol::Key::McpColorResult ), applied } }, {}, {} };
+}
+
+// スクリーンの実寸を読み戻し、不一致の場合は実寸とともにエラーを返す。
+MainWindow::MCPCommandResult MainWindow::handleMCPSetResolution( const QString&, const QJsonObject& arguments )
+{
+    const int width = arguments.value( QString::fromUtf8( Protocol::Key::McpWidth ) ).toInt( -1 );
+    const int height = arguments.value( QString::fromUtf8( Protocol::Key::McpHeight ) ).toInt( -1 );
+    if( arguments.size() != 2 || !m_preference->setResolutionSetting( width, height ) )
+        return { {}, "invalid_arguments", "Specify integer Width (310 to 3840) and Height (310 to 2160)." };
+
+    const QSize actual = m_screen->size();
+    if( actual != QSize( width, height ) )
+        return { {}, "resolution_mismatch",
+                 QStringLiteral( "Actual screen size in logical pixels: width=%1, height=%2." )
+                     .arg( actual.width() ).arg( actual.height() ) };
+
+    return { { { QString::fromUtf8( Protocol::Key::McpViewportWidth ), actual.width() },
+               { QString::fromUtf8( Protocol::Key::McpViewportHeight ), actual.height() } }, {}, {} };
+}
+
+// FPS とタイムステップの表示を適用し、両方の表示状態を確認して返す。
+MainWindow::MCPCommandResult MainWindow::handleMCPSetLabel( const QString&, const QJsonObject& arguments )
+{
+    const auto showFps = arguments.value( QString::fromUtf8( Protocol::Key::McpPreferenceShowFps ) );
+    const auto showTimeStep = arguments.value( QString::fromUtf8( Protocol::Key::McpPreferenceShowTimeStep ) );
+    if( arguments.size() != 2 || !showFps.isBool() || !showTimeStep.isBool() )
+        return { {}, "invalid_arguments", "Specify boolean ShowFps and ShowTimeStep." };
+
+    m_preference->setLabelSetting( showFps.toBool(), showTimeStep.toBool() );
+    if( m_fps_label->isVisible() != showFps.toBool() || m_time_step_label->isVisible() != showTimeStep.toBool() )
+        return { {}, "preference_apply_failed", "The label visibility did not match the request." };
+
+    return { labelResult( *m_fps_label, *m_time_step_label ), {}, {} };
+}
+
+// 文字色を検証し、凡例バーと両ラベルに適用された色を確認して返す。
+MainWindow::MCPCommandResult MainWindow::handleMCPSetFontColor( const QString&, const QJsonObject& arguments )
+{
+    const auto color = preferenceColorArgument( arguments );
+    if( !color ) return { {}, "invalid_arguments", "Specify three RGB integers from 0 to 255." };
+
+    m_preference->setFontColorSetting( QColor( color->r(), color->g(), color->b() ) );
+    const auto applied = rgbResult( m_color_map_bar->font().color() );
+    if( applied != rgbResult( *color ) || applied != rgbResult( m_fps_label->font().color() ) ||
+        applied != rgbResult( m_time_step_label->font().color() ) )
+        return { {}, "preference_apply_failed", "The color map bar and label text colors did not match the request." };
+
+    return { { { QString::fromUtf8( Protocol::Key::McpColorResult ), applied } }, {}, {} };
+}
+
 // 現在の画面と描画設定の状態を取得し、応答結果として返す。
 MainWindow::MCPCommandResult MainWindow::handleMCPGetState( const QString&, const QJsonObject& )
 {
@@ -417,6 +579,11 @@ MainWindow::MCPCommandResult MainWindow::handleMCPGetState( const QString&, cons
         { QString::fromUtf8( Protocol::Key::McpColorMapSelectedLabel ), selection ? QVariant( selection->label ) : QVariant() },
         { QString::fromUtf8( Protocol::Key::McpColorMapSelectedIndex ), selection ? QVariant( selection->index ) : QVariant() }
     } );
+    result.insert( QString::fromUtf8( Protocol::Key::McpColorMapBarState ), colorMapBarResult( *m_color_map_bar ) );
+    result.insert( QString::fromUtf8( Protocol::Key::McpOrientationAxisState ), orientationAxisResult( *m_orientation_axis ) );
+    result.insert( QString::fromUtf8( Protocol::Key::McpBackgroundColorState ), rgbResult( m_screen->scene()->background()->color() ) );
+    result.insert( QString::fromUtf8( Protocol::Key::McpLabelsState ), labelResult( *m_fps_label, *m_time_step_label ) );
+    result.insert( QString::fromUtf8( Protocol::Key::McpFontColorState ), rgbResult( m_color_map_bar->font().color() ) );
     return { result, {}, {} };
 }
 

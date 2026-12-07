@@ -17,6 +17,7 @@ import anyio
 LOG = logging.getLogger(__name__)
 VERSION = 1
 MAX_LINE = 1024 * 1024
+MAX_COMMAND_LINE = 64 * 1024  # MCPWorker が受け付ける改行を除いた最大バイト数。
 
 
 class _RequestCancelled(Exception):
@@ -104,6 +105,8 @@ class FileTransport:
                     if output.read(1) != b"\n":
                         raise RuntimeError("command.txt has an incomplete tail; do not append a new request")
                 payload = (json.dumps(request, ensure_ascii=False, allow_nan=False) + "\n").encode("utf-8")
+                if len(payload) - 1 > MAX_COMMAND_LINE:
+                    raise ValueError("Command line exceeds 64 KiB")
                 # Last check before sending. Notification can still race with
                 # write/flush: a sent request is never removed, undone or retried.
                 _check_cancelled(cancelled)

@@ -21,6 +21,8 @@ def register_tools(mcp: FastMCP, transport: FileTransport) -> None:
         0 始まりの選択インデックス (selected_index) が入る。未選択の場合は両方とも null を返す。
         result.animation_control には Image Capture の ON/OFF (image_capture)、ベース名 (image_file_name)、
         interpolation、total_key_frames、total_animation_frames が入る。
+        Preference の適用値は color_map_bar、orientation_axis、background_color、labels、font_color に入る。
+        viewport.width と viewport.height は可視化スクリーンの論理ピクセル単位の実寸。
         Particle Limit を変更した前後の粒子数は、同じタイムステップの読み込みが完了してから比較する。
         完了条件(同期)：要求に対応する成功応答を受け取り、応答に現時点で取得対象としている情報が含まれていること。
         R/W(副作用)：R

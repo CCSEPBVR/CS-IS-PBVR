@@ -11,6 +11,7 @@ from tools import (
     object_editor,
     play_back_control_tool_bar,
     point_size_control,
+    preference,
     repetition_level_control,
     shading_control,
     time_step_control_tool_bar,
@@ -29,6 +30,7 @@ animation_control.register_tools(mcp, transport)
 color_map_selector_tool_bar.register_tools(mcp, transport)
 repetition_level_control.register_tools(mcp, transport)
 point_size_control.register_tools(mcp, transport)
+preference.register_tools(mcp, transport)
 shading_control.register_tools(mcp, transport)
 volume_transform.register_tools(mcp, transport)
 communication.register_tools(mcp, transport)

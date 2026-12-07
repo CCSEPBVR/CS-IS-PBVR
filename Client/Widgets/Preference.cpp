@@ -78,6 +78,85 @@ Preference::~Preference()
     delete ui;
 }
 
+// 凡例バーの入力を検証し、表示と形式を適用して保存する。
+bool Preference::setColorMapBarSetting( bool display, const QString& caption, OrientationType orientation )
+{
+    const int index = ui->orientationTypeComboBox->findData( int( orientation ) );
+    if( index < 0 || caption.size() > ui->captionLineEdit->maxLength() || caption.contains( QChar::Null ) )
+        return false;
+
+    ui->colorMapBarGroupBox->setChecked( display );
+    ui->captionLineEdit->setText( caption );
+    ui->orientationTypeComboBox->setCurrentIndex( index );
+    applyColorMapBarSetting();
+    saveColorMapBarSetting();
+    m_settings.sync();
+    m_screen->update();
+    return true;
+}
+
+// オリエンテーションボックスの表示と形式を適用して保存する。
+void Preference::setOrientationAxisSetting( bool display, AxisType axis, BoxType box )
+{
+    ui->orientationAxisGroupBox->setChecked( display );
+    ui->axisTypeComboBox->setCurrentIndex( axis );
+    ui->boxTypeComboBox->setCurrentIndex( box );
+    applyOrientationAxisSetting();
+    saveOrientationAxisSetting();
+    m_settings.sync();
+    m_screen->update();
+}
+
+// スクリーンの背景色を適用して保存する。
+void Preference::setBackgroundColorSetting( const QColor& color )
+{
+    setColor( *ui->backGroundColorClickableLabel, color );
+    applyBackgroundColorSetting();
+    saveBackgroundColorSetting();
+    m_settings.sync();
+    m_screen->update();
+}
+
+// 幅と高さを入力欄の範囲で検証して適用し、実寸が一致した場合に保存する。
+bool Preference::setResolutionSetting( int width, int height )
+{
+    if( width < ui->widthSpinBox->minimum() || width > ui->widthSpinBox->maximum() ||
+        height < ui->heightSpinBox->minimum() || height > ui->heightSpinBox->maximum() )
+        return false;
+
+    ui->widthSpinBox->setValue( width );
+    ui->heightSpinBox->setValue( height );
+    applyResolutionSetting();
+    if( m_screen->size() == QSize( width, height ) )
+    {
+        saveResolutionSetting();
+        m_settings.sync();
+    }
+    m_screen->update();
+    return true;
+}
+
+// FPS と現在のタイムステップの表示状態をそれぞれ適用して保存する。
+void Preference::setLabelSetting( bool showFps, bool showTimeStep )
+{
+    ui->showFPSComboBox->setCurrentIndex( ui->showFPSComboBox->findData( showFps ) );
+    ui->showTimeStepComboBox->setCurrentIndex( ui->showTimeStepComboBox->findData( showTimeStep ) );
+    applyLabelSetting();
+    saveLabelSetting();
+    m_settings.sync();
+    m_screen->update();
+}
+
+// 凡例バーと両ラベルの文字色を適用して保存する。
+void Preference::setFontColorSetting( const QColor& color )
+{
+    setColor( *ui->fontColorClickableLabel, color );
+    applyFontColorSetting();
+    saveFontColorSetting();
+    m_settings.sync();
+    m_screen->update();
+}
+
 void Preference::onScreenInitialized()
 {
     applySettings();
@@ -321,23 +400,23 @@ void Preference::applyColorMapBarSetting()
 
     m_color_map_bar->setCaption( ui->captionLineEdit->text().toUtf8().constData() );
 
+    switch ( orientationType )
+    {
+    case Horizontal:
+        m_color_map_bar->setOrientationToHorizontal();
+        m_color_map_bar->setWidth( 200 );
+        m_color_map_bar->setHeight( 30 );
+        break;
+    case Vertical:
+        m_color_map_bar->setOrientationToVertical();
+        m_color_map_bar->setWidth( 30 );
+        m_color_map_bar->setHeight( 200 );
+        break;
+    default:
+        break;
+    }
     if( isShowing )
     {
-        switch ( orientationType )
-        {
-        case Horizontal:
-            m_color_map_bar->setOrientationToHorizontal();
-            m_color_map_bar->setWidth( 200 );
-            m_color_map_bar->setHeight( 30 );
-            break;
-        case Vertical:
-            m_color_map_bar->setOrientationToVertical();
-            m_color_map_bar->setWidth( 30 );
-            m_color_map_bar->setHeight( 200 );
-            break;
-        default:
-            break;
-        }
         m_color_map_bar->show();
     }
     else
@@ -352,36 +431,36 @@ void Preference::applyOrientationAxisSetting()
     const AxisType axisType = static_cast<AxisType>( ui->axisTypeComboBox->currentIndex() );
     const BoxType boxType = static_cast<BoxType>( ui->boxTypeComboBox->currentIndex() );
 
+    switch ( axisType )
+    {
+    case CorneredAxis:
+        m_orientation_axis->setAxisTypeToCornered();
+        break;
+    case CenteredAxis:
+        m_orientation_axis->setAxisTypeToCentered();
+        break;
+    case NoneAxis:
+        m_orientation_axis->setAxisType( kvs::OrientationAxis::NoneAxis );
+        break;
+    default:
+        break;
+    }
+
+    switch ( boxType )
+    {
+    case WiredBox:
+        m_orientation_axis->setBoxTypeToWired();
+        break;
+    case SolidBox:
+        m_orientation_axis->setBoxTypeToSolid();
+        break;
+    // case NoneBox:
+    //     m_orientation_axis->setBoxType( kvs::OrientationAxis::NoneBox );
+    default:
+        break;
+    }
     if( isShowing )
     {
-        switch ( axisType )
-        {
-        case CorneredAxis:
-            m_orientation_axis->setAxisTypeToCornered();
-            break;
-        case CenteredAxis:
-            m_orientation_axis->setAxisTypeToCentered();
-            break;
-        case NoneAxis:
-            m_orientation_axis->setAxisType( kvs::OrientationAxis::NoneAxis );
-            break;
-        default:
-            break;
-        }
-
-        switch ( boxType )
-        {
-        case WiredBox:
-            m_orientation_axis->setBoxTypeToWired();
-            break;
-        case SolidBox:
-            m_orientation_axis->setBoxTypeToSolid();
-            break;
-        // case NoneBox:
-        //     m_orientation_axis->setBoxType( kvs::OrientationAxis::NoneBox );
-        default:
-            break;
-        }
         m_orientation_axis->show();
     }
     else
@@ -406,6 +485,9 @@ void Preference::applyResolutionSetting()
     const int height = ui->heightSpinBox->value();
     m_screen->setSize( width, height );
     m_screen->setFixedSize( width, height );
+    const int labelY = m_screen->size().height() - 40;
+    m_fps_label->setPosition( 20, labelY );
+    m_time_step_label->setPosition( 100, labelY );
 }
 
 void Preference::applyLabelSetting()
@@ -415,7 +497,6 @@ void Preference::applyLabelSetting()
 
     if( fpsIsShowing )
     {
-        m_fps_label->setPosition( 20, m_screen->height() - 40 );
         m_fps_label->screenUpdated( [&]()
                                    {
                                        const auto fps = kvs::String::From( m_compositor->timer().fps(), 4 );
@@ -430,7 +511,6 @@ void Preference::applyLabelSetting()
 
     if( timeStepIsShowing )
     {
-        m_time_step_label->setPosition( 100, m_screen->height() - 40 );
         m_time_step_label->setText( "Time step: " + std::to_string( m_current_time_step ) );
         m_time_step_label->show();
     }
