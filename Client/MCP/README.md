@@ -33,7 +33,12 @@ Preference は `set_color_map_bar`、`set_orientation_axis`、`set_back_ground_c
 `play`、`reverse`、`keepLast` を ON にすると、そのボタン自身と `loop` が操作できます。
 `connect` は初回導通の前に PBVR サーバへ接続します。`ip_address` を省略すると Communication 画面の設定済みアドレスを使います。
 IPv4 または IPv6 アドレスを指定すると、今回の接続だけホスト部分を置き換えます。両方の WebSocket が接続済みなら `connected: true` を返します。
-`initialize` は接続後に初回導通を行います。明示した引数を優先し、省略した項目には Communication 画面の設定を使います。画面にボリュームデータファイルパスが設定されていれば、引数なしで呼び出せます。パスが引数にも画面にもない場合は、パスを指定するか画面で設定するよう案内します。
+`initialize` は接続後に初回導通を行います。モード、サンプリング、ボリューム、伝達関数は明示した引数を優先し、省略した項目には Communication 画面の設定を使います。ボリュームパスが引数にも画面にもない場合は、パスを指定するか画面で設定するよう案内します。
+
+ファイル形式拡張対応サーバの CS モードで CAM・SLAC NetCDF を使う場合は、主ファイルと補助ファイルをサーバ側のパスで指定します。次の例の `*` はファイル名の数字列に一致し、単一ファイルのパスも指定できます。
+
+- CAM の例　`{"mode":"CS","volume_data_file_path":"/data/main_*.nc","cam_connectivity_file_path":"/data/connectivity.nc"}`
+- SLAC の例　`{"mode":"CS","volume_data_file_path":"/data/mesh.nc","slac_mode_file_pattern":"/data/mode_*.nc"}`
 モード引数を省略したとき、画面で Local Viz が選択されている場合やモードが未選択の場合は `CS` を使います。サンプリングタイプも未選択なら `Uniform` を使います。伝達関数ファイルパスが引数にも画面にもない場合は、モードに応じた既定の伝達関数を使います。成功時は、Object Editor に登録された Server Point Object の確認結果と UUID を返します。
 `disconnect` は引数なしで PBVR サーバとの接続を切断し、両方の WebSocket が未接続になると `disconnected: true` を返します。すでに切断済みの場合も同じ結果を返します。CS・ISモード、サンプリングタイプ、ボリュームデータファイルパス、伝達関数ファイルパスを変更する前に使用します。
 `get_screenshot` は引数なしでPBVRの可視化領域を撮影し、PNG画像を1件返します。通信サイズに応じて画像を縮小し、

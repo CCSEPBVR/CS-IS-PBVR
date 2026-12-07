@@ -43,7 +43,8 @@ public:
     void disconnectFromServer();
     void initializeFromMCP( const QString& requestId, std::optional<Viz::Mode> requestedMode,
                             std::optional<SamplingType> requestedSamplingType,
-                            const QString& requestedVolumePath, const QString& requestedTransferFunctionPath );
+                            const QString& requestedVolumePath, const QString& requestedTransferFunctionPath,
+                            const QString& camConnectivityPath = {}, const QString& slacModePattern = {} );
 
 signals:
     void updateStatusBarMessage( const QString& message );
@@ -126,7 +127,8 @@ private:
     void setSettingsEnabled( bool enabled );
     SamplingType selectedSamplingType() const;
     void startInitialize( Viz::Mode mode, SamplingType samplingType,
-                          const QString& volumePath, const QString& transferFunctionPath );
+                          const QString& volumePath, const QString& transferFunctionPath,
+                          const QString& camConnectivityPath = {}, const QString& slacModePattern = {} );
     void finishMCPInitialization( const QString& pointObjectUuid, const QString& code,
                                   const QString& message );
     void sendPendingInitialize();

@@ -1042,12 +1042,33 @@ void Server::initialize(uWS::WebSocket<false, true, PerSocket>* ws, const nlohma
 #ifndef EXTEND_FILE_FORMAT
         if (volumeDataFileExtension != ".pfl" && volumeDataFileExtension != ".pfi")
         {
-            std::cout << "ERROR:Unsupported file format." << std::endl;
-            std::cout << "INFO:This server does not currently support this file format." << std::endl;
-            std::cout << "INFO:If you want to use VTK file format, please rebuild the application." << std::endl;
-            std::cout << "INFO:The build structions are available on the wiki." << std::endl;
-            std::cout << "URL:https://github.com/CCSEPBVR/CS-IS-PBVR/wiki" << std::endl;
-            send_initialize_status( "Unsupported", "The server does not support the volume input format." );
+            std::string message = "The server does not support the volume input format.";
+            if ( volumeDataFileExtension == ".nc" || volumeDataFileExtension == ".ncdf" ||
+                 volumeDataFileExtension == ".vtm" || volumeDataFileExtension == ".vtu" ||
+                 volumeDataFileExtension == ".vti" || volumeDataFileExtension == ".pvtu" ||
+                 volumeDataFileExtension == ".inp" || volumeDataFileExtension == ".case" )
+            {
+                message = "This PBVR server was built with EXTEND_FILE_FORMAT disabled.\n"
+                          "Reading " + volumeDataFileExtension + " volume input requires extended file format support.\n"
+                          "Rebuild the PBVR server with EXTEND_FILE_FORMAT enabled.\n";
+#if defined(_WIN32)
+                message += "Build guide (Windows)\n"
+                           "  Japanese: https://github.com/CCSEPBVR/CS-IS-PBVR/wiki/BuildWindows_JP\n"
+                           "  English: https://github.com/CCSEPBVR/CS-IS-PBVR/wiki/BuildWindows_EN";
+#elif defined(__APPLE__)
+                message += "Build guide (macOS)\n"
+                           "  Japanese: https://github.com/CCSEPBVR/CS-IS-PBVR/wiki/BuildMac_JP\n"
+                           "  English: https://github.com/CCSEPBVR/CS-IS-PBVR/wiki/BuildMac_EN";
+#elif defined(__linux__)
+                message += "Build guide (Linux)\n"
+                           "  Japanese: https://github.com/CCSEPBVR/CS-IS-PBVR/wiki/BuildLinux_JP\n"
+                           "  English: https://github.com/CCSEPBVR/CS-IS-PBVR/wiki/BuildLinux_EN";
+#else
+                message += "Build guides: https://github.com/CCSEPBVR/CS-IS-PBVR/wiki";
+#endif
+            }
+            std::cout << "ERROR: " << message << std::endl;
+            send_initialize_status( "Unsupported", message );
             return;
         }
 #endif

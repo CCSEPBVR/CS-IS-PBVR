@@ -1514,6 +1514,8 @@ MainWindow::MCPCommandResult MainWindow::handleMCPInitialize( const QString& req
     const auto samplingValue = arguments.value( QString::fromUtf8( Protocol::Key::SamplingType ) );
     const auto volumePath = arguments.value( QString::fromUtf8( Protocol::Key::VolumeDataFilePath ) );
     const auto transferFunctionPath = arguments.value( QString::fromUtf8( Protocol::Key::TransferFunctionFilePath ) );
+    const auto camConnectivityPath = arguments.value( QString::fromUtf8( Protocol::Key::CamConnectivityFilePath ) );
+    const auto slacModePattern = arguments.value( QString::fromUtf8( Protocol::Key::SlacModeFilePattern ) );
     if( !volumePath.isUndefined() && ( !volumePath.isString() || volumePath.toString().trimmed().isEmpty() ) )
         return { {}, "invalid_arguments", "Specify a non-empty volume_data_file_path or omit it to use the Communication setting." };
 
@@ -1521,8 +1523,16 @@ MainWindow::MCPCommandResult MainWindow::handleMCPInitialize( const QString& req
         ( !transferFunctionPath.isString() || transferFunctionPath.toString().trimmed().isEmpty() ) )
         return { {}, "invalid_arguments", "Specify a non-empty transfer_function_file_path or omit it." };
 
+    if( !camConnectivityPath.isUndefined() &&
+        ( !camConnectivityPath.isString() || camConnectivityPath.toString().trimmed().isEmpty() ) )
+        return { {}, "invalid_arguments", "Specify a non-empty cam_connectivity_file_path or omit it." };
+
+    if( !slacModePattern.isUndefined() &&
+        ( !slacModePattern.isString() || slacModePattern.toString().trimmed().isEmpty() ) )
+        return { {}, "invalid_arguments", "Specify a non-empty slac_mode_file_pattern or omit it." };
+
     const int knownArguments = !volumePath.isUndefined() + !modeValue.isUndefined() + !samplingValue.isUndefined() +
-                               !transferFunctionPath.isUndefined();
+                               !transferFunctionPath.isUndefined() + !camConnectivityPath.isUndefined() + !slacModePattern.isUndefined();
     if( arguments.size() != knownArguments )
         return { {}, "invalid_arguments", "Initialize received an unknown argument." };
 
@@ -1540,7 +1550,7 @@ MainWindow::MCPCommandResult MainWindow::handleMCPInitialize( const QString& req
         return { {}, "invalid_arguments", "sampling_type must be Uniform, Metropolis, or Rejection." };
 
     m_communication->initializeFromMCP( requestId, mode, sampling, volumePath.toString(),
-                                       transferFunctionPath.toString() );
+                                       transferFunctionPath.toString(), camConnectivityPath.toString(), slacModePattern.toString() );
     MCPCommandResult response;
     response.deferred = true;
     return response;

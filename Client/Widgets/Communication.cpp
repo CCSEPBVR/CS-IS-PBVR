@@ -841,7 +841,8 @@ Communication::SamplingType Communication::selectedSamplingType() const
 // requestedVolumePath と requestedTransferFunctionPath は、空文字列で引数の省略を表す。
 void Communication::initializeFromMCP( const QString& requestId, std::optional<Viz::Mode> requestedMode,
                                        std::optional<SamplingType> requestedSamplingType,
-                                       const QString& requestedVolumePath, const QString& requestedTransferFunctionPath )
+                                       const QString& requestedVolumePath, const QString& requestedTransferFunctionPath,
+                                       const QString& camConnectivityPath, const QString& slacModePattern )
 {
     if( !m_web_sockets->isConnected() || m_connection_timer.isActive() || m_disconnection_timer.isActive() )
     {
@@ -885,12 +886,13 @@ void Communication::initializeFromMCP( const QString& requestId, std::optional<V
 
     m_mcp_initialize_request_id = requestId;
     m_mcp_initialization_timer.start();
-    startInitialize( mode, samplingType, volumePath, transferFunctionPath );
+    startInitialize( mode, samplingType, volumePath, transferFunctionPath, camConnectivityPath, slacModePattern );
 }
 
 // 指定された導通設定と、新規オブジェクトおよび応答照合用の UUID をサーバへ送る。
 void Communication::startInitialize( Viz::Mode mode, SamplingType samplingType,
-                                     const QString& volumePath, const QString& transferFunctionPath )
+                                     const QString& volumePath, const QString& transferFunctionPath,
+                                     const QString& camConnectivityPath, const QString& slacModePattern )
 {
     const auto pointObjectFormat = mode == Viz::Mode::RemoteInSitu ?
         ObjectInfoExtractor::Format::InsituServerPointObject :
@@ -909,6 +911,10 @@ void Communication::startInitialize( Viz::Mode mode, SamplingType samplingType,
         { QString::fromUtf8( Protocol::Key::IsDisplay ), true },
         { QString::fromUtf8( Protocol::Key::RequestId ), QUuid::createUuid().toString( QUuid::WithoutBraces ) }
     };
+    if( !camConnectivityPath.isEmpty() )
+        m_pending_initialize[QString::fromUtf8( Protocol::Key::CamConnectivityFilePath )] = camConnectivityPath;
+    if( !slacModePattern.isEmpty() )
+        m_pending_initialize[QString::fromUtf8( Protocol::Key::SlacModeFilePattern )] = slacModePattern;
     setSettingsEnabled( false );
     sendPendingInitialize();
 }
@@ -1167,7 +1173,11 @@ void Communication::onTextWebSocketMessageReceived( const QString& receivedMessa
         {
             m_pending_initialize = QJsonObject{};
             setSettingsEnabled( !m_initialized );
-            const QString error = message.isEmpty() ? QStringLiteral( "The server did not initialize the volume." ) : message;
+            QString error = message.isEmpty() ? QStringLiteral( "The server did not initialize the volume." ) : message;
+            if( status == QString::fromUtf8( Protocol::NetcdfStatus::NeedsCamConnectivity ) )
+                error += QStringLiteral( " Retry initialize with cam_connectivity_file_path." );
+            else if( status == QString::fromUtf8( Protocol::NetcdfStatus::NeedsSlacModes ) )
+                error += QStringLiteral( " Retry initialize with slac_mode_file_pattern." );
             emit updateStatusBarMessage( error );
             finishMCPInitialization( {}, "initialization_failed", error );
             return;

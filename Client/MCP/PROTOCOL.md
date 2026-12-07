@@ -656,6 +656,10 @@ Python の `connect` は `Connected` を `connected` に、失敗時は `Reason`
 | `SamplingType` | `Uniform`、`Metropolis`、`Rejection` | 画面の選択を使う。未選択の場合は `Uniform` |
 | `VolumeDataFilePath` | CS ではサーバ側で読み込むファイルのパス。IS では Object Editor に登録するデータのパス。粒子はシミュレーション出力から取得する | 画面のパスを使う。画面も空欄の場合は、パスを指定するか画面で設定するよう案内する |
 | `TransferFunctionFilePath` | サーバ側の伝達関数 JSON のパス | 画面のパスを使う。画面も空欄の場合は、CS では成分数に応じた伝達関数を生成し、IS では既存のシミュレーション側の設定ファイルとフォールバックを使う |
+| `CamConnectivityFilePath` | CAM main file に対応する単一の connectivity file のパス | CAM で必要な場合は `cam_connectivity_file_path` を指定して再実行するよう案内する |
+| `SlacModeFilePattern` | SLAC mesh file に対応する mode file のパスまたは連番パターン | SLAC で必要な場合は `slac_mode_file_pattern` を指定して再実行するよう案内する |
+
+CAM・SLAC の入力はファイル形式拡張対応サーバの CS モードで使用します。CAM は `VolumeDataFilePath` に main file、SLAC は mesh file を指定します。CAM main と SLAC mode はファイル名の数字列を `*` に置き換えて連番を指定できます。補助パスはサーバ側で解決します。
 
 パスを引数で指定する場合は、空白以外の文字を含む文字列を渡してください。
 
