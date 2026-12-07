@@ -46,6 +46,14 @@ IPv4 または IPv6 アドレスを指定すると、今回の接続だけホス
 `set_color_map_selector_tool_bar` は、0 始まりの `index` でスクリーンの凡例バーに表示する項目を選択します。適用後の `selected_label` と `selected_index` は、`get_state` の `result.color_map_selector` でも確認できます。
 要求・応答はUTF-8のJSON Linesで、`request_id`により照合します。自動再送は行いません。
 
+Animation Control の設定と件数は `get_state` の `result.animation_control` に反映されます。
+
+- `set_animation_image_capture` は `image_capture` と `image_file_name` を設定します。ON で再生を開始すると、補間フレームを含めた各フレームの画像を PBVR の実行ファイルと同じディレクトリに連番の BMP で保存します。
+- `set_animation_interpolation` はキーフレーム間の補間に使う `interpolation` を 1～1000 に設定します。
+- `get_animation_key_frame` は現在のビューをキーフレーム一覧の末尾に追加します。`delete_animation_key_frame` は末尾の 1 件、`delete_animation_all_key_frames` は全件を削除します。いずれも操作後の件数を返します。
+- `play_animation` は再生を開始または停止し、切り替え直後の状態と件数を返します。再生には 2 件以上のキーフレームが必要です。
+- `save_animation_key_frames` と `load_animation_key_frames` は `file_path` に指定した PBVR 側の .anim ファイルに保存または読み込みを行います。保存は出力先の絶対パスを、読み込みは置き換え後のキーフレーム数と総フレーム数を返します。
+
 通常画面版のWindows・macOS Clientを対象とします。ローカル接続では接続元アプリとPBVRを同一端末で起動します。
 s86のClaude Codeから接続する場合は、[s86からのリモート接続](#s86からのリモート接続)を参照してください。
 WindowsはWin32 API、macOSはPOSIX APIでローカルファイルを読み書きします。
@@ -227,7 +235,7 @@ PBVR Clientは起動時に不足している通信ファイルを作成し、既
    args = ["/Users/your-user/path/to/CS-IS-PBVR/Client/MCP/server.py"]
    cwd = "/Users/your-user/path/to/CS-IS-PBVR/Client/MCP"
    tool_timeout_sec = 180
-   enabled_tools = ["get_state", "get_screenshot", "list_color_map_presets", "set_color_map_selector_tool_bar", "set_color_map_preset", "set_opacity_map_expression", "set_opacity_map_control_points", "set_transfer_function_range", "set_transfer_function_variable", "set_repetition_level", "set_point_size", "set_shading", "set_volume_transform", "operate_play_back_control_tool_bar", "operate_time_step_control_tool_bar", "load_object", "delete_object", "set_display", "set_keep_initial", "set_keep_final", "set_focus", "set_object_color", "set_object_opacity", "set_particle_limit", "set_object_coordinate", "set_object_export", "connect", "initialize", "disconnect"]
+   enabled_tools = ["get_state", "get_screenshot", "list_color_map_presets", "set_color_map_selector_tool_bar", "set_color_map_preset", "set_opacity_map_expression", "set_opacity_map_control_points", "set_transfer_function_range", "set_transfer_function_variable", "set_repetition_level", "set_point_size", "set_shading", "set_volume_transform", "operate_play_back_control_tool_bar", "operate_time_step_control_tool_bar", "load_object", "delete_object", "set_display", "set_keep_initial", "set_keep_final", "set_focus", "set_object_color", "set_object_opacity", "set_particle_limit", "set_object_coordinate", "set_object_export", "connect", "initialize", "disconnect", "set_animation_image_capture", "set_animation_interpolation", "get_animation_key_frame", "delete_animation_key_frame", "delete_animation_all_key_frames", "play_animation", "save_animation_key_frames", "load_animation_key_frames"]
 
    [mcp_servers.pbvr.env]
    PBVR_CTRL_DIR = "/Users/your-user/path/to/CS-IS-PBVR/Client/MCP/ctrl"
@@ -365,7 +373,7 @@ Windowsが開いているファイルの削除・置換を拒否する場合、�
 
 1. 両プロセスに同じ既存の絶対通信パスを設定し、PBVR→接続元アプリの順で起動する。
    macOSではMCP受付がWindows専用エラーにならないこと、日本語・空白を含むパスでも接続できることを確認する。
-2. 公開ツールに`get_state`、`get_screenshot`、`list_color_map_presets`、`set_color_map_selector_tool_bar`、`set_color_map_preset`、`set_opacity_map_expression`、`set_opacity_map_control_points`、`set_transfer_function_range`、`set_transfer_function_variable`、`set_repetition_level`、`set_point_size`、`set_shading`、`set_volume_transform`、`operate_play_back_control_tool_bar`、`operate_time_step_control_tool_bar`、`load_object`、`delete_object`、`set_display`、`set_keep_initial`、`set_keep_final`、`set_focus`、`set_object_color`、`set_object_opacity`、`set_particle_limit`、`set_object_coordinate`、`set_object_export`、`connect`、`initialize`、`disconnect`が表示されることを確認し、`get_state`を呼び出す。
+2. 公開ツールに`get_state`、`get_screenshot`、`list_color_map_presets`、`set_color_map_selector_tool_bar`、`set_color_map_preset`、`set_opacity_map_expression`、`set_opacity_map_control_points`、`set_transfer_function_range`、`set_transfer_function_variable`、`set_repetition_level`、`set_point_size`、`set_shading`、`set_volume_transform`、`operate_play_back_control_tool_bar`、`operate_time_step_control_tool_bar`、`load_object`、`delete_object`、`set_display`、`set_keep_initial`、`set_keep_final`、`set_focus`、`set_object_color`、`set_object_opacity`、`set_particle_limit`、`set_object_coordinate`、`set_object_export`、`connect`、`initialize`、`disconnect`、`set_animation_image_capture`、`set_animation_interpolation`、`get_animation_key_frame`、`delete_animation_key_frame`、`delete_animation_all_key_frames`、`play_animation`、`save_animation_key_frames`、`load_animation_key_frames`が表示されることを確認し、`get_state`を呼び出す。
    `ok:true`、空データでは`objects:[]`・`current_time_step:null`・`total_particles:0`を確認する。
    空データの状態で `operate_time_step_control_tool_bar` に `{"parameter":"min","value":0}` を渡し、`time_step_range_unavailable` が返り、Min 欄が変わらないことを確認する。
    データ登録後もGUIの適用済み状態と応答を照合し、取得が設定変更やデータ要求を起こさないことを確認する。

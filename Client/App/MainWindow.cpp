@@ -355,6 +355,14 @@ const QHash<QString, MainWindow::MCPCommandHandler>& MainWindow::mcpCommandHandl
         { QString::fromUtf8( Protocol::Events::Initialize ), &MainWindow::handleMCPInitialize },
         { QString::fromUtf8( Protocol::Events::McpDisconnect ), &MainWindow::handleMCPDisconnect },
         { QString::fromUtf8( Protocol::Events::McpSetRepetitionLevel ), &MainWindow::handleMCPSetRepetitionLevel },
+        { QString::fromUtf8( Protocol::Events::McpSetAnimationImageCapture ), &MainWindow::handleMCPSetAnimationImageCapture },
+        { QString::fromUtf8( Protocol::Events::McpSetAnimationInterpolation ), &MainWindow::handleMCPSetAnimationInterpolation },
+        { QString::fromUtf8( Protocol::Events::McpGetAnimationKeyFrame ), &MainWindow::handleMCPGetAnimationKeyFrame },
+        { QString::fromUtf8( Protocol::Events::McpDeleteAnimationKeyFrame ), &MainWindow::handleMCPDeleteAnimationKeyFrame },
+        { QString::fromUtf8( Protocol::Events::McpDeleteAnimationAllKeyFrames ), &MainWindow::handleMCPDeleteAnimationAllKeyFrames },
+        { QString::fromUtf8( Protocol::Events::McpPlayAnimation ), &MainWindow::handleMCPPlayAnimation },
+        { QString::fromUtf8( Protocol::Events::McpSaveAnimationKeyFrames ), &MainWindow::handleMCPSaveAnimationKeyFrames },
+        { QString::fromUtf8( Protocol::Events::McpLoadAnimationKeyFrames ), &MainWindow::handleMCPLoadAnimationKeyFrames },
         { QString::fromUtf8( Protocol::Events::McpSetPointSize ), &MainWindow::handleMCPSetPointSize },
         { QString::fromUtf8( Protocol::Events::McpSetShading ), &MainWindow::handleMCPSetShading },
         { QString::fromUtf8( Protocol::Events::McpSetVolumeTransform ), &MainWindow::handleMCPSetVolumeTransform },
@@ -397,6 +405,13 @@ MainWindow::MCPCommandResult MainWindow::handleMCPGetState( const QString&, cons
                                      m_object_editor, m_time_step_control_tool_bar,
                                      m_total_particles_tool_bar->totalParticles() );
     result.insert( QString::fromUtf8( Protocol::Key::McpShading ), shadingResult( m_shading_control->settings() ) );
+    result.insert( QString::fromUtf8( Protocol::Key::McpAnimationControl ), QVariantMap{
+        { QString::fromUtf8( Protocol::Key::McpAnimationCapture ), m_animation_control->imageCaptureEnabled() },
+        { QString::fromUtf8( Protocol::Key::McpAnimationImageFileName ), m_animation_control->imageFileName() },
+        { QString::fromUtf8( Protocol::Key::McpAnimationInterpolation ), m_animation_control->interpolation() },
+        { QString::fromUtf8( Protocol::Key::McpTotalKeyFrames ), qint64( m_animation_control->totalKeyFrames() ) },
+        { QString::fromUtf8( Protocol::Key::McpTotalAnimationFrames ), m_animation_control->totalAnimationFrames() }
+    } );
     const auto selection = m_color_map_bar_selector_tool_bar->currentSelection();
     result.insert( QString::fromUtf8( Protocol::Key::McpColorMapSelector ), QVariantMap{
         { QString::fromUtf8( Protocol::Key::McpColorMapSelectedLabel ), selection ? QVariant( selection->label ) : QVariant() },
@@ -753,6 +768,123 @@ MainWindow::MCPCommandResult MainWindow::handleMCPSetRepetitionLevel( const QStr
         return { {}, "invalid_arguments", "repetition_level must be an integer in the repetition control's range" };
     }
     return { {}, "permission_denied", "Repetition level control is disabled for this client" };
+}
+
+// Image Capture の引数を検証して反映し、画面から読み戻した設定を返す。
+MainWindow::MCPCommandResult MainWindow::handleMCPSetAnimationImageCapture( const QString&, const QJsonObject& arguments )
+{
+    const auto captureKey = QString::fromUtf8( Protocol::Key::McpAnimationCapture );
+    const auto fileNameKey = QString::fromUtf8( Protocol::Key::McpAnimationImageFileName );
+    const auto capture = arguments.value( captureKey );
+    const auto fileName = arguments.value( fileNameKey );
+    if( arguments.size() != 2 || !capture.isBool() || !fileName.isString() )
+        return { {}, "invalid_arguments", "Specify a boolean image_capture and a string image_file_name." };
+
+    if( !m_animation_control->setImageCapture( capture.toBool(), fileName.toString() ) )
+        return { {}, "invalid_arguments", "image_file_name must be a base name that fits the file name field." };
+
+    return { {
+        { captureKey, m_animation_control->imageCaptureEnabled() },
+        { fileNameKey, m_animation_control->imageFileName() }
+    }, {}, {} };
+}
+
+// UI の許容範囲で Interpolation を設定し、反映後の値を返す。
+MainWindow::MCPCommandResult MainWindow::handleMCPSetAnimationInterpolation( const QString&, const QJsonObject& arguments )
+{
+    const auto key = QString::fromUtf8( Protocol::Key::McpAnimationInterpolation );
+    if( arguments.size() != 1 || !m_animation_control->setInterpolation( arguments.value( key ).toInt( -1 ) ) )
+        return { {}, "invalid_arguments", "interpolation must be an integer in the animation control's range." };
+
+    return { { { key, m_animation_control->interpolation() } }, {}, {} };
+}
+
+// 現在のビューを末尾に登録し、今回の操作で 1 件増えたことを確認して件数を返す。
+MainWindow::MCPCommandResult MainWindow::handleMCPGetAnimationKeyFrame( const QString&, const QJsonObject& )
+{
+    const qsizetype before = m_animation_control->totalKeyFrames();
+    m_animation_control->onAddKeyFrameAdd( m_screen->scene()->objectManager()->xform() );
+    const qsizetype after = m_animation_control->totalKeyFrames();
+    if( after - before != 1 )
+        return { {}, "key_frame_add_failed", "The keyframe count did not increase by one." };
+
+    return { { { QString::fromUtf8( Protocol::Key::McpTotalKeyFrames ), qint64( after ) } }, {}, {} };
+}
+
+// 末尾を削除し、今回の操作で 1 件減ったことを確認して件数を返す。
+MainWindow::MCPCommandResult MainWindow::handleMCPDeleteAnimationKeyFrame( const QString&, const QJsonObject& )
+{
+    const qsizetype before = m_animation_control->totalKeyFrames();
+    if( before == 0 )
+        return { {}, "no_key_frames", "There are no animation keyframes to delete." };
+
+    m_animation_control->onRemoveLastKeyFrame();
+    const qsizetype after = m_animation_control->totalKeyFrames();
+    if( before - after != 1 )
+        return { {}, "key_frame_delete_failed", "The keyframe count did not decrease by one." };
+
+    return { { { QString::fromUtf8( Protocol::Key::McpTotalKeyFrames ), qint64( after ) } }, {}, {} };
+}
+
+// 一覧を空にし、削除後の件数が 0 であることを確認して返す。
+MainWindow::MCPCommandResult MainWindow::handleMCPDeleteAnimationAllKeyFrames( const QString&, const QJsonObject& )
+{
+    m_animation_control->onClearKeyFrame();
+    const qsizetype after = m_animation_control->totalKeyFrames();
+    if( after != 0 )
+        return { {}, "key_frame_delete_failed", "The keyframe list is not empty after clearing it." };
+
+    return { { { QString::fromUtf8( Protocol::Key::McpTotalKeyFrames ), qint64( after ) } }, {}, {} };
+}
+
+// 再生を開始または停止し、切り替え後の再生状態とキーフレーム件数を返す。
+MainWindow::MCPCommandResult MainWindow::handleMCPPlayAnimation( const QString&, const QJsonObject& )
+{
+    const QString error = m_animation_control->togglePlayback();
+    if( !error.isEmpty() ) return { {}, "animation_playback_failed", error };
+
+    return { {
+        { QString::fromUtf8( Protocol::Key::McpAnimationPlaying ), m_animation_control->isPlaying() },
+        { QString::fromUtf8( Protocol::Key::McpTotalKeyFrames ), qint64( m_animation_control->totalKeyFrames() ) }
+    }, {}, {} };
+}
+
+// アニメーションのファイルパス引数を取得し、形式が不正なら空文字列を返す。
+static QString animationFilePath( const QJsonObject& arguments )
+{
+    if( arguments.size() != 1 ) return {};
+    const QString path = arguments.value( QString::fromUtf8( Protocol::Key::McpAnimationFilePath ) ).toString();
+    if( path.trimmed().isEmpty() || path.contains( QChar::Null ) || path.endsWith( '/' ) || path.endsWith( '\\' ) )
+        return {};
+    return path;
+}
+
+// キーフレームを .anim ファイルに確定し、確認した出力先を返す。
+MainWindow::MCPCommandResult MainWindow::handleMCPSaveAnimationKeyFrames( const QString&, const QJsonObject& arguments )
+{
+    const QString path = animationFilePath( arguments );
+    if( path.isEmpty() ) return { {}, "invalid_arguments", "Specify file_path as a nonempty file name or path." };
+
+    QString savedPath;
+    const QString error = m_animation_control->saveKeyFrames( path, savedPath );
+    if( !error.isEmpty() ) return { {}, "animation_save_failed", error };
+
+    return { { { QString::fromUtf8( Protocol::Key::McpAnimationFilePath ), savedPath } }, {}, {} };
+}
+
+// .anim の全件読み込みと一覧の置き換えを完了し、更新後の両方の件数を返す。
+MainWindow::MCPCommandResult MainWindow::handleMCPLoadAnimationKeyFrames( const QString&, const QJsonObject& arguments )
+{
+    const QString path = animationFilePath( arguments );
+    if( path.isEmpty() ) return { {}, "invalid_arguments", "Specify file_path as a nonempty file name or path." };
+
+    const QString error = m_animation_control->loadKeyFrames( path );
+    if( !error.isEmpty() ) return { {}, "animation_load_failed", error };
+
+    return { {
+        { QString::fromUtf8( Protocol::Key::McpTotalKeyFrames ), qint64( m_animation_control->totalKeyFrames() ) },
+        { QString::fromUtf8( Protocol::Key::McpTotalAnimationFrames ), m_animation_control->totalAnimationFrames() }
+    }, {}, {} };
 }
 
 // ポイントサイズの引数を検証して適用し、ウィジェットから読み戻した値またはエラーを返す。

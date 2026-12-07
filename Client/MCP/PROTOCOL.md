@@ -31,7 +31,7 @@ UTF-8（BOMなし）JSON Linesで、LFまでが1レコードです。CRLFもJSON
 |---|---|
 | version | 数値1（Pythonは整数1を送信、PBVRは数値として1との一致を確認） |
 | request_id | 空でない文字列。PythonはUUID v4。照合にはこのIDだけを使う |
-| Command | 文字列。`GetState`、`GetScreenshot`、`ListColorMapPresets`、`SetColorMapSelectorToolBar`、`SetColorMapPreset`、`SetOpacityMapExpression`、`SetOpacityMapControlPoints`、`SetTransferFunctionRange`、`SetTransferFunctionVariable`、`SetRepetitionLevel`、`SetPointSize`、`SetShading`、`SetVolumeTransform`、`OperatePlayBackControlToolBar`、`OperateTimeStepControlToolBar`、`LoadObject`、`DeleteObject`、`SetDisplay`、`SetKeepInitial`、`SetKeepFinal`、`SetFocus`、`SetObjectColor`、`SetObjectOpacity`、`SetParticleLimit`、`SetObjectCoordinate`、`SetObjectExport`、`Connect`、`Initialize`、`Disconnect` のいずれか |
+| Command | 文字列。`GetState`、`GetScreenshot`、`ListColorMapPresets`、`SetColorMapSelectorToolBar`、`SetColorMapPreset`、`SetOpacityMapExpression`、`SetOpacityMapControlPoints`、`SetTransferFunctionRange`、`SetTransferFunctionVariable`、`SetRepetitionLevel`、`SetPointSize`、`SetShading`、`SetVolumeTransform`、`OperatePlayBackControlToolBar`、`OperateTimeStepControlToolBar`、`LoadObject`、`DeleteObject`、`SetDisplay`、`SetKeepInitial`、`SetKeepFinal`、`SetFocus`、`SetObjectColor`、`SetObjectOpacity`、`SetParticleLimit`、`SetObjectCoordinate`、`SetObjectExport`、`Connect`、`Initialize`、`Disconnect`、`SetAnimationImageCapture`、`SetAnimationInterpolation`、`GetAnimationKeyFrame`、`DeleteAnimationKeyFrame`、`DeleteAnimationAllKeyFrames`、`PlayAnimation`、`SaveAnimationKeyFrames`、`LoadAnimationKeyFrames` のいずれか |
 | Arguments | `GetState`では省略可。`GetScreenshot`、`ListColorMapPresets`、`Disconnect`では省略するか空のオブジェクトを指定。`SetColorMapSelectorToolBar` では 0 始まりの整数 `Index` のみを指定。`SetRepetitionLevel`ではリピートレベルを含むオブジェクト（例 `{"RepetitionLevel":8}`）。`SetPointSize` では数値の `PointSize` のみを指定。`SetShading` では方式または係数を1項目以上指定。`SetVolumeTransform` では `Translation`、`Scale`、`Rotation` をすべて指定。`OperatePlayBackControlToolBar`では `Button`、`OperateTimeStepControlToolBar`では `Parameter` と `Value`、`LoadObject`では `File`、`DeleteObject` では `UUID`、`SetDisplay`では `UUID` と `IsDisplay`、`SetKeepInitial`では `UUID` と `IsKeepInitial`、`SetKeepFinal`では `UUID` と `IsKeepFinal`、`SetFocus`では `UUID` と `IsFocus`、`SetObjectColor`では `UUID` と `PolygonColor`、`SetObjectOpacity`では `UUID` と `PolygonOpacity`、`SetColorMapPreset`では `Index` と `ColorMapPreset`、`SetOpacityMapExpression`では `Index` と `Expression`、`SetOpacityMapControlPoints`では `Index` と `ControlPoints`、`SetTransferFunctionRange`では `Index` と `ColorRangeMode` または `OpacityRangeMode`、`SetTransferFunctionVariable`では `Index` と `ColorVariable` または `OpacityVariable`、`SetParticleLimit`では `ParticleLimit` が必須。`SetObjectCoordinate` では文字列の `CoordinateX`、`CoordinateY`、`CoordinateZ` が必須。`SetObjectExport` では真偽値の `IsExport` が必須で、ON のときは文字列の `ExportDirectory` も必須。`Connect`と`Initialize`では省略可。指定方法は下記を参照 |
 | session_id | PBVRのMCPWorker生成ごとに一意なUUID文字列（通常PBVR起動1回に1つ） |
 | ok | boolean |
@@ -56,6 +56,27 @@ GUIスレッドがRepetition Level Controlの入力範囲と操作可否を確�
 タイムアウトは応答が期限までに観測できなかったことだけを意味します。
 ロック取得後の送信から待機終了までを1要求として直列化し、待ち行列の待ち時間は期限に含みません。
 キャンセル時も実行中のファイル処理の終了を待ってからロックを解放します。
+
+## Animation Control
+
+| Command | Arguments | 成功時の result |
+|---|---|---|
+| `SetAnimationImageCapture` | `image_capture`（真偽値）、`image_file_name`（ベース名の文字列） | 適用後の `image_capture`、`image_file_name` |
+| `SetAnimationInterpolation` | `interpolation`（1～1000 の整数） | 適用後の `interpolation` |
+| `GetAnimationKeyFrame` | 省略または空オブジェクト | 末尾への登録後の `total_key_frames` |
+| `DeleteAnimationKeyFrame` | 省略または空オブジェクト | 末尾の 1 件を削除した後の `total_key_frames` |
+| `DeleteAnimationAllKeyFrames` | 省略または空オブジェクト | `total_key_frames` が 0 |
+| `PlayAnimation` | 省略または空オブジェクト | 切り替え直後の `playing`（真偽値）と `total_key_frames` |
+| `SaveAnimationKeyFrames` | `file_path`（PBVR 側の保存先） | 書き込み確定後の絶対パス `file_path` |
+| `LoadAnimationKeyFrames` | `file_path`（PBVR 側の読み込み元） | 置き換え後の `total_key_frames`、`total_animation_frames` |
+
+8 コマンドとも書き込み操作です。Python は今回の `request_id` に対する PBVR の成功応答から結果を返します。失敗時は PBVR のエラーコードとメッセージをツールエラーにします。
+
+末尾削除の対象がない場合は `no_key_frames`、ファイル操作に失敗した場合は `animation_save_failed` または `animation_load_failed` を返します。読み込みに失敗した場合は元の一覧を保持します。再生開始には 2 件以上のキーフレームが必要です。再生開始と停止は切り替え時点で応答します。
+
+`GetState` の `result.animation_control` には `image_capture`、`image_file_name`、`interpolation`、`total_key_frames`、`total_animation_frames` が入ります。総フレーム数はキーフレームが 0 件または 1 件の場合は 0、2 件以上の場合は `1 + (total_key_frames - 1) * interpolation` です。
+
+## 要求のキャンセル
 
 Pythonの要求管理処理はキャンセル時にスレッド安全なEventを通知し、AnyIOのshield付き
 CancelScope内でファイル処理タスクをasyncio.shieldで待ちます。繰り返しの直接キャンセルも

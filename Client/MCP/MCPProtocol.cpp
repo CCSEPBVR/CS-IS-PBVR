@@ -19,6 +19,10 @@ QJsonObject MCPProtocol::parse( const QByteArray& line, QString& code, QString& 
     { code = "unsupported_version"; message = "Expected version 1"; }
     else if( command.toString() == QString::fromUtf8( Protocol::Events::McpGetScreenshot ) ||
              command.toString() == QString::fromUtf8( Protocol::Events::McpListColorMapPresets ) ||
+             command.toString() == QString::fromUtf8( Protocol::Events::McpGetAnimationKeyFrame ) ||
+             command.toString() == QString::fromUtf8( Protocol::Events::McpDeleteAnimationKeyFrame ) ||
+             command.toString() == QString::fromUtf8( Protocol::Events::McpDeleteAnimationAllKeyFrames ) ||
+             command.toString() == QString::fromUtf8( Protocol::Events::McpPlayAnimation ) ||
              command.toString() == QString::fromUtf8( Protocol::Events::McpDisconnect ) )
     {
         const auto arguments = request.value( QString::fromUtf8( Protocol::Key::McpArguments ) );

@@ -181,6 +181,14 @@ private:
     MCPCommandResult handleMCPSetTransferFunctionVariable( const QString&, const QJsonObject& arguments );
     MCPCommandResult handleMCPSetColorMapSelectorToolBar( const QString&, const QJsonObject& arguments );
     MCPCommandResult handleMCPSetRepetitionLevel( const QString&, const QJsonObject& arguments );
+    MCPCommandResult handleMCPSetAnimationImageCapture( const QString&, const QJsonObject& arguments );
+    MCPCommandResult handleMCPSetAnimationInterpolation( const QString&, const QJsonObject& arguments );
+    MCPCommandResult handleMCPGetAnimationKeyFrame( const QString&, const QJsonObject& );
+    MCPCommandResult handleMCPDeleteAnimationKeyFrame( const QString&, const QJsonObject& );
+    MCPCommandResult handleMCPDeleteAnimationAllKeyFrames( const QString&, const QJsonObject& );
+    MCPCommandResult handleMCPPlayAnimation( const QString&, const QJsonObject& );
+    MCPCommandResult handleMCPSaveAnimationKeyFrames( const QString&, const QJsonObject& arguments );
+    MCPCommandResult handleMCPLoadAnimationKeyFrames( const QString&, const QJsonObject& arguments );
     MCPCommandResult handleMCPSetPointSize( const QString&, const QJsonObject& arguments );
     MCPCommandResult handleMCPSetShading( const QString&, const QJsonObject& arguments );
     MCPCommandResult handleMCPSetVolumeTransform( const QString&, const QJsonObject& arguments );
