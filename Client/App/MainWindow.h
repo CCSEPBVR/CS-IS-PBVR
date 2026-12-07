@@ -176,6 +176,7 @@ private:
     MCPCommandResult handleMCPListColorMapPresets( const QString&, const QJsonObject& );
     MCPCommandResult handleMCPSetColorMapPreset( const QString&, const QJsonObject& arguments );
     MCPCommandResult handleMCPSetOpacityMapExpression( const QString&, const QJsonObject& arguments );
+    MCPCommandResult handleMCPSetOpacityMapControlPoints( const QString&, const QJsonObject& arguments );
     MCPCommandResult handleMCPSetTransferFunctionRange( const QString&, const QJsonObject& arguments );
     MCPCommandResult handleMCPSetColorMapSelectorToolBar( const QString&, const QJsonObject& arguments );
     MCPCommandResult handleMCPSetRepetitionLevel( const QString&, const QJsonObject& arguments );

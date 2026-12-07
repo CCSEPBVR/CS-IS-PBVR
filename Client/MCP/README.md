@@ -40,6 +40,7 @@ IPv4 または IPv6 アドレスを指定すると、今回の接続だけホス
 `list_color_map_presets` は引数なしで、Color Map Editor の Preset タブで選択できるカラーマップのプリセット名を `presets` に表示順で返します。PBVR サーバへの接続やデータの登録は不要です。
 `set_color_map_preset` は `tf_index`（0 が GUI の C1）で指定した伝達関数のカラーマップを `name` のプリセットに置き換え、Transfer Function Editor の Apply を実行します。送信済みの設定への反映結果は `applied` に入ります。可視化に反映するときは、続けて `operate_play_back_control_tool_bar` に `{"button":"jump"}` を渡します。
 `set_opacity_map_expression` は `tf_index`（0 が GUI の O1）で指定した伝達関数の不透明度マップを、`x`（値の範囲の下端が 0、上端が 1）の式 `expression` の評価結果に置き換え、Transfer Function Editor の Apply を実行します。送信済みの設定への反映結果は `applied`、不透明度の最小値と最大値は `min_opacity` と `max_opacity` に入ります。可視化に反映するときは、続けて `operate_play_back_control_tool_bar` に `{"button":"jump"}` を渡します。
+`set_opacity_map_control_points` は `tf_index`（0 が GUI の O1）で指定した伝達関数の不透明度マップを、`points` の各点（`x` は値の範囲の下端が 0、上端が 1、`opacity` は 0〜1）を結んだ折れ線に置き換え、Transfer Function Editor の Apply を実行します。戻り値と反映の手順は `set_opacity_map_expression` と同じです。
 `set_transfer_function_range` は `tf_index` で指定した伝達関数の色（`channel` が `color`）または不透明度（`opacity`）について、値の範囲を設定し、Transfer Function Editor の Apply を実行します。`mode` が `user` のときは `range_min` から `range_max` まで、`server` のときはサーバがデータから求めた最小・最大が範囲になります。送信済みの設定への反映結果は `applied`、範囲の決め方と値は `mode`、`user_min`、`user_max`、サーバから届いたデータの最小・最大は `server_min`、`server_max` に入ります。可視化に反映するときは、続けて `operate_play_back_control_tool_bar` に `{"button":"jump"}` を渡します。
 `set_color_map_selector_tool_bar` は、0 始まりの `index` でスクリーンの凡例バーに表示する項目を選択します。適用後の `selected_label` と `selected_index` は、`get_state` の `result.color_map_selector` でも確認できます。
 要求・応答はUTF-8のJSON Linesで、`request_id`により照合します。自動再送は行いません。
@@ -225,7 +226,7 @@ PBVR Clientは起動時に不足している通信ファイルを作成し、既
    args = ["/Users/your-user/path/to/CS-IS-PBVR/Client/MCP/server.py"]
    cwd = "/Users/your-user/path/to/CS-IS-PBVR/Client/MCP"
    tool_timeout_sec = 180
-   enabled_tools = ["get_state", "get_screenshot", "list_color_map_presets", "set_color_map_selector_tool_bar", "set_color_map_preset", "set_opacity_map_expression", "set_transfer_function_range", "set_repetition_level", "set_point_size", "set_shading", "set_volume_transform", "operate_play_back_control_tool_bar", "operate_time_step_control_tool_bar", "load_object", "delete_object", "set_display", "set_keep_initial", "set_keep_final", "set_focus", "set_object_color", "set_object_opacity", "set_particle_limit", "set_object_coordinate", "set_object_export", "connect", "initialize", "disconnect"]
+   enabled_tools = ["get_state", "get_screenshot", "list_color_map_presets", "set_color_map_selector_tool_bar", "set_color_map_preset", "set_opacity_map_expression", "set_opacity_map_control_points", "set_transfer_function_range", "set_repetition_level", "set_point_size", "set_shading", "set_volume_transform", "operate_play_back_control_tool_bar", "operate_time_step_control_tool_bar", "load_object", "delete_object", "set_display", "set_keep_initial", "set_keep_final", "set_focus", "set_object_color", "set_object_opacity", "set_particle_limit", "set_object_coordinate", "set_object_export", "connect", "initialize", "disconnect"]
 
    [mcp_servers.pbvr.env]
    PBVR_CTRL_DIR = "/Users/your-user/path/to/CS-IS-PBVR/Client/MCP/ctrl"
@@ -363,7 +364,7 @@ Windowsが開いているファイルの削除・置換を拒否する場合、�
 
 1. 両プロセスに同じ既存の絶対通信パスを設定し、PBVR→接続元アプリの順で起動する。
    macOSではMCP受付がWindows専用エラーにならないこと、日本語・空白を含むパスでも接続できることを確認する。
-2. 公開ツールに`get_state`、`get_screenshot`、`list_color_map_presets`、`set_color_map_selector_tool_bar`、`set_color_map_preset`、`set_opacity_map_expression`、`set_transfer_function_range`、`set_repetition_level`、`set_point_size`、`set_shading`、`set_volume_transform`、`operate_play_back_control_tool_bar`、`operate_time_step_control_tool_bar`、`load_object`、`delete_object`、`set_display`、`set_keep_initial`、`set_keep_final`、`set_focus`、`set_object_color`、`set_object_opacity`、`set_particle_limit`、`set_object_coordinate`、`set_object_export`、`connect`、`initialize`、`disconnect`が表示されることを確認し、`get_state`を呼び出す。
+2. 公開ツールに`get_state`、`get_screenshot`、`list_color_map_presets`、`set_color_map_selector_tool_bar`、`set_color_map_preset`、`set_opacity_map_expression`、`set_opacity_map_control_points`、`set_transfer_function_range`、`set_repetition_level`、`set_point_size`、`set_shading`、`set_volume_transform`、`operate_play_back_control_tool_bar`、`operate_time_step_control_tool_bar`、`load_object`、`delete_object`、`set_display`、`set_keep_initial`、`set_keep_final`、`set_focus`、`set_object_color`、`set_object_opacity`、`set_particle_limit`、`set_object_coordinate`、`set_object_export`、`connect`、`initialize`、`disconnect`が表示されることを確認し、`get_state`を呼び出す。
    `ok:true`、空データでは`objects:[]`・`current_time_step:null`・`total_particles:0`を確認する。
    空データの状態で `operate_time_step_control_tool_bar` に `{"parameter":"min","value":0}` を渡し、`time_step_range_unavailable` が返り、Min 欄が変わらないことを確認する。
    データ登録後もGUIの適用済み状態と応答を照合し、取得が設定変更やデータ要求を起こさないことを確認する。
@@ -395,6 +396,9 @@ Windowsが開いているファイルの削除・置換を拒否する場合、�
    続けて `set_opacity_map_expression` に `{"tf_index":0,"expression":"exp(0-((x-0.6)/0.1)^2)"}` を渡し、`applied: true`、ほぼ 0 の `min_opacity`、`max_opacity: 1` と Transfer Function Editor の O1 の Opacity Map 表示を照合する。`{"button":"jump"}` を渡し、描画が変わることを `get_screenshot` で確認する。
    `abs(x)` のような誤った式、`sqrt(x-0.5)` のように値を計算できない点がある式、伝達関数の数以上の `tf_index` のそれぞれでツールエラーが返り、伝達関数の設定が変わらないことを確認する。
    Opacity Map Editor の Expression タブに `sqrt(x-0.5)` を入力し、入力欄が赤くなって Opacity Map Palette が変わらないことも確認する。確認後は `{"tf_index":0,"expression":"x"}` で線形の不透明度マップに戻す。
+   `set_opacity_map_control_points` に `{"tf_index":0,"points":[{"x":0,"opacity":0},{"x":0.12,"opacity":0},{"x":0.15,"opacity":0.5},{"x":1,"opacity":0.5}]}` を渡し、`applied: true`、`min_opacity: 0`、`max_opacity: 0.5` と Transfer Function Editor の O1 の Opacity Map 表示を照合する。`{"button":"jump"}` を渡し、描画が変わることを `get_screenshot` で確認する。
+   同じ `x` の点を含む指定、点が 1 個の指定、伝達関数の数以上の `tf_index` のそれぞれでツールエラーが返り、伝達関数の設定が変わらないことを確認する。
+   Opacity Map Editor の Control Points タブで点を入力し、従来どおり Opacity Map Palette に折れ線が表示されることを確認する。Opacity の欄に `nan` と入力した行が無視されることも確認する。確認後は `set_opacity_map_expression` に `{"tf_index":0,"expression":"x"}` を渡して線形の不透明度マップに戻す。
    Transfer Function Editor の C1 と O1 の範囲の決め方と値を控える。jump の後、`set_transfer_function_range` に `{"tf_index":0,"channel":"color","mode":"server"}` を渡し、応答の `server_min`、`server_max` と Transfer Function Editor の C1 の Server Side Min Max 欄を照合する。
    その範囲の内側の値で `{"tf_index":0,"channel":"color","mode":"user","range_min":<下端>,"range_max":<上端>}` を渡し、`applied: true`、`mode: "user"`、`user_min`、`user_max` と C1 の User Defined Min Max の選択と値を照合する。`channel` を `opacity` にして O1 も同様に確認する。`{"button":"jump"}` を渡し、描画が変わることを `get_screenshot` で確認する。
    `range_min` が `range_max` 以上の指定、`mode` が `server` で `range_min` を付けた指定、伝達関数の数以上の `tf_index` のそれぞれでツールエラーが返り、伝達関数の設定が変わらないことを確認する。確認後は控えておいた範囲の決め方と値に戻す。

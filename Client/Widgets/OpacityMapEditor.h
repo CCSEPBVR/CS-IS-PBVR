@@ -27,6 +27,10 @@ public:
     // 式が誤っている場合（Syntax）と、値を計算できない点がある場合（Undefined）は空のリストを返し、error に理由を入れる。
     static QVector<float> opacityMapFromExpression( const QString& expression, ExpressionError* error = nullptr );
 
+    // Control Points タブと同じ手順で、制御点（x と不透明度の組）から 256 点の不透明度マップを作って返す。
+    // x の昇順に並べて線形補間し、最初の点より左と最後の点より右は端の点の値にして、結果を 0〜1 に丸める。制御点がない場合は全点 0 を返す。
+    static QVector<float> opacityMapFromControlPoints( QVector<QPair<float, float>> controlPoints );
+
 private:
     Ui::OpacityMapEditor *ui;
     void initialize();

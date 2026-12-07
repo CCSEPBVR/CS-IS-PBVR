@@ -23,6 +23,17 @@ class SetOpacityMapExpressionResult(BaseModel):
     max_opacity: float = Field(strict=True, ge=0, le=1, allow_inf_nan=False, description="サーバへ送信済みの不透明度マップの最大値。0 が透明、1 が不透明")
 
 
+class OpacityControlPoint(BaseModel):
+    x: float = Field(strict=True, ge=0, le=1, allow_inf_nan=False, description="値の範囲の中の位置。範囲の下端が 0、上端が 1")
+    opacity: float = Field(strict=True, ge=0, le=1, allow_inf_nan=False, description="その位置の不透明度。0 が透明、1 が不透明")
+
+
+class SetOpacityMapControlPointsResult(BaseModel):
+    applied: bool = Field(strict=True, description="サーバへ送信済みの設定で、指定した伝達関数の不透明度マップが制御点を結んだ折れ線と一致しているか")
+    min_opacity: float = Field(strict=True, ge=0, le=1, allow_inf_nan=False, description="サーバへ送信済みの不透明度マップの最小値。0 が透明、1 が不透明")
+    max_opacity: float = Field(strict=True, ge=0, le=1, allow_inf_nan=False, description="サーバへ送信済みの不透明度マップの最大値。0 が透明、1 が不透明")
+
+
 class SetTransferFunctionRangeResult(BaseModel):
     applied: bool = Field(strict=True, description="サーバへ送信済みの設定が、指定した範囲の決め方と値に一致しているか")
     mode: Literal["user", "server"] = Field(description="サーバへ送信済みの範囲の決め方。user は User Defined Min Max、server は Server Side Min Max")
@@ -103,6 +114,45 @@ def register_tools(mcp: FastMCP, transport: FileTransport) -> None:
             raise RuntimeError(f"{error['code']}: {error['message']}")
         result = response["result"]
         return SetOpacityMapExpressionResult(
+            applied=result.get("Applied"),
+            min_opacity=result.get("MinOpacity"),
+            max_opacity=result.get("MaxOpacity"),
+        )
+
+    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, idempotentHint=True))
+    async def set_opacity_map_control_points(
+        tf_index: Annotated[int, Field(strict=True, ge=0, le=15, description="0 始まりの伝達関数の番号。0 が GUI の O1")],
+        points: Annotated[list[OpacityControlPoint], Field(min_length=2, max_length=256, description="折れ線の頂点（2〜256 個）。x の順に並べなくてもよい。同じ x の点は指定できない")],
+    ) -> SetOpacityMapControlPointsResult:
+        """
+        処理内容：指定した伝達関数の不透明度マップを、制御点を結んだ折れ線に置き換え、Transfer Function Editor の Apply を実行する。
+        LLM向け説明：どの値を濃く、どの値を薄く見せるかを、折れ線の頂点で指定するときに使う。tf_index は 0 始まりで、0 が GUI の O1 に対応する。
+        各点の x は不透明度の値の範囲の中の位置で、範囲の下端が 0、上端が 1。opacity は 0（透明）から 1（不透明）。点は x の順に直線で結ばれ、256 点の不透明度マップになる。
+        最初の点より左は最初の点の opacity、最後の点より右は最後の点の opacity になる。全体の形を決めるには x=0 と x=1 の点を入れる。
+        同じ x の点は指定できない。ある値を境に急に変える段差は、x をわずかにずらした 2 点で表す。例えば 0.5 より上だけ見せるなら (0, 0)、(0.5, 0)、(0.504, 1)、(1, 1)。
+        台形、三角形、特定の値の帯だけを見せる形に向く。なめらかな山形や曲線は set_opacity_map_expression を使う。
+        ひな形：低い値を消すなら (0, 0)、(0.12, 0)、(0.15, 0.5)、(1, 0.5)。中央が最大の三角形なら (0, 0)、(0.5, 1)、(1, 0)。
+        応答の min_opacity と max_opacity で結果を確かめる。256 点の位置で単精度の値にするので、指定した値からわずかにずれることがある（上の三角形の max_opacity は約 0.996）。
+        max_opacity が 0 ならこの伝達関数では何も表示されない。意図と違う場合は点を直して呼び直す。色、変数、値の範囲は変更しない。
+        先に connect と initialize を済ませておく。Transfer Function Editor に Apply 前の変更が残っている場合は、それらもまとめて送信される。
+        手動では Opacity Function で O1 などを選び、Edit Opacity Map の Control Points タブで点数と各点の Points、Opacity を入力して Apply、Transfer Function Editor の Apply、jump の順に操作する。
+        画面に反映するには、このツールの成功後に operate_play_back_control_tool_bar を button="jump" で呼び出す。
+        完了条件(同期)：要求に対応する成功応答を受け取り、サーバへ送信済みの設定で対象の不透明度マップが制御点を結んだ折れ線と一致するかを applied で、その最小値と最大値を min_opacity と max_opacity で返す。描画の更新は待たない。
+        R/W(副作用)：W
+        """
+        positions = [point.x for point in points]
+        if len(set(positions)) != len(positions):
+            raise ValueError("Two control points cannot have the same x. For a step, use two points whose x differ slightly, such as 0.5 and 0.504.")
+
+        response = await transport.request(
+            "SetOpacityMapControlPoints",
+            arguments={"Index": tf_index, "ControlPoints": [[point.x, point.opacity] for point in points]},
+        )
+        if not response["ok"]:
+            error = response["error"]
+            raise RuntimeError(f"{error['code']}: {error['message']}")
+        result = response["result"]
+        return SetOpacityMapControlPointsResult(
             applied=result.get("Applied"),
             min_opacity=result.get("MinOpacity"),
             max_opacity=result.get("MaxOpacity"),

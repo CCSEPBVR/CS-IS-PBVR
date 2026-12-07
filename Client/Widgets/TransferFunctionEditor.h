@@ -45,6 +45,12 @@ public:
     // 反映結果とあわせて、送信済みの不透明度マップの最小値と最大値を minOpacity と maxOpacity に入れる。
     OpacityMapExpressionResult applyOpacityMapExpression( int index, const QString& expression, double& minOpacity, double& maxOpacity );
 
+    enum class OpacityMapControlPointsResult { Applied, NotApplied, Disabled, NotConnected, Unavailable, InvalidIndex, InvalidPoints };
+
+    // 指定した伝達関数の不透明度マップを、制御点（x と不透明度の組）を結んだ折れ線に置き換えて Apply し、送信済みの設定への反映結果を返す。
+    // 反映結果とあわせて、送信済みの不透明度マップの最小値と最大値を minOpacity と maxOpacity に入れる。
+    OpacityMapControlPointsResult applyOpacityMapControlPoints( int index, const QVector<QPair<double, double>>& points, double& minOpacity, double& maxOpacity );
+
     enum class RangeTarget { Color, Opacity };
     enum class RangeResult { Applied, NotApplied, Disabled, NotConnected, Unavailable, InvalidIndex, InvalidRange };
 

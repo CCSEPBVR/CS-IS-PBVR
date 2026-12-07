@@ -347,6 +347,7 @@ const QHash<QString, MainWindow::MCPCommandHandler>& MainWindow::mcpCommandHandl
         { QString::fromUtf8( Protocol::Events::McpListColorMapPresets ), &MainWindow::handleMCPListColorMapPresets },
         { QString::fromUtf8( Protocol::Events::McpSetColorMapPreset ), &MainWindow::handleMCPSetColorMapPreset },
         { QString::fromUtf8( Protocol::Events::McpSetOpacityMapExpression ), &MainWindow::handleMCPSetOpacityMapExpression },
+        { QString::fromUtf8( Protocol::Events::McpSetOpacityMapControlPoints ), &MainWindow::handleMCPSetOpacityMapControlPoints },
         { QString::fromUtf8( Protocol::Events::McpSetTransferFunctionRange ), &MainWindow::handleMCPSetTransferFunctionRange },
         { QString::fromUtf8( Protocol::Events::McpSetColorMapSelectorToolBar ), &MainWindow::handleMCPSetColorMapSelectorToolBar },
         { QString::fromUtf8( Protocol::Events::McpConnect ), &MainWindow::handleMCPConnect },
@@ -513,6 +514,56 @@ MainWindow::MCPCommandResult MainWindow::handleMCPSetOpacityMapExpression( const
     case Result::UndefinedValue:
         return { {}, "invalid_arguments",
                  "The expression has no value (NaN) for some x from 0 to 1, for example sqrt or log of a negative number, or 0/0." };
+    case Result::Applied:
+    case Result::NotApplied:
+        return { { { QString::fromUtf8( Protocol::Key::McpApplied ), applied == Result::Applied },
+                   { QString::fromUtf8( Protocol::Key::McpMinOpacity ), minOpacity },
+                   { QString::fromUtf8( Protocol::Key::McpMaxOpacity ), maxOpacity } }, {}, {} };
+    }
+    Q_UNREACHABLE();
+}
+
+// 伝達関数の番号と制御点を検証し、不透明度マップの適用結果またはエラーを返す。
+MainWindow::MCPCommandResult MainWindow::handleMCPSetOpacityMapControlPoints( const QString&, const QJsonObject& arguments )
+{
+    const int index = arguments.value( QString::fromUtf8( Protocol::Key::Index ) ).toInt( -1 );
+    const auto pointsValue = arguments.value( QString::fromUtf8( Protocol::Key::McpControlPoints ) );
+    const QJsonArray pointArray = pointsValue.toArray();
+    bool validPoints = pointsValue.isArray();
+    QVector<QPair<double, double>> points;
+    for( qsizetype i = 0; validPoints && i < pointArray.size(); ++i )
+    {
+        // 各点は [x, 不透明度] の 2 つの数値。
+        const QJsonValue pointValue = pointArray.at( i );
+        const QJsonArray pair = pointValue.toArray();
+        validPoints = pointValue.isArray() && pair.size() == 2 && pair.at( 0 ).isDouble() && pair.at( 1 ).isDouble();
+        if( validPoints ) points.append( { pair.at( 0 ).toDouble(), pair.at( 1 ).toDouble() } );
+    }
+    if( arguments.size() != 2 || index < 0 || !validPoints )
+    {
+        return { {}, "invalid_arguments", "Specify a non-negative integer Index and ControlPoints as an array of [x, opacity] number pairs." };
+    }
+
+    using Result = TransferFunctionEditor::OpacityMapControlPointsResult;
+    double minOpacity = 0.0;
+    double maxOpacity = 0.0;
+    const auto applied = m_transfer_function_editor->applyOpacityMapControlPoints( index, points, minOpacity, maxOpacity );
+    switch( applied )
+    {
+    case Result::NotConnected:
+        return { {}, "not_connected", "Connect to the PBVR server before changing the opacity map." };
+    case Result::Unavailable:
+        return { {}, "transfer_function_unavailable", "No transfer function is available. Run initialize first." };
+    case Result::Disabled:
+        return { {}, "permission_denied", "Transfer Function Editor controls are disabled for this client." };
+    case Result::InvalidIndex:
+        return { {}, "invalid_arguments",
+                 QStringLiteral( "tf_index must be less than the number of transfer functions (%1)." )
+                     .arg( m_transfer_function_editor->numberOfTransferFunctions() ) };
+    case Result::InvalidPoints:
+        return { {}, "invalid_arguments",
+                 "Specify 2 to 256 control points with x and opacity from 0 to 1, and no two points at the same x. "
+                 "For a step, use two points whose x differ slightly, such as 0.5 and 0.504." };
     case Result::Applied:
     case Result::NotApplied:
         return { { { QString::fromUtf8( Protocol::Key::McpApplied ), applied == Result::Applied },

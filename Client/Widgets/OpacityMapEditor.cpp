@@ -1,6 +1,7 @@
 #include "OpacityMapEditor.h"
 #include "ui_OpacityMapEditor.h"
 
+#include <algorithm>
 #include <cmath>
 
 OpacityMapEditor::OpacityMapEditor(QWidget *parent)
@@ -164,52 +165,12 @@ void OpacityMapEditor::onNumberOfControlPointsChanged( int value )
     onControlPointChanged();
 }
 
-void OpacityMapEditor::onControlPointChanged()
+// Control Points タブと同じ手順で、制御点（x と不透明度の組）から 256 点の不透明度マップを作って返す。
+// x の昇順に並べて線形補間し、最初の点より左と最後の点より右は端の点の値にして、結果を 0〜1 に丸める。制御点がない場合は全点 0 を返す。
+QVector<float> OpacityMapEditor::opacityMapFromControlPoints( QVector<QPair<float, float>> controlPoints )
 {
     const float max_value = 1.0f;
     const float min_value = 0.0f;
-
-    QVector<QPair<float, float>> controlPoints;
-    bool valid_row;
-
-    const int row_count = ui->controlPointsTableWidget->rowCount();
-
-    for (int row = 0; row < row_count; ++row)
-    {
-        valid_row = true;
-        float x = 0.0f;
-        float alpha = 0.0f;
-
-        for (int col = 0; col < 2; ++col)
-        {
-            QTableWidgetItem* item = ui->controlPointsTableWidget->item(row, col);
-            if (!item)
-            {
-                valid_row = false;
-                continue;
-            }
-
-            bool ok = false;
-            float value = item->text().toFloat(&ok);
-
-            if (!ok)
-            {
-                valid_row = false;
-            }
-
-            // フォアグラウンド色を適切に更新（ダークモード対応）
-            // QColor fg_color = ok ? (m_is_dark_mode ? Qt::white : Qt::black) : Qt::red;
-            // item->setForeground(fg_color);
-
-            if (col == 0) x = value;
-            if (col == 1) alpha = value;
-        }
-
-        if (valid_row)
-        {
-            controlPoints.append({x, alpha});
-        }
-    }
 
     // 256分割で線形補間による不透明度マップを生成
     QVector<float> opacityMap(256, 0.0f);
@@ -222,9 +183,7 @@ void OpacityMapEditor::onControlPointChanged()
 
     if (controlPoints.isEmpty())
     {
-        ui->opacityMapPalette->setOpacities(opacityMap);
-        ui->opacityMapPalette->update();
-        return;
+        return opacityMap;
     }
 
     const float stride = (max_value - min_value) / (256 - 1);
@@ -264,6 +223,55 @@ void OpacityMapEditor::onControlPointChanged()
         opacityMap[i] = std::clamp(alpha, 0.0f, 1.0f);
     }
 
+    return opacityMap;
+}
+
+void OpacityMapEditor::onControlPointChanged()
+{
+    QVector<QPair<float, float>> controlPoints;
+    bool valid_row;
+
+    const int row_count = ui->controlPointsTableWidget->rowCount();
+
+    for (int row = 0; row < row_count; ++row)
+    {
+        valid_row = true;
+        float x = 0.0f;
+        float alpha = 0.0f;
+
+        for (int col = 0; col < 2; ++col)
+        {
+            QTableWidgetItem* item = ui->controlPointsTableWidget->item(row, col);
+            if (!item)
+            {
+                valid_row = false;
+                continue;
+            }
+
+            bool ok = false;
+            float value = item->text().toFloat(&ok);
+
+            // nan や inf は数値として読めても不透明度マップを計算できないので、数値でない入力と同じく無効な行として扱う。
+            if (!ok || !std::isfinite(value))
+            {
+                valid_row = false;
+            }
+
+            // フォアグラウンド色を適切に更新（ダークモード対応）
+            // QColor fg_color = ok ? (m_is_dark_mode ? Qt::white : Qt::black) : Qt::red;
+            // item->setForeground(fg_color);
+
+            if (col == 0) x = value;
+            if (col == 1) alpha = value;
+        }
+
+        if (valid_row)
+        {
+            controlPoints.append({x, alpha});
+        }
+    }
+
+    const QVector<float> opacityMap = opacityMapFromControlPoints( controlPoints );
     ui->opacityMapPalette->setOpacities(opacityMap);
     ui->opacityMapPalette->update();
 }

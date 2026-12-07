@@ -148,6 +148,59 @@ TransferFunctionEditor::OpacityMapExpressionResult TransferFunctionEditor::apply
     return same ? OpacityMapExpressionResult::Applied : OpacityMapExpressionResult::NotApplied;
 }
 
+// 指定した伝達関数の不透明度マップを、制御点（x と不透明度の組）を結んだ折れ線に置き換えて Apply し、送信済みの設定への反映結果を返す。
+// 反映結果とあわせて、送信済みの不透明度マップの最小値と最大値を minOpacity と maxOpacity に入れる。
+TransferFunctionEditor::OpacityMapControlPointsResult TransferFunctionEditor::applyOpacityMapControlPoints(
+    const int index, const QVector<QPair<double, double>>& points, double& minOpacity, double& maxOpacity )
+{
+    Q_ASSERT( QThread::currentThread() == thread() );
+    if( !m_web_sockets || !m_web_sockets->isConnected() ) return OpacityMapControlPointsResult::NotConnected;
+    // 初回導通でサーバから伝達関数を受信するまでは、適用する対象がない。
+    if( !m_transfer_function || !m_has_last_sent || !m_has_legend_transfer_function || m_transfer_function->count() == 0 )
+        return OpacityMapControlPointsResult::Unavailable;
+    if( !m_is_operator || !ui->applyPushButton->isEnabled() ) return OpacityMapControlPointsResult::Disabled;
+    if( index < 0 || index >= static_cast<int>( m_transfer_function->count() ) ) return OpacityMapControlPointsResult::InvalidIndex;
+
+    // 点数は Control Points タブと同じ 2〜256。x と不透明度は 0〜1 に限る。
+    if( points.size() < 2 || points.size() > 256 ) return OpacityMapControlPointsResult::InvalidPoints;
+    QVector<QPair<float, float>> controlPoints;
+    QVector<float> positions;
+    for( const auto& point : points )
+    {
+        if( !std::isfinite( point.first ) || !std::isfinite( point.second ) ) return OpacityMapControlPointsResult::InvalidPoints;
+        if( point.first < 0.0 || point.first > 1.0 || point.second < 0.0 || point.second > 1.0 ) return OpacityMapControlPointsResult::InvalidPoints;
+        controlPoints.append( { static_cast<float>( point.first ), static_cast<float>( point.second ) } );
+        positions.append( static_cast<float>( point.first ) );
+    }
+    // 同じ x の点は、並べ方で結果が変わるので受け付けない。Control Points タブは単精度で計算するため、単精度の値で比べる。
+    std::sort( positions.begin(), positions.end() );
+    if( std::adjacent_find( positions.begin(), positions.end() ) != positions.end() ) return OpacityMapControlPointsResult::InvalidPoints;
+
+    // Opacity Map Editor の Control Points タブで点を入力した場合と同じく、編集中の設定に反映してから Apply する。
+    const QVector<float> opacities = OpacityMapEditor::opacityMapFromControlPoints( controlPoints );
+    m_transfer_function->at( static_cast<std::size_t>( index ) ).opacity.map = toStdVectorOpacities( opacities );
+    updateUIFromUserInput( UpdateTarget::Opacity );
+    onApply();
+
+    // 送信済みの設定を読み戻し、対象の不透明度マップが制御点の折れ線と一致するか確認する。
+    if( index >= static_cast<int>( m_last_sent_tf.count() ) ) return OpacityMapControlPointsResult::NotApplied;
+    const auto& sentOpacityMap = m_last_sent_tf.at( static_cast<std::size_t>( index ) ).opacity.map;
+    if( sentOpacityMap.empty() ) return OpacityMapControlPointsResult::NotApplied;
+    const auto sentRange = std::minmax_element( sentOpacityMap.begin(), sentOpacityMap.end() );
+    minOpacity = *sentRange.first;
+    maxOpacity = *sentRange.second;
+
+    // onApply() の差分判定と同じ許容差で比較する。
+    bool same = sentOpacityMap.size() == static_cast<std::size_t>( opacities.size() );
+    for( std::size_t i = 0; same && i < sentOpacityMap.size(); ++i )
+    {
+        const double sent = sentOpacityMap[i];
+        const double expected = opacities.at( static_cast<qsizetype>( i ) );
+        same = std::abs( sent - expected ) <= 1e-7;
+    }
+    return same ? OpacityMapControlPointsResult::Applied : OpacityMapControlPointsResult::NotApplied;
+}
+
 // 指定した伝達関数の色または不透明度について、値の範囲の決め方と最小・最大を設定して Apply し、送信済みの設定への反映結果を返す。
 // userMin と userMax は mode が UserRange の場合だけ使う。反映結果とあわせて、範囲の状態を state に入れる。
 TransferFunctionEditor::RangeResult TransferFunctionEditor::applyRange(
