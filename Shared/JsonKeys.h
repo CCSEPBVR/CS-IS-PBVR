@@ -263,6 +263,7 @@ inline constexpr std::string_view McpSetColorMapPreset          = "SetColorMapPr
 inline constexpr std::string_view McpSetOpacityMapExpression    = "SetOpacityMapExpression";
 inline constexpr std::string_view McpSetOpacityMapControlPoints = "SetOpacityMapControlPoints";
 inline constexpr std::string_view McpSetTransferFunctionRange   = "SetTransferFunctionRange";
+inline constexpr std::string_view McpSetTransferFunctionVariable = "SetTransferFunctionVariable";
 inline constexpr std::string_view McpSetColorMapSelectorToolBar  = "SetColorMapSelectorToolBar";
 inline constexpr std::string_view McpConnect                    = "Connect";
 inline constexpr std::string_view McpDisconnect                 = "Disconnect";

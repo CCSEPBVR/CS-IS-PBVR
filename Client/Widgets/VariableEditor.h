@@ -28,6 +28,13 @@ public:
     void setup( TYPE type, TransferFunction* transferFunction );
     void initialize();
 
+    enum class ExpressionError { NoError, Empty, UnknownName, UnknownVariable, InvalidNumber, TooLong, Syntax };
+
+    // 伝達関数の変数の式が、サーバが正しく読み取れる書き方かどうかを調べる。サーバは式を検査しないので、送る前の確認に使う。
+    // numberOfVariables はデータの成分数（q1〜qN の N）で、0 以下なら N を 23 までとして調べる。
+    // 誤りがある場合は、該当する名前や語を detail に入れる（Syntax で detail が空なら、式が途中で終わっている）。
+    static ExpressionError checkExpression( const QString& expression, int numberOfVariables, QString* detail = nullptr );
+
 private:
     Ui::VariableEditor *ui;
 

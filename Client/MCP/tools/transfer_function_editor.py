@@ -43,6 +43,11 @@ class SetTransferFunctionRangeResult(BaseModel):
     server_max: float = Field(strict=True, allow_inf_nan=False, description="Server Side Min Max の最大値。直近のデータ要求でサーバから届いたデータの最大値")
 
 
+class SetTransferFunctionVariableResult(BaseModel):
+    applied: bool = Field(strict=True, description="サーバへ送信済みの設定で、指定した伝達関数の変数が指定した式と一致しているか")
+    variable: str = Field(strict=True, description="サーバへ送信済みの設定に入っている変数の式")
+
+
 # ファイル通信で使う範囲の決め方の番号（Transfer Function Editor がサーバへ送る値と同じ）
 _RANGE_MODE_NUMBERS = {"user": 1, "server": 2}
 _RANGE_MODE_NAMES = {number: name for name, number in _RANGE_MODE_NUMBERS.items()}
@@ -206,6 +211,39 @@ def register_tools(mcp: FastMCP, transport: FileTransport) -> None:
             server_min=result.get(f"{prefix}ServerRangeMin"),
             server_max=result.get(f"{prefix}ServerRangeMax"),
         )
+
+    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, idempotentHint=True))
+    async def set_transfer_function_variable(
+        tf_index: Annotated[int, Field(strict=True, ge=0, le=15, description="0 始まりの伝達関数の番号。0 が GUI の C1 と O1")],
+        channel: Annotated[Literal["color", "opacity"], Field(description="color は Color Function（C1 など）の変数、opacity は Opacity Function（O1 など）の変数")],
+        variable: Annotated[str, Field(strict=True, min_length=1, max_length=500, pattern=r"^[0-9A-Za-z+\-*/^(),. ]+$", description="色や不透明度を決める量の式。半角の英数字、演算子、括弧、カンマ、小数点で書き、名前と関数は小文字にする。例 q1、z、sqrt(q1^2+q2^2+q3^2)")],
+    ) -> SetTransferFunctionVariableResult:
+        """
+        処理内容：指定した伝達関数の色または不透明度の変数（色や不透明度を決める量の式）を設定し、Transfer Function Editor の Apply を実行する。
+        LLM向け説明：色や不透明度を、データのどの量で決めるかを変えるときに使う。別の成分、座標、勾配、複数の成分を組み合わせた量を式で指定できる。
+        色（channel="color"）と不透明度（channel="opacity"）は別々の変数を持つ。色か不透明度かを指定せずに変数を指示されたときは、このツールを2回呼んで両方に同じ式を設定し、両方に設定したことをユーザーに伝える。
+        式に書ける名前は、データの成分 q1、q2、…（データの成分数まで）、座標 x、y、z、勾配 dq1x、dq1y、dq1z（q1 の x、y、z 方向の勾配。q2 以降も同じ）。名前と関数は小文字で書く。
+        演算子は + - * / ^ と括弧。関数は sqrt、cbrt、log（自然対数）、log10、exp、abs、floor、ceil、sin、cos、tan、asin、acos、atan、sinh、cosh、tanh、asinh、acosh、atanh、
+        heavi(v)（v が 0 より大きければ 1、それ以外は 0）、rect(v)（v の絶対値が 0.5 以下なら 1、それ以外は 0）、min(a,b)、max(a,b)、gauss(v,s)（exp(-v^2/(2*s))）、sigmoid(v,a)（1/(1+exp(a*v))）。
+        例：ベクトルの大きさは sqrt(q1^2+q2^2+q3^2)、勾配の大きさは sqrt(dq1x^2+dq1y^2+dq1z^2)、対数は log10(q1)、高さで色分けするなら z。
+        マイナスの符号は式の先頭と "(" の直後にだけ書ける。それ以外は q1*(-1) や max(q1,(-1)*q2) のように括弧を使う。小数は 0.5 のように書く（.5 は不可）。累乗を続けると左から計算される（2^3^2 は 64）。
+        サーバは式を検査しないので、送る前に PBVR が書き方とデータの成分数を確かめ、誤りがあれば理由を返す。0 以下の値の log、負の値の sqrt、0 での割り算のように、データによって値を計算できない点が出る式は避ける。
+        変数を変えたら、値の範囲もその量に合わせる。続けて set_transfer_function_range を mode="server" で呼ぶと、次の jump でサーバが新しい変数の最小・最大を求めて範囲にする。範囲を数値で決めるなら mode="user" を使う。
+        応答の variable には、サーバへ送信済みの設定に入っている式が入る。設定した式をユーザーに伝える。
+        tf_index は 0 始まりで、0 が GUI の C1 と O1 に対応する。カラーマップ、不透明度マップ、値の範囲は変更しない。
+        先に connect と initialize を済ませておく。Transfer Function Editor に Apply 前の変更が残っている場合は、それらもまとめて送信される。
+        手動では Color Function または Opacity Function の Function で C1 や O1 を選び、「= f( )」の欄に式を入力して、Transfer Function Editor の Apply、jump の順に操作する。
+        画面に反映するには、このツールの成功後に operate_play_back_control_tool_bar を button="jump" で呼び出す。
+        完了条件(同期)：要求に対応する成功応答を受け取り、サーバへ送信済みの設定の変数が指定した式と一致するかを applied で、送信済みの変数の式を variable で返す。描画の更新は待たない。
+        R/W(副作用)：W
+        """
+        key = "ColorVariable" if channel == "color" else "OpacityVariable"
+        response = await transport.request("SetTransferFunctionVariable", arguments={"Index": tf_index, key: variable})
+        if not response["ok"]:
+            error = response["error"]
+            raise RuntimeError(f"{error['code']}: {error['message']}")
+        result = response["result"]
+        return SetTransferFunctionVariableResult(applied=result.get("Applied"), variable=result.get(key))
 
 
 # MCPツールの記入例。

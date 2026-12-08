@@ -263,6 +263,52 @@ TransferFunctionEditor::RangeResult TransferFunctionEditor::applyRange(
     return state.mode == mode && sameRange ? RangeResult::Applied : RangeResult::NotApplied;
 }
 
+// 指定した伝達関数の色または不透明度の変数（色や不透明度を決める量の式）を設定して Apply し、送信済みの設定への反映結果を返す。
+// 反映結果とあわせて、送信済みの設定の変数を sentVariable に入れる。
+TransferFunctionEditor::VariableResult TransferFunctionEditor::applyVariable(
+    const int index, const VariableTarget target, const QString& variable, QString& sentVariable )
+{
+    Q_ASSERT( QThread::currentThread() == thread() );
+    if( !m_web_sockets || !m_web_sockets->isConnected() ) return VariableResult::NotConnected;
+    // 初回導通でサーバから伝達関数を受信するまでは、適用する対象がない。
+    if( !m_transfer_function || !m_has_last_sent || !m_has_legend_transfer_function || m_transfer_function->count() == 0 )
+        return VariableResult::Unavailable;
+    if( !m_is_operator || !ui->applyPushButton->isEnabled() ) return VariableResult::Disabled;
+    if( index < 0 || index >= static_cast<int>( m_transfer_function->count() ) ) return VariableResult::InvalidIndex;
+    // 成分数が分からないと、式に書かれた成分がデータにあるかを確かめられない。
+    if( m_number_of_variables <= 0 ) return VariableResult::UnknownNumberOfVariables;
+    // サーバは式を検査せずに読み取り、誤った式では異常終了することがある。送る前に、サーバが正しく読み取れる書き方かを確かめる。
+    if( VariableEditor::checkExpression( variable, m_number_of_variables ) != VariableEditor::ExpressionError::NoError )
+        return VariableResult::InvalidExpression;
+
+    // Function の変数欄に式を入力した場合と同じく、編集中の設定に反映してから Apply する。
+    const bool isColor = target == VariableTarget::Color;
+    const std::string text = variable.toUtf8().constData();
+    if( isColor ) m_transfer_function->at( static_cast<std::size_t>( index ) ).color.variable = text;
+    else m_transfer_function->at( static_cast<std::size_t>( index ) ).opacity.variable = text;
+    updateUIFromUserInput( isColor ? UpdateTarget::Color : UpdateTarget::Opacity );
+    onApply();
+
+    // 送信済みの設定を読み戻し、変数が指定した式と一致するか確認する。
+    if( index >= static_cast<int>( m_last_sent_tf.count() ) ) return VariableResult::NotApplied;
+    const auto& sentItem = m_last_sent_tf.at( static_cast<std::size_t>( index ) );
+    const std::string& sent = isColor ? sentItem.color.variable : sentItem.opacity.variable;
+    sentVariable = QString::fromUtf8( sent.c_str() );
+    return sent == text ? VariableResult::Applied : VariableResult::NotApplied;
+}
+
+// サーバから届いたデータの成分数（変数の式に書ける q1〜qN の N）を保持する。
+void TransferFunctionEditor::onUpdateNumberOfVector( const int numberOfVector )
+{
+    m_number_of_variables = numberOfVector;
+}
+
+// データの成分数を返す。まだ届いていない場合は 0 以下を返す。
+int TransferFunctionEditor::numberOfVariables() const
+{
+    return m_number_of_variables;
+}
+
 void TransferFunctionEditor::onOperatorStateUpdate( const bool operatorState )
 {
     m_is_operator = operatorState;

@@ -31,8 +31,8 @@ UTF-8（BOMなし）JSON Linesで、LFまでが1レコードです。CRLFもJSON
 |---|---|
 | version | 数値1（Pythonは整数1を送信、PBVRは数値として1との一致を確認） |
 | request_id | 空でない文字列。PythonはUUID v4。照合にはこのIDだけを使う |
-| Command | 文字列。`GetState`、`GetScreenshot`、`ListColorMapPresets`、`SetColorMapSelectorToolBar`、`SetColorMapPreset`、`SetOpacityMapExpression`、`SetOpacityMapControlPoints`、`SetTransferFunctionRange`、`SetRepetitionLevel`、`SetPointSize`、`SetShading`、`SetVolumeTransform`、`OperatePlayBackControlToolBar`、`OperateTimeStepControlToolBar`、`LoadObject`、`DeleteObject`、`SetDisplay`、`SetKeepInitial`、`SetKeepFinal`、`SetFocus`、`SetObjectColor`、`SetObjectOpacity`、`SetParticleLimit`、`SetObjectCoordinate`、`SetObjectExport`、`Connect`、`Initialize`、`Disconnect` のいずれか |
-| Arguments | `GetState`では省略可。`GetScreenshot`、`ListColorMapPresets`、`Disconnect`では省略するか空のオブジェクトを指定。`SetColorMapSelectorToolBar` では 0 始まりの整数 `Index` のみを指定。`SetRepetitionLevel`ではリピートレベルを含むオブジェクト（例 `{"RepetitionLevel":8}`）。`SetPointSize` では数値の `PointSize` のみを指定。`SetShading` では方式または係数を1項目以上指定。`SetVolumeTransform` では `Translation`、`Scale`、`Rotation` をすべて指定。`OperatePlayBackControlToolBar`では `Button`、`OperateTimeStepControlToolBar`では `Parameter` と `Value`、`LoadObject`では `File`、`DeleteObject` では `UUID`、`SetDisplay`では `UUID` と `IsDisplay`、`SetKeepInitial`では `UUID` と `IsKeepInitial`、`SetKeepFinal`では `UUID` と `IsKeepFinal`、`SetFocus`では `UUID` と `IsFocus`、`SetObjectColor`では `UUID` と `PolygonColor`、`SetObjectOpacity`では `UUID` と `PolygonOpacity`、`SetColorMapPreset`では `Index` と `ColorMapPreset`、`SetOpacityMapExpression`では `Index` と `Expression`、`SetOpacityMapControlPoints`では `Index` と `ControlPoints`、`SetTransferFunctionRange`では `Index` と `ColorRangeMode` または `OpacityRangeMode`、`SetParticleLimit`では `ParticleLimit` が必須。`SetObjectCoordinate` では文字列の `CoordinateX`、`CoordinateY`、`CoordinateZ` が必須。`SetObjectExport` では真偽値の `IsExport` が必須で、ON のときは文字列の `ExportDirectory` も必須。`Connect`と`Initialize`では省略可。指定方法は下記を参照 |
+| Command | 文字列。`GetState`、`GetScreenshot`、`ListColorMapPresets`、`SetColorMapSelectorToolBar`、`SetColorMapPreset`、`SetOpacityMapExpression`、`SetOpacityMapControlPoints`、`SetTransferFunctionRange`、`SetTransferFunctionVariable`、`SetRepetitionLevel`、`SetPointSize`、`SetShading`、`SetVolumeTransform`、`OperatePlayBackControlToolBar`、`OperateTimeStepControlToolBar`、`LoadObject`、`DeleteObject`、`SetDisplay`、`SetKeepInitial`、`SetKeepFinal`、`SetFocus`、`SetObjectColor`、`SetObjectOpacity`、`SetParticleLimit`、`SetObjectCoordinate`、`SetObjectExport`、`Connect`、`Initialize`、`Disconnect` のいずれか |
+| Arguments | `GetState`では省略可。`GetScreenshot`、`ListColorMapPresets`、`Disconnect`では省略するか空のオブジェクトを指定。`SetColorMapSelectorToolBar` では 0 始まりの整数 `Index` のみを指定。`SetRepetitionLevel`ではリピートレベルを含むオブジェクト（例 `{"RepetitionLevel":8}`）。`SetPointSize` では数値の `PointSize` のみを指定。`SetShading` では方式または係数を1項目以上指定。`SetVolumeTransform` では `Translation`、`Scale`、`Rotation` をすべて指定。`OperatePlayBackControlToolBar`では `Button`、`OperateTimeStepControlToolBar`では `Parameter` と `Value`、`LoadObject`では `File`、`DeleteObject` では `UUID`、`SetDisplay`では `UUID` と `IsDisplay`、`SetKeepInitial`では `UUID` と `IsKeepInitial`、`SetKeepFinal`では `UUID` と `IsKeepFinal`、`SetFocus`では `UUID` と `IsFocus`、`SetObjectColor`では `UUID` と `PolygonColor`、`SetObjectOpacity`では `UUID` と `PolygonOpacity`、`SetColorMapPreset`では `Index` と `ColorMapPreset`、`SetOpacityMapExpression`では `Index` と `Expression`、`SetOpacityMapControlPoints`では `Index` と `ControlPoints`、`SetTransferFunctionRange`では `Index` と `ColorRangeMode` または `OpacityRangeMode`、`SetTransferFunctionVariable`では `Index` と `ColorVariable` または `OpacityVariable`、`SetParticleLimit`では `ParticleLimit` が必須。`SetObjectCoordinate` では文字列の `CoordinateX`、`CoordinateY`、`CoordinateZ` が必須。`SetObjectExport` では真偽値の `IsExport` が必須で、ON のときは文字列の `ExportDirectory` も必須。`Connect`と`Initialize`では省略可。指定方法は下記を参照 |
 | session_id | PBVRのMCPWorker生成ごとに一意なUUID文字列（通常PBVR起動1回に1つ） |
 | ok | boolean |
 | result / error | 成功時result object、失敗時error objectのいずれか |
@@ -302,6 +302,44 @@ GUI の Apply と同様に、データ要求の処理中でも受け付けます
 
 エラー時は伝達関数の設定を変更しません。PBVR のエラーコードとメッセージは MCP ツールエラーとして返ります。
 最小と最大の大小は MCP の要求でだけ確認します。GUI の入力欄の動作は変わりません。
+
+## `SetTransferFunctionVariable`
+
+```json
+{"version":1,"request_id":"b3d2f6a1-58c4-4e07-9a6b-2f1e7c9d4a35","Command":"SetTransferFunctionVariable","Arguments":{"Index":0,"ColorVariable":"sqrt(q1^2+q2^2+q3^2)"}}
+```
+
+MCP ツール `set_transfer_function_variable` は `tf_index` を `Arguments.Index` に変換します。`Index` は 0 始まりで、0 が GUI の C1 と O1 に対応します。
+変数の式 `variable` は、Transfer Function Editor がサーバへ送るキーをそのまま使い、`channel` が `color` のときは `ColorVariable`、`opacity` のときは `OpacityVariable` で渡します。1回の要求で指定できるのは色と不透明度のどちらか一方です。
+
+サーバは変数の式を検査せずに読み取り、誤った式では異常終了したり、別の式として計算したりします。このため PBVR は、送る前に次の決まりで式を確かめます。
+
+- 使える名前は、座標の `x`、`y`、`z`（大文字でもよい）、データの成分の `q1`〜`qN`（N はサーバから届いたデータの成分数。最大 23）、勾配の `dq1x`、`dq1y`、`dq1z`（`q2` 以降も同じ）です。
+- 演算子は `+ - * / ^` と括弧です。関数は `sqrt`、`cbrt`、`log`、`log10`、`exp`、`abs`、`floor`、`ceil`、`sin`、`cos`、`tan`、`asin`、`acos`、`atan`、`sinh`、`cosh`、`tanh`、`asinh`、`acosh`、`atanh`、`heavi`、`rect`（`rectfunc` とも書けます）と、引数が 2 つの `sigmoid`、`gauss`、`min`、`max` です。
+- マイナスの符号は、式の先頭と `(` の直後にだけ書けます。それ以外は `q1*(-1)` のように括弧を使います。
+- 数値は `0.5` や `1e3` のように数字から始めます。単精度で表せない大きさの数値は使えません。
+- 式の長さは、括弧を除いた語（数値、名前、演算子、関数、カンマ）が 127 個まで、括弧を含めて 255 個までです（サーバの上限）。
+
+MCP ツールは、使える文字（半角の英数字、`+ - * / ^ ( ) , .`、空白）と 500 文字までの長さを送信前に確かめます。名前や関数に英大文字を使った式（`x`、`y`、`z` の大文字を除く）は、PBVR が理由を付けて返します。
+
+GUI スレッドで対象の伝達関数の変数を置き換え、Transfer Function Editor の Apply と同じ処理を実行します。式は書かれたとおりに設定し、Transfer Function Editor の変数欄にも表示されます。値の範囲、カラーマップ、不透明度マップは変更しません。
+Apply は前回の送信からの差分をまとめて送るため、Transfer Function Editor に未適用の変更があれば同時に送信します。GUI の変数欄に入力された式は、この確認の対象ではありません。
+
+送信済みの設定で対象の変数が指定した式と一致するかを boolean の `result.Applied` で、送信済みの設定に入っている式を、要求と同じキー（`result.ColorVariable` または `result.OpacityVariable`）の文字列で返します。
+MCP の公開応答は `{"applied":true,"variable":"sqrt(q1^2+q2^2+q3^2)"}` の形です。既に同じ式が適用済みの場合も `applied` は `true` になります。
+
+Apply だけでは描画は変わりません。反映するには、成功応答を受け取った後で `operate_play_back_control_tool_bar` に `{"button":"jump"}` を渡します。
+値の範囲は変わらないので、変数に合わせて `SetTransferFunctionRange` で設定します。Server Side Min Max にしておくと、次のデータ要求でサーバが新しい変数の最小・最大を求めて範囲にします。
+GUI の Apply と同様に、データ要求の処理中でも受け付けます。
+
+| エラーコード | 条件 |
+|---|---|
+| `invalid_arguments` | 引数の不足・型違い、色と不透明度の両方を含む指定やどちらも含まない指定、伝達関数の数以上の `Index`、または式の誤り（空の式、使えない名前や文字、データにない成分、式の形の誤り、大きすぎる数値、長すぎる式）。式の誤りでは、該当する名前や語をメッセージに入れる |
+| `not_connected` | PBVR サーバに接続していない |
+| `transfer_function_unavailable` | 初回導通の前で、サーバから伝達関数またはデータの成分数を受信していない |
+| `permission_denied` | Transfer Function Editor を操作できない |
+
+エラー時は伝達関数の設定を変更しません。PBVR のエラーコードとメッセージは MCP ツールエラーとして返ります。
 
 ## `SetColorMapSelectorToolBar`
 

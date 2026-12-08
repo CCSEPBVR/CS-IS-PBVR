@@ -349,6 +349,7 @@ const QHash<QString, MainWindow::MCPCommandHandler>& MainWindow::mcpCommandHandl
         { QString::fromUtf8( Protocol::Events::McpSetOpacityMapExpression ), &MainWindow::handleMCPSetOpacityMapExpression },
         { QString::fromUtf8( Protocol::Events::McpSetOpacityMapControlPoints ), &MainWindow::handleMCPSetOpacityMapControlPoints },
         { QString::fromUtf8( Protocol::Events::McpSetTransferFunctionRange ), &MainWindow::handleMCPSetTransferFunctionRange },
+        { QString::fromUtf8( Protocol::Events::McpSetTransferFunctionVariable ), &MainWindow::handleMCPSetTransferFunctionVariable },
         { QString::fromUtf8( Protocol::Events::McpSetColorMapSelectorToolBar ), &MainWindow::handleMCPSetColorMapSelectorToolBar },
         { QString::fromUtf8( Protocol::Events::McpConnect ), &MainWindow::handleMCPConnect },
         { QString::fromUtf8( Protocol::Events::Initialize ), &MainWindow::handleMCPInitialize },
@@ -625,6 +626,88 @@ MainWindow::MCPCommandResult MainWindow::handleMCPSetTransferFunctionRange( cons
                    { userMaxKey, state.userMax },
                    { serverMinKey, state.serverMin },
                    { serverMaxKey, state.serverMax } }, {}, {} };
+    }
+    Q_UNREACHABLE();
+}
+
+namespace
+{
+// 変数の式の誤りを、MCP のエラーメッセージにする。
+QString variableExpressionMessage( const VariableEditor::ExpressionError error, const QString& detail, const int numberOfVariables )
+{
+    using Error = VariableEditor::ExpressionError;
+    const QString names = numberOfVariables == 1 ? QStringLiteral( "q1" ) : QStringLiteral( "q1 to q%1" ).arg( numberOfVariables );
+    switch( error )
+    {
+    case Error::Empty:
+        return QStringLiteral( "Specify a variable expression such as q1." );
+    case Error::UnknownName:
+        return QStringLiteral( "\"%1\" cannot be used in a variable expression. Use lowercase names (x, y, z, %2, and gradients such as dq1x), numbers, "
+                               "the operators + - * / ^, parentheses, and functions such as sqrt, log10 and abs." ).arg( detail, names );
+    case Error::UnknownVariable:
+        return QStringLiteral( "%1 does not exist in the loaded data, which has %2 variable(s). Use %3." )
+            .arg( detail, QString::number( numberOfVariables ), names );
+    case Error::InvalidNumber:
+        return QStringLiteral( "The number %1 is too large." ).arg( detail );
+    case Error::TooLong:
+        return QStringLiteral( "The variable expression is too long. Use at most 127 terms, operators and functions in total." );
+    case Error::Syntax:
+        return ( detail.isEmpty() ? QStringLiteral( "The variable expression is incomplete at the end." )
+                                  : QStringLiteral( "The variable expression is not a valid formula at \"%1\"." ).arg( detail ) )
+               + QStringLiteral( " Check operators, commas and parentheses. A minus sign can be written only at the start or right after \"(\", "
+                                 "so write q1*(-1) instead of q1*-1." );
+    case Error::NoError:
+        break;
+    }
+    return QStringLiteral( "The variable expression is invalid." );
+}
+}
+
+// 伝達関数の番号と変数の式を検証し、変数の適用結果またはエラーを返す。
+MainWindow::MCPCommandResult MainWindow::handleMCPSetTransferFunctionVariable( const QString&, const QJsonObject& arguments )
+{
+    // 色と不透明度のどちらの変数かは、含まれているキーで判別する。キーは Transfer Function Editor がサーバへ送るものと同じ。
+    const bool isColor = arguments.contains( QString::fromUtf8( Protocol::Key::ColorVariable ) );
+    const auto variableKey = QString::fromUtf8( isColor ? Protocol::Key::ColorVariable : Protocol::Key::OpacityVariable );
+    const int index = arguments.value( QString::fromUtf8( Protocol::Key::Index ) ).toInt( -1 );
+    const auto variableValue = arguments.value( variableKey );
+    if( arguments.size() != 2 || index < 0 || !variableValue.isString() )
+    {
+        return { {}, "invalid_arguments", "Specify a non-negative integer Index and either ColorVariable or OpacityVariable as a string." };
+    }
+
+    using Result = TransferFunctionEditor::VariableResult;
+    const QString variable = variableValue.toString();
+    QString sentVariable;
+    const auto applied = m_transfer_function_editor->applyVariable(
+        index, isColor ? TransferFunctionEditor::VariableTarget::Color : TransferFunctionEditor::VariableTarget::Opacity, variable, sentVariable );
+    switch( applied )
+    {
+    case Result::NotConnected:
+        return { {}, "not_connected", "Connect to the PBVR server before changing the variable." };
+    case Result::Unavailable:
+        return { {}, "transfer_function_unavailable", "No transfer function is available. Run initialize first." };
+    case Result::Disabled:
+        return { {}, "permission_denied", "Transfer Function Editor controls are disabled for this client." };
+    case Result::InvalidIndex:
+        return { {}, "invalid_arguments",
+                 QStringLiteral( "tf_index must be less than the number of transfer functions (%1)." )
+                     .arg( m_transfer_function_editor->numberOfTransferFunctions() ) };
+    case Result::UnknownNumberOfVariables:
+        return { {}, "transfer_function_unavailable",
+                 "The number of data variables has not been received from the PBVR server, so the expression cannot be checked. Run initialize first." };
+    case Result::InvalidExpression:
+    {
+        // 誤りの内容を調べ直して、直し方が分かるメッセージにする。
+        QString detail;
+        const int numberOfVariables = m_transfer_function_editor->numberOfVariables();
+        const auto error = VariableEditor::checkExpression( variable, numberOfVariables, &detail );
+        return { {}, "invalid_arguments", variableExpressionMessage( error, detail, numberOfVariables ) };
+    }
+    case Result::Applied:
+    case Result::NotApplied:
+        return { { { QString::fromUtf8( Protocol::Key::McpApplied ), applied == Result::Applied },
+                   { variableKey, sentVariable } }, {}, {} };
     }
     Q_UNREACHABLE();
 }
@@ -1318,6 +1401,12 @@ void MainWindow::onUpdateNumberOfVector( const int numberOfVector )
     if( m_plot_over_time_editor )
     {
         m_plot_over_time_editor->onUpdateNumberOfVector( numberOfVector );
+    }
+
+    if( m_transfer_function_editor )
+    {
+        // 変数の式に書ける成分（q1〜qN）を確かめるために使う。
+        m_transfer_function_editor->onUpdateNumberOfVector( numberOfVector );
     }
 }
 

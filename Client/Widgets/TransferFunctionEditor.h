@@ -68,6 +68,18 @@ public:
     // userMin と userMax は mode が UserRange の場合だけ使う。反映結果とあわせて、範囲の状態を state に入れる。
     RangeResult applyRange( int index, RangeTarget target, TransferFunction::RangeMode mode, double userMin, double userMax, RangeState& state );
 
+    enum class VariableTarget { Color, Opacity };
+    enum class VariableResult { Applied, NotApplied, Disabled, NotConnected, Unavailable, InvalidIndex, UnknownNumberOfVariables, InvalidExpression };
+
+    // 指定した伝達関数の色または不透明度の変数（色や不透明度を決める量の式）を設定して Apply し、送信済みの設定への反映結果を返す。
+    // 反映結果とあわせて、送信済みの設定の変数を sentVariable に入れる。
+    VariableResult applyVariable( int index, VariableTarget target, const QString& variable, QString& sentVariable );
+
+    // サーバから届いたデータの成分数（変数の式に書ける q1〜qN の N）を保持する。
+    void onUpdateNumberOfVector( const int numberOfVector );
+    // データの成分数を返す。まだ届いていない場合は 0 以下を返す。
+    int numberOfVariables() const;
+
 signals:
     void transferFunctionUpdate();
     void updateLastSentTransferFunction( TransferFunction* lastSentTransferFunction );
@@ -101,6 +113,7 @@ private:
     bool m_has_last_sent = false;
     TransferFunction m_legend_transfer_function;
     bool m_has_legend_transfer_function = false;
+    int m_number_of_variables = 0; // データの成分数。サーバから届くまでは 0
 
     void updateUIFromUserInput( UpdateTarget target );
     void updateUIFromServer( UpdateTarget target );
