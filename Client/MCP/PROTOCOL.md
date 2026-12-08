@@ -48,6 +48,7 @@ duplicate_request、invalid_arguments、permission_deniedです。同一PBVRセ�
 
 PythonのMCPツール`get_state`は`GetState`を送り、上記の**応答エンベロープ全体**をdictとして返します。
 PBVRからの失敗はok:false、Pythonの設定・I/O・不正応答・期限超過はMCPツールの例外として返ります。
+`result` の `user_id`、`logged_in_user_ids`、`operator_id` は Communication が認識している自分の ID、ログイン中の ID 一覧、操作権限者の ID です。ID は整数で、一覧は昇順です。未接続時は ID が `null`、一覧が `[]` になります。操作権限者がいないときは `operator_id` が `null` になります。
 MCPツール`set_repetition_level`は公開引数`repetition_level`を`Arguments.RepetitionLevel`に変換して`SetRepetitionLevel`を送ります。
 GUIスレッドがRepetition Level Controlの入力範囲と操作可否を確認し、Applyを実行します。
 リピートレベルは、描画結果を平均化してノイズを低減するための描画の繰り返し回数を指す。
@@ -634,7 +635,7 @@ MCP ツール `set_object_export` は `enabled` を `Arguments.IsExport` に、`
 `IpAddress`には IPv4 または IPv6 アドレスを指定でき、今回の接続に使う URL のホスト部分を置き換えます。
 すでに接続済みの場合は、IP の省略または指定先が同一なら現在の接続状態を返します。
 
-接続試行は GUI スレッドで行います。バイナリ用とテキスト用の WebSocket が両方接続済みになった時点で、同じ `request_id` に `ok:true` と `result.Connected:true` を返します。
+接続試行は GUI スレッドで行います。バイナリ用とテキスト用の WebSocket が両方接続済みになり、サーバから User ID を受け取った時点で、同じ `request_id` に `ok:true` と `result.Connected:true` を返します。
 接続できない場合は `ok:true` と `result.Connected:false`、理由を示す `result.Reason`（文字列）を返します。
 接続待ちのタイムアウトは GUI での試行開始から 15 秒です。失敗時は今回の試行で開いたソケットを中断します。
 Python の `connect` は `Connected` を `connected` に、失敗時は `Reason` を `reason` に変換します。
@@ -693,6 +694,25 @@ Python の `disconnect` は成功応答を `{"disconnected":true}` に変換し�
 |---|---|
 | `invalid_arguments` | `Arguments` に空のオブジェクト以外を指定した |
 | `disconnection_timeout` | 切断開始から 15 秒以内に完了を確認できなかった。タイムアウト時は両方のソケットを中断する |
+
+## Communication
+
+| MCP ツール | R/W | `Command` | `Arguments` | ファイル応答の `result` |
+|---|---|---|---|---|
+| `transfer_operator` | W | `TransferOperator` | `UserID`（移譲先の整数 ID） | `NewOperatorID` |
+| `send_chat` | W | `SendChat` | `Text`（空白のみを除く、空でない文字列） | `UserID`、`Text` |
+| `get_chat_log` | R | `GetChatLog` | 省略または `{}` | `ChatLog` |
+| `add_share_view` | W | `AddShareView` | 省略または `{}` | `UserID`、`View` |
+| `get_share_list` | R | `GetShareList` | 省略または `{}` | `ShareList` |
+| `apply_share_view` | W | `ApplyShareView` | `UserID`（適用する行の整数 ID） | `ShareList` |
+
+`ChatLog` はチャットと入退室通知の表示文字列を順に並べた配列です。`ShareList` は `{UserID, View}` の行を表示順に並べた配列です。`View` の `Translation` と `Scale` は3要素の配列で、`Rotation` は行順の3×3行列です。Python の公開応答では `NewOperatorID` が `operator_id`、`Text` が `message` になり、他の項目名もスネークケースになります。
+
+移譲・送信・共有では、クライアントが WebSocket 用の `RequestId` を発行します。サーバは `TransferOperator`、`Chat`、`ShareView` の既存イベントで、要求元へ `RequestId` と `Status:true` を付けた更新を1回送信し、他の利用者へは通常の更新通知を配信します。拒否は要求元に `Status:false` と `Message` で返します。クライアントは該当イベントと `RequestId` を照合し、要求した値を GUI 側で確認した後に元のファイル `request_id` へ応答します。
+
+移譲にはサーバ側で現在の操作権限を持つことと、移譲先のテキスト WebSocket が接続中であることが必要です。サーバはログイン時の `ID` イベントで `LoggedInUserIDs` と `OperatorID` を通知し、クライアントはその後の `Join`、`Left`、`Operator`、`TransferOperator` で状態を更新します。チャットと視点共有は操作権限がなくても使えます。視点共有は自分の行を追加または上書きします。視点適用は GUI 操作と同じく保存済みの行列を呼び出し元の画面に適用します。自分の ID でも同じ手順で行を選択します。
+
+主なエラーは `invalid_arguments`、`not_connected`、`permission_denied`、`communication_rejected`、`communication_timeout`、`communication_apply_failed`、`share_view_not_found` です。応答がファイル通信の上限である 1 MiB を超えた場合は `response_too_large` を返します。
 
 ## ファイル異常
 

@@ -3,7 +3,7 @@ import json
 from typing import Annotated, Literal
 
 from mcp.server.fastmcp import FastMCP
-from mcp.types import CallToolResult, TextContent
+from mcp.types import CallToolResult, TextContent, ToolAnnotations
 from pydantic import Field
 from typing_extensions import NotRequired, TypedDict
 
@@ -30,8 +30,60 @@ class DisconnectResult(TypedDict):
     disconnected: Literal[True]
 
 
+UserId = Annotated[int, Field(strict=True, ge=0, le=2147483647, description="Communication の User ID")]
+
+
+class TransferOperatorResult(TypedDict):
+    """移譲後の操作権限者の User ID。"""
+
+    operator_id: UserId
+
+
+class ChatResult(TypedDict):
+    """Chat Log に追加されたチャットの送信者 ID と本文。"""
+
+    user_id: UserId
+    message: str
+
+
+class ChatLogResult(TypedDict):
+    """Chat Log に表示されたチャットと入退室通知。"""
+
+    chat_log: list[str]
+
+
+class View(TypedDict):
+    """Translation と Scale の各3成分、および行順の3×3 Rotation 行列。"""
+
+    translation: list[float]
+    scale: list[float]
+    rotation: list[list[float]]
+
+
+class ShareViewEntry(TypedDict):
+    """Share List の1行に保存された User ID と View。"""
+
+    user_id: UserId
+    view: View
+
+
+class ShareListResult(TypedDict):
+    """表示順に並べた Share List の全行。"""
+
+    share_list: list[ShareViewEntry]
+
+
+def share_view_entry(result: dict) -> ShareViewEntry:
+    """ファイル応答の共有行を MCP の公開形式へ変換する。"""
+    view = result["View"]
+    return {
+        "user_id": result["UserID"],
+        "view": {"translation": view["Translation"], "scale": view["Scale"], "rotation": view["Rotation"]},
+    }
+
+
 def register_tools(mcp: FastMCP, transport: FileTransport) -> None:
-    """mcp に接続・初回導通・切断ツールを登録し、transport で PBVR に要求を送る。"""
+    """mcp に Communication のツールを登録し、transport で PBVR に要求を送る。"""
 
     @mcp.tool()
     async def connect(
@@ -43,7 +95,7 @@ def register_tools(mcp: FastMCP, transport: FileTransport) -> None:
         """
         処理内容：PBVR サーバに接続する。ip_address を省略すると Communication 画面の設定済みアドレスを使用する。
         LLM向け説明：初回導通の前にサーバに接続する必要がある。IP を指定した場合は設定済みアドレスのホスト部分を今回の接続だけで置き換える。
-        完了条件(同期)：要求に対応する応答を受け取り、バイナリ用とテキスト用の WebSocket が両方接続済みかを返す。接続できなかった場合は理由も返す。
+        完了条件(同期)：両方の WebSocket の接続と User ID の割り当てを確認する。接続できなかった場合は理由も返す。
         R/W(副作用)：W
         """
         arguments = {} if ip_address is None else {"IpAddress": ip_address}
@@ -142,6 +194,85 @@ def register_tools(mcp: FastMCP, transport: FileTransport) -> None:
         if response["result"].get("Disconnected") is not True:
             raise RuntimeError("Invalid PBVR disconnection response")
         return {"disconnected": True}
+
+    async def request_result(command: str, arguments: dict | None = None) -> dict:
+        """PBVR に要求を送り、対応する成功結果を返す。失敗時はコードと理由をツールエラーにする。"""
+        response = await transport.request(command, arguments=arguments)
+        if not response["ok"]:
+            error = response["error"]
+            raise RuntimeError(f"{error['code']}: {error['message']}")
+        return response["result"]
+
+    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False))
+    async def transfer_operator(user_id: UserId) -> TransferOperatorResult:
+        """
+        処理内容：ログイン中の別の利用者に操作権限を移譲する。
+        LLM向け説明：操作権限がない利用者はこのツールを実行できない。移譲先は get_state の result.logged_in_user_ids から選ぶ。
+        操作権限がなくても共有された可視化結果の閲覧、自分の画面の調整、チャット、視点共有は可能。
+        タイムステップの操作、オブジェクトの編集、可視化パラメータの変更には操作権限が必要。
+        完了条件(同期)：今回の要求に対応する成功応答を受け、クライアントで更新された操作権限者の ID を返す。
+        R/W(副作用)：W
+        """
+        result = await request_result("TransferOperator", {"UserID": user_id})
+        return {"operator_id": result["NewOperatorID"]}
+
+    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False))
+    async def send_chat(
+        message: Annotated[str, Field(strict=True, min_length=1, description="送信するチャット本文")],
+    ) -> ChatResult:
+        """
+        処理内容：入力された本文をチャットとして送信する。
+        LLM向け説明：送信したチャットは自分の Chat Log に表示される。操作権限の有無にかかわらず、ログイン中に送信できる。
+        完了条件(同期)：今回の送信に対応する成功応答を受け、自分の Chat Log に追加されたチャットの送信者 ID と本文を返す。
+        R/W(副作用)：W
+        """
+        if not message.strip():
+            raise ValueError("Specify a nonempty chat message.")
+        result = await request_result("SendChat", {"Text": message})
+        return {"user_id": result["UserID"], "message": result["Text"]}
+
+    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True))
+    async def get_chat_log() -> ChatLogResult:
+        """
+        処理内容：自分の Chat Log に表示されているチャットと入退室メッセージを表示順に取得する。
+        LLM向け説明：チャットが送信されたか確認するときにこのツールを呼び出す。
+        完了条件(同期)：今回の取得要求に対する Chat Log の内容を返す。
+        R/W(副作用)：R
+        """
+        result = await request_result("GetChatLog")
+        return {"chat_log": result["ChatLog"]}
+
+    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False))
+    async def add_share_view() -> ShareViewEntry:
+        """
+        処理内容：呼び出した時点の自分の View を Share List に共有する。
+        LLM向け説明：View は Translation、Scale、Rotation で構成される。自分の User ID で初めて共有するときは行を追加し、再共有すると既存行の View を上書きする。操作権限の有無にかかわらず、ログイン中に共有できる。
+        完了条件(同期)：今回の共有に対応する成功応答を受け、Share List に反映された自分の User ID と View を返す。
+        R/W(副作用)：W
+        """
+        return share_view_entry(await request_result("AddShareView"))
+
+    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True))
+    async def get_share_list() -> ShareListResult:
+        """
+        処理内容：Share List を画面の表示順で取得する。
+        LLM向け説明：各行には User ID と View があり、View は Translation、Scale、Rotation を含む。
+        完了条件(同期)：今回の取得要求に対する Share List の内容を返す。
+        R/W(副作用)：R
+        """
+        result = await request_result("GetShareList")
+        return {"share_list": [share_view_entry(row) for row in result["ShareList"]]}
+
+    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=True))
+    async def apply_share_view(user_id: UserId) -> ShareListResult:
+        """
+        処理内容：指定された User ID の行を Share List から選び、その View を自分の画面だけに適用する。
+        LLM向け説明：View は Translation、Scale、Rotation を含む。自分の User ID を指定すると、最後に共有して行に保存されている View を適用する。操作権限のない利用者も実行できる。
+        完了条件(同期)：今回の要求で View が適用されたことを確認して、Share List の内容を返す。該当行がなければエラーを返す。
+        R/W(副作用)：W
+        """
+        result = await request_result("ApplyShareView", {"UserID": user_id})
+        return {"share_list": [share_view_entry(row) for row in result["ShareList"]]}
 
 
 # MCPツールの記入例。

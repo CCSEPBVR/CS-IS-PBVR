@@ -7,6 +7,8 @@ namespace Key
 {
 inline constexpr std::string_view Event                     = "Event";
 inline constexpr std::string_view UserID                    = "UserID";
+inline constexpr std::string_view LoggedInUserIDs           = "LoggedInUserIDs";
+inline constexpr std::string_view OperatorID                = "OperatorID";
 inline constexpr std::string_view IsOperator                = "IsOperator";
 
 // Transfer Operator
@@ -142,6 +144,12 @@ inline constexpr std::string_view McpCommand                = "Command";
 inline constexpr std::string_view McpArguments              = "Arguments";
 inline constexpr std::string_view McpIpAddress              = "IpAddress";
 inline constexpr std::string_view McpConnected              = "Connected";
+inline constexpr std::string_view McpUserId                 = "user_id";
+inline constexpr std::string_view McpLoggedInUserIds        = "logged_in_user_ids";
+inline constexpr std::string_view McpOperatorId             = "operator_id";
+inline constexpr std::string_view McpChatLog                = "ChatLog";
+inline constexpr std::string_view McpShareList              = "ShareList";
+inline constexpr std::string_view McpView                   = "View";
 inline constexpr std::string_view McpDisconnected           = "Disconnected";
 inline constexpr std::string_view McpServerPointObjectRegistered = "ServerPointObjectRegistered";
 inline constexpr std::string_view McpObjectRegistered      = "ObjectRegistered";
@@ -298,6 +306,11 @@ inline constexpr std::string_view McpSetTransferFunctionRange   = "SetTransferFu
 inline constexpr std::string_view McpSetTransferFunctionVariable = "SetTransferFunctionVariable";
 inline constexpr std::string_view McpSetColorMapSelectorToolBar  = "SetColorMapSelectorToolBar";
 inline constexpr std::string_view McpConnect                    = "Connect";
+inline constexpr std::string_view McpSendChat                   = "SendChat";
+inline constexpr std::string_view McpGetChatLog                 = "GetChatLog";
+inline constexpr std::string_view McpAddShareView               = "AddShareView";
+inline constexpr std::string_view McpGetShareList               = "GetShareList";
+inline constexpr std::string_view McpApplyShareView             = "ApplyShareView";
 inline constexpr std::string_view McpDisconnect                 = "Disconnect";
 inline constexpr std::string_view McpSetRepetitionLevel         = "SetRepetitionLevel";
 inline constexpr std::string_view McpSetAnimationImageCapture   = "SetAnimationImageCapture";

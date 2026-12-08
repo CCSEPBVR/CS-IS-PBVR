@@ -129,7 +129,12 @@ private:
     void selectedFile(uWS::WebSocket<false, true, PerSocket>* ws, const nlohmann::json& received);
     void receiveObjectDelete(uWS::WebSocket<false, true, PerSocket>* ws, const nlohmann::json& received);
 
-    void assignOperator(int oldOperatorID, int newOperatorID);
+    bool assignOperator(int oldOperatorID, int newOperatorID,
+                        uWS::WebSocket<false, true, PerSocket>* sender = nullptr,
+                        const nlohmann::json& requestId = nullptr);
+    void publishCommunication(const nlohmann::json& message,
+                              uWS::WebSocket<false, true, PerSocket>* sender,
+                              const nlohmann::json& requestId);
     std::vector<char> pack(const int timeStep);
     std::size_t calculateTotalSize() const;
     void LastStepMonitorLoop();

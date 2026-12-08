@@ -16,6 +16,8 @@ def register_tools(mcp: FastMCP, transport: FileTransport) -> None:
         処理内容：クライアントのすべてのパラメータの取得を目指す。現時点では、取得に対応している項目をまとめて返す。
         LLM向け説明：現在の取得対象はカメラ、ビューポートの寸法、リピートレベル、適用済みタイムステップ、Total Particles、登録済みオブジェクトの情報など。
         result.total_particles は Total Particles に反映済みの粒子数。集計対象がなければ 0 を返す。
+        result.user_id は自分の User ID、result.logged_in_user_ids はログイン中の User ID 一覧、result.operator_id は現在の操作権限者の User ID。
+        User ID は整数。未接続時は ID に null、一覧に空配列が入り、操作権限者がいないときは operator_id に null が入る。
         result.shading には現在の方式 (shading_type) と ambient、diffuse、specular、shininess が入る。
         result.color_map_selector には ColorMapSelectorToolBar の現在の表示名 (selected_label) と
         0 始まりの選択インデックス (selected_index) が入る。未選択の場合は両方とも null を返す。

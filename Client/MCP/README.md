@@ -32,7 +32,7 @@ Preference は `set_color_map_bar`、`set_orientation_axis`、`set_back_ground_c
 
 `play`、`reverse`、`keepLast` を ON にすると、そのボタン自身と `loop` が操作できます。
 `connect` は初回導通の前に PBVR サーバへ接続します。`ip_address` を省略すると Communication 画面の設定済みアドレスを使います。
-IPv4 または IPv6 アドレスを指定すると、今回の接続だけホスト部分を置き換えます。両方の WebSocket が接続済みなら `connected: true` を返します。
+IPv4 または IPv6 アドレスを指定すると、今回の接続だけホスト部分を置き換えます。両方の WebSocket の接続と User ID の割り当てを確認すると `connected: true` を返します。
 `initialize` は接続後に初回導通を行います。モード、サンプリング、ボリューム、伝達関数は明示した引数を優先し、省略した項目には Communication 画面の設定を使います。ボリュームパスが引数にも画面にもない場合は、パスを指定するか画面で設定するよう案内します。
 
 ファイル形式拡張対応サーバの CS モードで CAM・SLAC NetCDF を使う場合は、主ファイルと補助ファイルをサーバ側のパスで指定します。次の例の `*` はファイル名の数字列に一致し、単一ファイルのパスも指定できます。
@@ -41,6 +41,11 @@ IPv4 または IPv6 アドレスを指定すると、今回の接続だけホス
 - SLAC の例　`{"mode":"CS","volume_data_file_path":"/data/mesh.nc","slac_mode_file_pattern":"/data/mode_*.nc"}`
 モード引数を省略したとき、画面で Local Viz が選択されている場合やモードが未選択の場合は `CS` を使います。サンプリングタイプも未選択なら `Uniform` を使います。伝達関数ファイルパスが引数にも画面にもない場合は、モードに応じた既定の伝達関数を使います。成功時は、Object Editor に登録された Server Point Object の確認結果と UUID を返します。
 `disconnect` は引数なしで PBVR サーバとの接続を切断し、両方の WebSocket が未接続になると `disconnected: true` を返します。すでに切断済みの場合も同じ結果を返します。CS・ISモード、サンプリングタイプ、ボリュームデータファイルパス、伝達関数ファイルパスを変更する前に使用します。
+
+`transfer_operator` は操作権限者が指定の利用者へ権限を移すときに使います。接続中の ID と操作権限者は `get_state` の `result.logged_in_user_ids` と `result.operator_id` で確認できます。自分の ID は `result.user_id` に入ります。
+`send_chat` は Chat Log への追加を確認したチャットを返します。`get_chat_log` はチャットと入退室通知を表示順に返します。
+`add_share_view` は現在の画面の視点を自分の ID で共有します。`get_share_list` は共有された視点を表示順に返します。`apply_share_view` は指定 ID に保存されている視点を自分の画面に適用し、Share List を返します。
+
 `get_screenshot` は引数なしでPBVRの可視化領域を撮影し、PNG画像を1件返します。通信サイズに応じて画像を縮小し、
 メニューやドックは画像の範囲外です。撮影は進行中のデータ読み込みやタイムステップ変更の完了を待ちません。
 `list_color_map_presets` は引数なしで、Color Map Editor の Preset タブで選択できるカラーマップのプリセット名を `presets` に表示順で返します。PBVR サーバへの接続やデータの登録は不要です。
@@ -379,7 +384,7 @@ Windowsが開いているファイルの削除・置換を拒否する場合、�
 
 1. 両プロセスに同じ既存の絶対通信パスを設定し、PBVR→接続元アプリの順で起動する。
    macOSではMCP受付がWindows専用エラーにならないこと、日本語・空白を含むパスでも接続できることを確認する。
-2. 公開ツールに`get_state`、`get_screenshot`、`list_color_map_presets`、`set_color_map_selector_tool_bar`、`set_color_map_preset`、`set_opacity_map_expression`、`set_opacity_map_control_points`、`set_transfer_function_range`、`set_transfer_function_variable`、`set_repetition_level`、`set_point_size`、`set_shading`、`set_color_map_bar`、`set_orientation_axis`、`set_back_ground_color`、`set_resolution`、`set_label`、`set_font_color`、`set_volume_transform`、`operate_play_back_control_tool_bar`、`operate_time_step_control_tool_bar`、`load_object`、`delete_object`、`set_display`、`set_keep_initial`、`set_keep_final`、`set_focus`、`set_object_color`、`set_object_opacity`、`set_particle_limit`、`set_object_coordinate`、`set_object_export`、`connect`、`initialize`、`disconnect`、`set_animation_image_capture`、`set_animation_interpolation`、`get_animation_key_frame`、`delete_animation_key_frame`、`delete_animation_all_key_frames`、`play_animation`、`save_animation_key_frames`、`load_animation_key_frames`が表示されることを確認し、`get_state`を呼び出す。
+2. 公開ツールに`get_state`、`get_screenshot`、`list_color_map_presets`、`set_color_map_selector_tool_bar`、`set_color_map_preset`、`set_opacity_map_expression`、`set_opacity_map_control_points`、`set_transfer_function_range`、`set_transfer_function_variable`、`set_repetition_level`、`set_point_size`、`set_shading`、`set_color_map_bar`、`set_orientation_axis`、`set_back_ground_color`、`set_resolution`、`set_label`、`set_font_color`、`set_volume_transform`、`operate_play_back_control_tool_bar`、`operate_time_step_control_tool_bar`、`load_object`、`delete_object`、`set_display`、`set_keep_initial`、`set_keep_final`、`set_focus`、`set_object_color`、`set_object_opacity`、`set_particle_limit`、`set_object_coordinate`、`set_object_export`、`connect`、`initialize`、`disconnect`、`transfer_operator`、`send_chat`、`get_chat_log`、`add_share_view`、`get_share_list`、`apply_share_view`、`set_animation_image_capture`、`set_animation_interpolation`、`get_animation_key_frame`、`delete_animation_key_frame`、`delete_animation_all_key_frames`、`play_animation`、`save_animation_key_frames`、`load_animation_key_frames`が表示されることを確認し、`get_state`を呼び出す。
    `ok:true`、空データでは`objects:[]`・`current_time_step:null`・`total_particles:0`を確認する。
    空データの状態で `operate_time_step_control_tool_bar` に `{"parameter":"min","value":0}` を渡し、`time_step_range_unavailable` が返り、Min 欄が変わらないことを確認する。
    データ登録後もGUIの適用済み状態と応答を照合し、取得が設定変更やデータ要求を起こさないことを確認する。

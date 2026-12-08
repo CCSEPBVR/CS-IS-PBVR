@@ -23,6 +23,9 @@ QJsonObject MCPProtocol::parse( const QByteArray& line, QString& code, QString& 
              command.toString() == QString::fromUtf8( Protocol::Events::McpDeleteAnimationKeyFrame ) ||
              command.toString() == QString::fromUtf8( Protocol::Events::McpDeleteAnimationAllKeyFrames ) ||
              command.toString() == QString::fromUtf8( Protocol::Events::McpPlayAnimation ) ||
+             command.toString() == QString::fromUtf8( Protocol::Events::McpGetChatLog ) ||
+             command.toString() == QString::fromUtf8( Protocol::Events::McpAddShareView ) ||
+             command.toString() == QString::fromUtf8( Protocol::Events::McpGetShareList ) ||
              command.toString() == QString::fromUtf8( Protocol::Events::McpDisconnect ) )
     {
         const auto arguments = request.value( QString::fromUtf8( Protocol::Key::McpArguments ) );

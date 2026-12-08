@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <regex>
 #include <cmath>
+#include <limits>
 
 #ifndef CPU_VER
 #include "mpi.h"
@@ -680,6 +681,16 @@ void Server::onOpen(uWS::WebSocket<false, true, PerSocket>* ws, SocketType socke
                 nlohmann::json msg;
                 msg[Protocol::Key::Event] = Protocol::Events::ID;
                 msg[Protocol::Key::UserID] = client->userID;
+                std::vector<int> loggedInUserIDs;
+                msg[Protocol::Key::OperatorID] = nullptr;
+                for (const auto& [uuid, loggedIn] : m_clients)
+                {
+                    if (!loggedIn->text_ws) continue;
+                    loggedInUserIDs.push_back(loggedIn->userID);
+                    if (loggedIn->isOperator) msg[Protocol::Key::OperatorID] = loggedIn->userID;
+                }
+                std::sort(loggedInUserIDs.begin(), loggedInUserIDs.end());
+                msg[Protocol::Key::LoggedInUserIDs] = loggedInUserIDs;
                 ws->getUserData()->state->text_ws->send(msg.dump(), uWS::OpCode::TEXT);
             }
         }
@@ -737,10 +748,11 @@ void Server::onClose(uWS::WebSocket<false, true, PerSocket>* ws, int /*code*/, s
     auto userID = ps->state->userID;
     auto isOperator = ps->state->isOperator;
 
+    const bool leaving = ps->state->text_ws == ws;
     if (ps->state->binary_ws == ws) { ps->state->binary_ws = nullptr; }
-    if (ps->state->text_ws == ws) { ps->state->text_ws = nullptr; }
+    if (leaving) { ps->state->text_ws = nullptr; }
 
-    if (!ps->state->binary_ws && !ps->state->text_ws)
+    if (leaving)
     {
         if (isOperator)
         {
@@ -748,7 +760,7 @@ void Server::onClose(uWS::WebSocket<false, true, PerSocket>* ws, int /*code*/, s
             int minID = -1;
             for (auto& [otherUUID, client] : m_clients)
             {
-                if (client->userID == userID) continue;
+                if (!client->text_ws) continue;
                 if (minID == -1 || client->userID < minID)
                 {
                     minID = client->userID;
@@ -760,7 +772,16 @@ void Server::onClose(uWS::WebSocket<false, true, PerSocket>* ws, int /*code*/, s
             {
                 assignOperator(userID, newClient->userID);
             }
+            ps->state->isOperator = false;
         }
+        nlohmann::json msg;
+        msg[Protocol::Key::Event] = Protocol::Events::Left;
+        msg[Protocol::Key::UserID] = userID;
+        m_u_web_sockets.publish(k_text_topic, msg.dump(), uWS::OpCode::TEXT);
+    }
+
+    if (!ps->state->binary_ws && !ps->state->text_ws)
+    {
         m_clients.erase(uuid);
         std::cout << "[Server] Removed client UUID=" << uuid << std::endl;
 
@@ -768,50 +789,99 @@ void Server::onClose(uWS::WebSocket<false, true, PerSocket>* ws, int /*code*/, s
         {
             reset();
         }
-
-        nlohmann::json msg;
-        msg[Protocol::Key::Event] = Protocol::Events::Left;
-        msg[Protocol::Key::UserID] = userID;
-        m_u_web_sockets.publish(k_text_topic, msg.dump(), uWS::OpCode::TEXT);
     }
+}
+
+// 要求元へ処理失敗を返す。GUI など要求 ID のない送信には従来どおり応答しない。
+static void sendCommunicationError(uWS::WebSocket<false, true, PerSocket>* ws,
+                                   const nlohmann::json& request, const char* message)
+{
+    const auto id = request.find(Protocol::Key::RequestId);
+    if (id == request.end() || !id->is_string() || id->get_ref<const std::string&>().empty()) return;
+    const nlohmann::json response{
+        {Protocol::Key::Event, request.at(Protocol::Key::Event)},
+        {Protocol::Key::RequestId, *id},
+        {Protocol::Key::Status, false},
+        {Protocol::Key::Message, message}
+    };
+    ws->send(response.dump(), uWS::OpCode::TEXT);
+}
+
+// 状態更新を配信し、要求元には同じ更新を成功応答として一度だけ送る。
+void Server::publishCommunication(const nlohmann::json& message,
+                                  uWS::WebSocket<false, true, PerSocket>* sender,
+                                  const nlohmann::json& requestId)
+{
+    if (sender && requestId.is_string() && !requestId.get_ref<const std::string&>().empty())
+    {
+        auto response = message;
+        response[Protocol::Key::RequestId] = requestId;
+        response[Protocol::Key::Status] = true;
+        sender->send(response.dump(), uWS::OpCode::TEXT);
+        sender->publish(k_text_topic, message.dump(), uWS::OpCode::TEXT);
+        return;
+    }
+    m_u_web_sockets.publish(k_text_topic, message.dump(), uWS::OpCode::TEXT);
 }
 
 void Server::transferOperator(uWS::WebSocket<false, true, PerSocket>* ws, const nlohmann::json& received)
 {
     // std::cout << "[Server] transfer operator" << std::endl;
-    int userID = ws->getUserData()->state->userID;
-    bool isOperator = ws->getUserData()->state->isOperator;
+    const auto& state = ws->getUserData()->state;
+    if (state->text_ws != ws || !state->isOperator)
+        return sendCommunicationError(ws, received, "Only the current operator can transfer operator control.");
 
-    if (!isOperator) { return; }
+    const auto target = received.find(Protocol::Key::TargetID);
+    if (target == received.end() || !target->is_number_integer() ||
+        *target < 0 || *target > (std::numeric_limits<int>::max)())
+        return sendCommunicationError(ws, received, "Specify a valid target User ID.");
 
-    int targetID = received[Protocol::Key::TargetID];
-    assignOperator(userID, targetID);
+    const int targetID = target->get<int>();
+    if (targetID == state->userID)
+        return sendCommunicationError(ws, received, "You cannot transfer yourself.");
+    if (!assignOperator(state->userID, targetID, ws, received.value(std::string(Protocol::Key::RequestId), nlohmann::json{})))
+        sendCommunicationError(ws, received, "The target User ID is not logged in.");
 }
 
 void Server::chat(uWS::WebSocket<false, true, PerSocket>* ws, const nlohmann::json& received)
 {
     // std::cout << "[Server] chat" << std::endl;
-    std::string text = received[Protocol::Key::Text];
+    const auto& state = ws->getUserData()->state;
+    if (state->text_ws != ws) return;
+    const auto text = received.find(Protocol::Key::Text);
+    if (text == received.end() || !text->is_string() || text->get_ref<const std::string&>().empty())
+        return sendCommunicationError(ws, received, "Specify a nonempty chat message.");
 
     nlohmann::json msg;
     msg[Protocol::Key::Event] = Protocol::Events::Chat;
-    msg[Protocol::Key::UserID] = ws->getUserData()->state->userID;
-    msg[Protocol::Key::Text] = text;
+    msg[Protocol::Key::UserID] = state->userID;
+    msg[Protocol::Key::Text] = *text;
 
-    m_u_web_sockets.publish(k_text_topic, msg.dump(), uWS::OpCode::TEXT);
+    publishCommunication(msg, ws, received.value(std::string(Protocol::Key::RequestId), nlohmann::json{}));
 }
 
 void Server::shareView(uWS::WebSocket<false, true, PerSocket>* ws, const nlohmann::json& received)
 {
     // std::cout << "[Server] share view" << std::endl;
-    const auto& matrix = received[Protocol::Key::Matrix];
+    const auto& state = ws->getUserData()->state;
+    if (state->text_ws != ws) return;
+    const auto matrix = received.find(Protocol::Key::Matrix);
+    if (matrix == received.end() || !matrix->is_array() || matrix->size() != 4)
+        return sendCommunicationError(ws, received, "Specify a 4 by 4 view matrix.");
+    for (const auto& row : *matrix)
+    {
+        if (!row.is_array() || row.size() != 4 || !std::all_of(row.begin(), row.end(), [](const auto& value) {
+                return value.is_number() && std::abs(value.template get<double>()) <= (std::numeric_limits<float>::max)();
+            }))
+            return sendCommunicationError(ws, received, "Specify a 4 by 4 view matrix with finite float values.");
+    }
 
     nlohmann::json msg;
     msg[Protocol::Key::Event] = Protocol::Events::ShareView;
-    msg[Protocol::Key::UserID] = ws->getUserData()->state->userID;
-    msg[Protocol::Key::Matrix] = matrix;
+    msg[Protocol::Key::UserID] = state->userID;
+    msg[Protocol::Key::Matrix] = *matrix;
 
-    m_u_web_sockets.publish(k_text_topic, msg.dump(), uWS::OpCode::TEXT);
+    publishCommunication(msg, ws, received.value(std::string(Protocol::Key::RequestId), nlohmann::json{}));
 }
 
 void Server::sharePoint(uWS::WebSocket<false, true, PerSocket>* ws, const nlohmann::json& received)
@@ -1357,7 +1427,8 @@ void Server::initialize(uWS::WebSocket<false, true, PerSocket>* ws, const nlohma
     }
 
     // 初期化に必要な読込が完了してから操作権とServer状態を確定する。
-    ws->getUserData()->state->isOperator = true;
+    const auto& operatorState = ws->getUserData()->state;
+    for (auto& [uuid, client] : m_clients) client->isOperator = (client == operatorState);
     std::cout << "[Server] User[" << ws->getUserData()->state->userID
               << "] operator :" << ws->getUserData()->state->isOperator << std::endl;
     nlohmann::json operatorMsg;
@@ -3370,7 +3441,8 @@ void Server::receiveObjectDelete(uWS::WebSocket<false, true, PerSocket>* ws, con
     m_u_web_sockets.publish(k_text_topic, msg.dump(), uWS::OpCode::TEXT);
 }
 
-void Server::assignOperator(int oldOperatorID, int newOperatorID)
+bool Server::assignOperator(int oldOperatorID, int newOperatorID,
+                            uWS::WebSocket<false, true, PerSocket>* sender, const nlohmann::json& requestId)
 {
     std::shared_ptr<ClientState> oldClient = nullptr;
     std::shared_ptr<ClientState> newClient = nullptr;
@@ -3381,7 +3453,7 @@ void Server::assignOperator(int oldOperatorID, int newOperatorID)
         {
             oldClient = client;
         }
-        else if (client->userID == newOperatorID)
+        else if (client->userID == newOperatorID && client->text_ws)
         {
             newClient = client;
         }
@@ -3390,7 +3462,7 @@ void Server::assignOperator(int oldOperatorID, int newOperatorID)
     if (!oldClient || !newClient)
     {
         std::cout << "[Server] Operator transfer failed: " << "oldOperatorID=" << oldOperatorID << ", newOperatorID=" << newOperatorID << " not found." << std::endl;
-        return;
+        return false;
     }
 
     newClient->isOperator = true;
@@ -3400,7 +3472,8 @@ void Server::assignOperator(int oldOperatorID, int newOperatorID)
     msg[Protocol::Key::Event] = Protocol::Events::TransferOperator;
     msg[Protocol::Key::OldOperatorID] = oldClient->userID;
     msg[Protocol::Key::NewOperatorID] = newClient->userID;
-    m_u_web_sockets.publish(k_text_topic, msg.dump(), uWS::OpCode::TEXT);
+    publishCommunication(msg, sender, requestId);
+    return true;
 }
 
 std::vector<char> Server::pack(const int timeStep)

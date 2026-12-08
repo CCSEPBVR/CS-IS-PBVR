@@ -345,6 +345,10 @@ void MainWindow::initializeMCP()
              &MainWindow::onMCPServerDisconnectionFinished );
     connect( m_communication, &Communication::mcpInitializationFinished, this,
              &MainWindow::onMCPInitializationFinished );
+    connect( m_communication, &Communication::mcpCommunicationFinished, this,
+             [this]( const QString& requestId, const QVariantMap& result, const QString& code, const QString& message ) {
+                 emit mcpCommandCompleted( requestId, result, code, message, {} );
+             } );
     connect( m_object_editor, &ObjectEditor::mcpObjectLoadFinished, this,
              [this]( const QString& requestId, const QString& code, const QString& message ) {
                  QVariantMap result;
@@ -407,6 +411,12 @@ const QHash<QString, MainWindow::MCPCommandHandler>& MainWindow::mcpCommandHandl
         { QString::fromUtf8( Protocol::Events::McpConnect ), &MainWindow::handleMCPConnect },
         { QString::fromUtf8( Protocol::Events::Initialize ), &MainWindow::handleMCPInitialize },
         { QString::fromUtf8( Protocol::Events::McpDisconnect ), &MainWindow::handleMCPDisconnect },
+        { QString::fromUtf8( Protocol::Events::TransferOperator ), &MainWindow::handleMCPTransferOperator },
+        { QString::fromUtf8( Protocol::Events::McpSendChat ), &MainWindow::handleMCPSendChat },
+        { QString::fromUtf8( Protocol::Events::McpGetChatLog ), &MainWindow::handleMCPGetChatLog },
+        { QString::fromUtf8( Protocol::Events::McpAddShareView ), &MainWindow::handleMCPAddShareView },
+        { QString::fromUtf8( Protocol::Events::McpGetShareList ), &MainWindow::handleMCPGetShareList },
+        { QString::fromUtf8( Protocol::Events::McpApplyShareView ), &MainWindow::handleMCPApplyShareView },
         { QString::fromUtf8( Protocol::Events::McpSetRepetitionLevel ), &MainWindow::handleMCPSetRepetitionLevel },
         { QString::fromUtf8( Protocol::Events::McpSetAnimationImageCapture ), &MainWindow::handleMCPSetAnimationImageCapture },
         { QString::fromUtf8( Protocol::Events::McpSetAnimationInterpolation ), &MainWindow::handleMCPSetAnimationInterpolation },
@@ -566,6 +576,7 @@ MainWindow::MCPCommandResult MainWindow::handleMCPGetState( const QString&, cons
     auto result = MCPState::collect( m_screen, m_compositor, *m_viz_mode,
                                      m_object_editor, m_time_step_control_tool_bar,
                                      m_total_particles_tool_bar->totalParticles() );
+    result.insert( m_communication->userState() );
     result.insert( QString::fromUtf8( Protocol::Key::McpShading ), shadingResult( m_shading_control->settings() ) );
     result.insert( QString::fromUtf8( Protocol::Key::McpAnimationControl ), QVariantMap{
         { QString::fromUtf8( Protocol::Key::McpAnimationCapture ), m_animation_control->imageCaptureEnabled() },
@@ -1554,6 +1565,56 @@ MainWindow::MCPCommandResult MainWindow::handleMCPInitialize( const QString& req
     MCPCommandResult response;
     response.deferred = true;
     return response;
+}
+
+// User ID を検証し、操作権限の移譲結果を Communication から受け取る。
+MainWindow::MCPCommandResult MainWindow::handleMCPTransferOperator( const QString& requestId, const QJsonObject& arguments )
+{
+    const int userID = arguments.value( QString::fromUtf8( Protocol::Key::UserID ) ).toInt( -1 );
+    if( userID < 0 ) return { {}, "invalid_arguments", "Specify a nonnegative integer User ID." };
+    m_communication->transferOperator( userID, requestId );
+    return { {}, {}, {}, {}, true };
+}
+
+// チャット送信を要求し、Chat Log への反映結果を Communication から受け取る。
+MainWindow::MCPCommandResult MainWindow::handleMCPSendChat( const QString& requestId, const QJsonObject& arguments )
+{
+    const auto text = arguments.value( QString::fromUtf8( Protocol::Key::Text ) ).toString();
+    if( text.trimmed().isEmpty() ) return { {}, "invalid_arguments", "Specify a nonempty chat message." };
+    m_communication->sendChat( text, requestId );
+    return { {}, {}, {}, {}, true };
+}
+
+// Chat Log に表示されたチャットと入退室通知を返す。
+MainWindow::MCPCommandResult MainWindow::handleMCPGetChatLog( const QString&, const QJsonObject& )
+{
+    return { { { QString::fromUtf8( Protocol::Key::McpChatLog ), m_communication->chatLog() } }, {}, {} };
+}
+
+// 現在の視点の共有を要求し、共有一覧への反映結果を Communication から受け取る。
+MainWindow::MCPCommandResult MainWindow::handleMCPAddShareView( const QString& requestId, const QJsonObject& )
+{
+    m_communication->shareView( requestId );
+    return { {}, {}, {}, {}, true };
+}
+
+// Communication の共有一覧を表示順に返す。
+MainWindow::MCPCommandResult MainWindow::handleMCPGetShareList( const QString&, const QJsonObject& )
+{
+    return { { { QString::fromUtf8( Protocol::Key::McpShareList ), m_communication->shareList() } }, {}, {} };
+}
+
+// 指定された共有視点を画面へ適用し、適用完了後の共有一覧を返す。
+MainWindow::MCPCommandResult MainWindow::handleMCPApplyShareView( const QString&, const QJsonObject& arguments )
+{
+    const int userID = arguments.value( QString::fromUtf8( Protocol::Key::UserID ) ).toInt( -1 );
+    if( userID < 0 ) return { {}, "invalid_arguments", "Specify a nonnegative integer User ID." };
+    const auto result = m_communication->applyShareView( userID );
+    if( result == Communication::ApplyShareViewResult::NotFound )
+        return { {}, "share_view_not_found", "No shared view matches the specified User ID." };
+    if( result == Communication::ApplyShareViewResult::Failed )
+        return { {}, "communication_apply_failed", "The shared view could not be confirmed on the screen." };
+    return { { { QString::fromUtf8( Protocol::Key::McpShareList ), m_communication->shareList() } }, {}, {} };
 }
 
 // 成功応答に対応する UUID と形式のアイテムを Object Editor で確認し、MCP 要求の結果を返す。
