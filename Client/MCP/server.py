@@ -10,6 +10,7 @@ from tools import (
     main_window,
     object_editor,
     play_back_control_tool_bar,
+    plot_over_time_editor,
     point_size_control,
     preference,
     repetition_level_control,
@@ -35,6 +36,7 @@ shading_control.register_tools(mcp, transport)
 volume_transform.register_tools(mcp, transport)
 communication.register_tools(mcp, transport)
 play_back_control_tool_bar.register_tools(mcp, transport)
+plot_over_time_editor.register_tools(mcp, transport)
 time_step_control_tool_bar.register_tools(mcp, transport)
 object_editor.register_tools(mcp, transport)
 transfer_function_editor.register_tools(mcp, transport)

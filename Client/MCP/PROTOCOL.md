@@ -31,7 +31,7 @@ UTF-8（BOMなし）JSON Linesで、LFまでが1レコードです。CRLFもJSON
 |---|---|
 | version | 数値1（Pythonは整数1を送信、PBVRは数値として1との一致を確認） |
 | request_id | 空でない文字列。PythonはUUID v4。照合にはこのIDだけを使う |
-| Command | 文字列。`GetState`、`GetScreenshot`、`ListColorMapPresets`、`SetColorMapSelectorToolBar`、`SetColorMapPreset`、`SetOpacityMapExpression`、`SetOpacityMapControlPoints`、`SetTransferFunctionRange`、`SetTransferFunctionVariable`、`SetRepetitionLevel`、`SetPointSize`、`SetColorMapBar`、`SetOrientationAxis`、`SetBackGroundColor`、`SetResolution`、`SetLabel`、`SetFontColor`、`SetShading`、`SetVolumeTransform`、`OperatePlayBackControlToolBar`、`OperateTimeStepControlToolBar`、`LoadObject`、`DeleteObject`、`SetDisplay`、`SetKeepInitial`、`SetKeepFinal`、`SetFocus`、`SetObjectColor`、`SetObjectOpacity`、`SetParticleLimit`、`SetObjectCoordinate`、`SetObjectExport`、`Connect`、`Initialize`、`Disconnect`、`SetAnimationImageCapture`、`SetAnimationInterpolation`、`GetAnimationKeyFrame`、`DeleteAnimationKeyFrame`、`DeleteAnimationAllKeyFrames`、`PlayAnimation`、`SaveAnimationKeyFrames`、`LoadAnimationKeyFrames` のいずれか |
+| Command | 文字列。`GetState`、`GetPlotOverTimeResult`、`SetPlotOverTimePoint`、`GetScreenshot`、`ListColorMapPresets`、`SetColorMapSelectorToolBar`、`SetColorMapPreset`、`SetOpacityMapExpression`、`SetOpacityMapControlPoints`、`SetTransferFunctionRange`、`SetTransferFunctionVariable`、`SetRepetitionLevel`、`SetPointSize`、`SetColorMapBar`、`SetOrientationAxis`、`SetBackGroundColor`、`SetResolution`、`SetLabel`、`SetFontColor`、`SetShading`、`SetVolumeTransform`、`OperatePlayBackControlToolBar`、`OperateTimeStepControlToolBar`、`LoadObject`、`DeleteObject`、`SetDisplay`、`SetKeepInitial`、`SetKeepFinal`、`SetFocus`、`SetObjectColor`、`SetObjectOpacity`、`SetParticleLimit`、`SetObjectCoordinate`、`SetObjectExport`、`Connect`、`Initialize`、`Disconnect`、`SetAnimationImageCapture`、`SetAnimationInterpolation`、`GetAnimationKeyFrame`、`DeleteAnimationKeyFrame`、`DeleteAnimationAllKeyFrames`、`PlayAnimation`、`SaveAnimationKeyFrames`、`LoadAnimationKeyFrames` のいずれか |
 | Arguments | `GetState`では省略可。`GetScreenshot`、`ListColorMapPresets`、`Disconnect`では省略するか空のオブジェクトを指定。`SetColorMapSelectorToolBar` では 0 始まりの整数 `Index` のみを指定。`SetRepetitionLevel`ではリピートレベルを含むオブジェクト（例 `{"RepetitionLevel":8}`）。`SetPointSize` では数値の `PointSize` のみを指定。`SetShading` では方式または係数を1項目以上指定。Preference の6コマンドでは下表の引数をすべて指定。`SetVolumeTransform` では `Translation`、`Scale`、`Rotation` をすべて指定。`OperatePlayBackControlToolBar`では `Button`、`OperateTimeStepControlToolBar`では `Parameter` と `Value`、`LoadObject`では `File`、`DeleteObject` では `UUID`、`SetDisplay`では `UUID` と `IsDisplay`、`SetKeepInitial`では `UUID` と `IsKeepInitial`、`SetKeepFinal`では `UUID` と `IsKeepFinal`、`SetFocus`では `UUID` と `IsFocus`、`SetObjectColor`では `UUID` と `PolygonColor`、`SetObjectOpacity`では `UUID` と `PolygonOpacity`、`SetColorMapPreset`では `Index` と `ColorMapPreset`、`SetOpacityMapExpression`では `Index` と `Expression`、`SetOpacityMapControlPoints`では `Index` と `ControlPoints`、`SetTransferFunctionRange`では `Index` と `ColorRangeMode` または `OpacityRangeMode`、`SetTransferFunctionVariable`では `Index` と `ColorVariable` または `OpacityVariable`、`SetParticleLimit`では `ParticleLimit` が必須。`SetObjectCoordinate` では文字列の `CoordinateX`、`CoordinateY`、`CoordinateZ` が必須。`SetObjectExport` では真偽値の `IsExport` が必須で、ON のときは文字列の `ExportDirectory` も必須。`Connect`と`Initialize`では省略可。指定方法は下記を参照 |
 | session_id | PBVRのMCPWorker生成ごとに一意なUUID文字列（通常PBVR起動1回に1つ） |
 | ok | boolean |
@@ -45,6 +45,21 @@ duplicate_request、invalid_arguments、permission_deniedです。同一PBVRセ�
 重複IDの集合はセッション終了まで保持します。再起動をまたぐ永続ID台帳は設けません。
 プロトコルバージョンは引き続き`1`です。未使用の`request_id`を持つ旧形式のファイル要求で、
 `command`キーが使われ、必須の`Command`キーがない場合、PBVRは`invalid_request`を返します。
+
+### Plot Over Time
+
+| Command | 必須の Arguments | 成功時の result |
+|---|---|---|
+| `GetPlotOverTimeResult` | `TimeStepCount`（0～2147483647 の整数） | `{"requested_count":2,"returned_count":2,"samples":[{"time_step":20,"values":[1.2,3.4]},{"time_step":30,"values":[1.5,null]}]}` |
+| `SetPlotOverTimePoint` | `Enable`（真偽値）、`Coords`（-1000000～1000000 の有限値を X、Y、Z 順に並べた配列） | `{"enabled":true,"coords":[1.0,2.0,3.0]}` |
+
+取得はその時点で蓄積済みの最新ステップから指定件数までを選び、実ステップ番号の昇順で返します。欠番は補完せず、各ステップの `values` には q1、q2、… の順で全物理量を含めます。無効な値は `null`、該当ステップが0件の場合は `samples: []` です。既存の 1 MiB のファイル応答上限を超える要求は `response_too_large` を返します。
+
+設定は操作権限を必要とし、Editor の Apply を経由します。ファイル要求の `request_id` に対応する WebSocket の `ApplyId` を照合し、CS では設定の受理、IS では観測点ファイルの保存を確認して結果を返します。返す座標はサーバが保持する単精度の適用値です。いずれのコマンドもタイムステップを更新しません。
+
+`GetState` の `result.plot_over_time` は `enabled`、`variable`（例 `"q1"`。未選択時は `null`）、`translation`、`coords` を含みます。初回 Apply 前は有効な初期設定、以降は最後に適用された値を返します。MCP から観測点を設定しても物理量の選択は確定しません。
+
+### その他のコマンド
 
 PythonのMCPツール`get_state`は`GetState`を送り、上記の**応答エンベロープ全体**をdictとして返します。
 PBVRからの失敗はok:false、Pythonの設定・I/O・不正応答・期限超過はMCPツールの例外として返ります。

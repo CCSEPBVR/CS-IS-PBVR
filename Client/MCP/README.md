@@ -5,6 +5,11 @@ Codex、ChatGPT Work（デスクトップアプリ内）、Claude Desktopのい�
 PBVRは利用者が手動起動します。通信フォルダーごとにPBVR・Python各1インスタンスを前提とします。
 
 `get_state` は適用済みの状態を取得します。`result.total_particles` は直近のデータ要求完了時に Total Particles ツールバーへ反映された粒子数です。集計対象がなければ `0` を返します。
+
+- `get_plot_over_time_result` は `time_step_count` に指定した件数まで、蓄積済みの最新ステップから取得します。実ステップ番号の昇順で全物理量を返します。蓄積が足りない場合はその時点で取得できる分を返します。
+- `set_plot_over_time_point` は `enabled` と Coords 座標系の `x`、`y`、`z` を Apply し、適用値を返します。CS では ON にしてから別操作でタイムステップを更新すると計算されます。IS ではシミュレーションが出力する結果が順次グラフに入ります。
+- `get_state` の `result.plot_over_time` に適用済みの ON/OFF、物理量、Translation、Coords が入ります。
+
 `set_repetition_level` はGUIのApplyと同じ経路でリピートレベルを設定し、適用後の値を返します。
 `set_point_size` は登録済みの点群にポイントサイズを適用し、Point Size Control から読み戻した値を返します。
 `set_shading` は指定した方式や係数を Shading Control に適用し、読み戻した設定一式を返します。現在値は `get_state` の `result.shading` で確認できます。方式は `None`、`Lambert`、`Phong`、`Blinn-Phong` を指定できます。

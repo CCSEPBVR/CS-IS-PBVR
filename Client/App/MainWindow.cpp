@@ -339,6 +339,10 @@ void MainWindow::initializeMCP()
              &MCPWorker::complete, Qt::QueuedConnection );
     connect( m_mcp_worker, &MCPWorker::commandRequested, this,
              &MainWindow::handleMCPCommand, Qt::QueuedConnection );
+    connect( m_plot_over_time_editor, &PlotOverTimeEditor::mcpApplyFinished, this,
+             [this]( const QString& requestId, const QVariantMap& result, const QString& code, const QString& message ) {
+                 emit mcpCommandCompleted( requestId, result, code, message, {} );
+             } );
     connect( m_communication, &Communication::serverConnectionFinished, this,
              &MainWindow::onMCPServerConnectionFinished );
     connect( m_communication, &Communication::serverDisconnectionFinished, this,
@@ -400,6 +404,8 @@ const QHash<QString, MainWindow::MCPCommandHandler>& MainWindow::mcpCommandHandl
 {
     static const QHash<QString, MCPCommandHandler> handlers{
         { QString::fromUtf8( Protocol::Events::McpGetState ), &MainWindow::handleMCPGetState },
+        { QString::fromUtf8( Protocol::Events::McpGetPlotOverTimeResult ), &MainWindow::handleMCPGetPlotOverTimeResult },
+        { QString::fromUtf8( Protocol::Events::McpSetPlotOverTimePoint ), &MainWindow::handleMCPSetPlotOverTimePoint },
         { QString::fromUtf8( Protocol::Events::McpGetScreenshot ), &MainWindow::handleMCPGetScreenshot },
         { QString::fromUtf8( Protocol::Events::McpListColorMapPresets ), &MainWindow::handleMCPListColorMapPresets },
         { QString::fromUtf8( Protocol::Events::McpSetColorMapPreset ), &MainWindow::handleMCPSetColorMapPreset },
@@ -577,6 +583,7 @@ MainWindow::MCPCommandResult MainWindow::handleMCPGetState( const QString&, cons
                                      m_object_editor, m_time_step_control_tool_bar,
                                      m_total_particles_tool_bar->totalParticles() );
     result.insert( m_communication->userState() );
+    result.insert( QString::fromUtf8( Protocol::Key::McpPlotOverTime ), m_plot_over_time_editor->appliedSettings() );
     result.insert( QString::fromUtf8( Protocol::Key::McpShading ), shadingResult( m_shading_control->settings() ) );
     result.insert( QString::fromUtf8( Protocol::Key::McpAnimationControl ), QVariantMap{
         { QString::fromUtf8( Protocol::Key::McpAnimationCapture ), m_animation_control->imageCaptureEnabled() },
@@ -596,6 +603,36 @@ MainWindow::MCPCommandResult MainWindow::handleMCPGetState( const QString&, cons
     result.insert( QString::fromUtf8( Protocol::Key::McpLabelsState ), labelResult( *m_fps_label, *m_time_step_label ) );
     result.insert( QString::fromUtf8( Protocol::Key::McpFontColorState ), rgbResult( m_color_map_bar->font().color() ) );
     return { result, {}, {} };
+}
+
+// 要求件数を検証し、グラフに蓄積済みの結果を即時に返す。
+MainWindow::MCPCommandResult MainWindow::handleMCPGetPlotOverTimeResult( const QString&, const QJsonObject& arguments )
+{
+    const int count = arguments.value( QString::fromUtf8( Protocol::Key::McpPlotTimeStepCount ) ).toInt( -1 );
+    if ( arguments.size() != 1 || count < 0 )
+        return { {}, "invalid_arguments", "Specify a TimeStepCount integer from 0 to 2147483647." };
+
+    return { m_plot_over_time_editor->plotResults( count ), {}, {} };
+}
+
+// 観測点と ON/OFF を検証して Editor に渡し、Apply 応答まで要求を保留する。
+MainWindow::MCPCommandResult MainWindow::handleMCPSetPlotOverTimePoint( const QString& requestId, const QJsonObject& arguments )
+{
+    const auto enabled = arguments.value( QString::fromUtf8( Protocol::Key::Enable ) );
+    const auto coords = arguments.value( QString::fromUtf8( Protocol::Key::Coords ) ).toArray();
+    if ( arguments.size() != 2 || !enabled.isBool() || coords.size() != 3 )
+        return { {}, "invalid_arguments", "Specify boolean Enable and three Coords numbers (X, Y, Z)." };
+    for ( const auto& coord : coords )
+    {
+        const double value = coord.toDouble();
+        if ( !coord.isDouble() || !std::isfinite( value ) || std::abs( value ) > 1000000.0 )
+            return { {}, "invalid_arguments", "Each Coords value must be a finite number from -1000000 to 1000000." };
+    }
+
+    const auto error = m_plot_over_time_editor->applyPoint(
+        enabled.toBool(), coords.at( 0 ).toDouble(), coords.at( 1 ).toDouble(), coords.at( 2 ).toDouble(), requestId );
+    if ( !error.isEmpty() ) return { {}, "plot_over_time_apply_failed", error };
+    return { {}, {}, {}, {}, true };
 }
 
 // GUIスレッドで可視化領域を撮影し、画像または取得エラーを返す。
@@ -2086,6 +2123,8 @@ void MainWindow::initializePlotOverTimeEditor()
         m_plot_over_time_editor->adjustSize();
         m_plot_over_time_editor->close();
         addDockWidget( Qt::LeftDockWidgetArea, m_plot_over_time_editor );
+        connect( m_plot_over_time_editor, &PlotOverTimeEditor::updateStatusBarMessage,
+                 this, &MainWindow::onUpdateStatusBarMessage );
     }
 }
 

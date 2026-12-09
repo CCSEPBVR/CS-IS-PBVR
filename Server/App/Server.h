@@ -43,7 +43,6 @@ struct ClientState
     int userID = -1;
     bool isOperator = false;
     bool pot_snapshot_pending = false;
-    std::string pot_apply_id;
     uWS::WebSocket<false, true, PerSocket>* binary_ws = nullptr;
     uWS::WebSocket<false, true, PerSocket>* text_ws = nullptr;
 };

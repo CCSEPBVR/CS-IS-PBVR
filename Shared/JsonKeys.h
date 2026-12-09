@@ -259,6 +259,17 @@ inline constexpr std::string_view RangeEnd                  = "RangeEnd";
 inline constexpr std::string_view Coords                    = "Coords";
 inline constexpr std::string_view ValueOnTime               = "ValueOnTime";
 inline constexpr std::string_view Samples                   = "Samples";
+inline constexpr std::string_view McpPlotOverTime           = "plot_over_time";
+inline constexpr std::string_view McpPlotEnabled            = "enabled";
+inline constexpr std::string_view McpPlotVariable           = "variable";
+inline constexpr std::string_view McpPlotCoords             = "coords";
+inline constexpr std::string_view McpPlotTranslation        = "translation";
+inline constexpr std::string_view McpPlotTimeStepCount      = "TimeStepCount";
+inline constexpr std::string_view McpPlotRequestedCount     = "requested_count";
+inline constexpr std::string_view McpPlotReturnedCount      = "returned_count";
+inline constexpr std::string_view McpPlotSamples            = "samples";
+inline constexpr std::string_view McpPlotTimeStep           = "time_step";
+inline constexpr std::string_view McpPlotValues             = "values";
 
 inline constexpr std::string_view TimeStep                  = "TimeStep";
 
@@ -297,6 +308,8 @@ inline constexpr std::string_view MaxLimit                  = "MaxLimit";
 namespace Events
 {
 inline constexpr std::string_view McpGetState                   = "GetState";
+inline constexpr std::string_view McpGetPlotOverTimeResult      = "GetPlotOverTimeResult";
+inline constexpr std::string_view McpSetPlotOverTimePoint       = "SetPlotOverTimePoint";
 inline constexpr std::string_view McpGetScreenshot              = "GetScreenshot";
 inline constexpr std::string_view McpListColorMapPresets        = "ListColorMapPresets";
 inline constexpr std::string_view McpSetColorMapPreset          = "SetColorMapPreset";

@@ -2741,54 +2741,87 @@ void Server::receivePlotOverTimeParameter(uWS::WebSocket<false, true, PerSocket>
 {
     // std::cout << "[Server] plot over time parameter" << std::endl;
 
-    if ( m_server_mode == ServerMode::CS && received.contains(Protocol::Key::Coords) )
+    const auto applyId = received.find(Protocol::Key::ApplyId);
+    const bool correlated = applyId != received.end();
+    if ( correlated && (!applyId->is_string() || applyId->get_ref<const std::string&>().empty()) ) return;
+    // Apply に失敗した場合は要求元だけに理由を返す。
+    const auto sendError = [&](const char* message)
     {
-        const auto& coords = received.at(Protocol::Key::Coords);
-        if ( !coords.is_array() || coords.size() != 3 ) return;
-        for ( const auto& value : coords )
-            if ( !value.is_number() || !std::isfinite(value.get<float>()) ) return;
-    }
+        if ( !correlated ) return;
+        const nlohmann::json response{
+            {Protocol::Key::Event, Protocol::Events::PlotOverTimeParameter},
+            {Protocol::Key::ApplyId, *applyId},
+            {Protocol::Key::Status, false},
+            {Protocol::Key::Message, message}
+        };
+        ws->send(response.dump(), uWS::OpCode::TEXT);
+    };
+    if ( correlated && !ws->getUserData()->state->isOperator )
+        return sendError("Plot Over Time controls are disabled for this client.");
 
+    auto settings = *m_pot_property;
     if (received.contains(Protocol::Key::Enable))
     {
-        m_pot_property->m_plot_flag = received.at(Protocol::Key::Enable).get<bool>();
+        const auto& enable = received.at(Protocol::Key::Enable);
+        if ( !enable.is_boolean() ) return sendError("Plot Over Time Enable must be a boolean.");
+        settings.m_plot_flag = enable.get<bool>();
     }
 
     if (received.contains(Protocol::Key::Coords))
     {
         const auto& coords = received.at(Protocol::Key::Coords);
-        if (coords.size() == 3)
+        if ( !coords.is_array() || coords.size() != 3 )
+            return sendError("Plot Over Time Coords must contain three numbers.");
+        for ( int i = 0; i < 3; ++i )
         {
-            const double x = coords.at(0).get<double>();
-            const double y = coords.at(1).get<double>();
-            const double z = coords.at(2).get<double>();
-
-            std::cout << "Plot Over Time Coords : " << x << ", " << y << ", " << z << std::endl;
-
-            m_pot_property->m_target_point[0] = x;
-            m_pot_property->m_target_point[1] = y;
-            m_pot_property->m_target_point[2] = z;
+            if ( !coords[i].is_number() ) return sendError("Plot Over Time Coords must contain three numbers.");
+            const double value = coords[i].get<double>();
+            if ( !std::isfinite(value) || std::abs(value) > std::numeric_limits<float>::max() )
+                return sendError("Plot Over Time coordinates must be finite and representable as floats.");
+            settings.m_target_point[i] = static_cast<float>(value);
         }
     }
 
     if (m_server_mode == ServerMode::IS)
     {
-        // パラメータファイルにPOLパラメータを書き込む
-        ParameterFileWriter ppw;
-        ppw.getPlotOverTimeParameter(*m_pot_property);
-        ppw.writePlotOverTimeParameterFile();
+        // パラメータファイルにPOTパラメータを書き込む
+        try
+        {
+            ParameterFileWriter ppw;
+            ppw.getPlotOverTimeParameter(settings);
+            ppw.writePlotOverTimeParameterFile();
+        }
+        catch (const std::exception& error)
+        {
+            std::cerr << "Failed to write Plot Over Time parameters: " << error.what() << std::endl;
+            return sendError("Failed to write the Plot Over Time parameter file.");
+        }
     }
+    *m_pot_property = settings;
 
+    if (received.contains(Protocol::Key::Coords))
+        std::cout << "Plot Over Time Coords : " << settings.m_target_point[0] << ", "
+                  << settings.m_target_point[1] << ", " << settings.m_target_point[2] << std::endl;
+
+    nlohmann::json response;
     if ( m_server_mode == ServerMode::CS )
     {
         // Apply only stores settings. Comparing with the actual cached observation
         // (not the presence of Coords) decides reuse on the next time update.
-        auto snapshot = potSnapshot();
-        if ( received.contains(Protocol::Key::ApplyId) )
-            snapshot[Protocol::Key::ApplyId] = received.at(Protocol::Key::ApplyId);
-        sendPOTMessage( snapshot );
+        response = potSnapshot();
     }
-    else ws->publish( k_text_topic, received.dump(), uWS::OpCode::TEXT );
+    else
+    {
+        response[Protocol::Key::Event] = Protocol::Events::PlotOverTimeParameter;
+        response[Protocol::Key::Enable] = settings.m_plot_flag;
+        response[Protocol::Key::Coords] = settings.m_target_point;
+    }
+
+    response[Protocol::Key::Status] = true;
+    if ( m_server_mode == ServerMode::IS ) ws->publish( k_text_topic, response.dump(), uWS::OpCode::TEXT );
+    if ( correlated ) response[Protocol::Key::ApplyId] = *applyId;
+    if ( m_server_mode == ServerMode::CS ) sendPOTMessage( response );
+    else if ( correlated ) ws->send( response.dump(), uWS::OpCode::TEXT );
 }
 
 void Server::receiveTransferFunctionParameter(uWS::WebSocket<false, true, PerSocket>* ws, const nlohmann::json& received)
@@ -4217,8 +4250,6 @@ void Server::sendPOTMessage( const nlohmann::json& message )
         auto* socket = entry.second->text_ws;
         if ( !socket ) continue;
         auto& state = *entry.second;
-        if ( message.contains(Protocol::Key::ApplyId) )
-            state.pot_apply_id = message.at(Protocol::Key::ApplyId).get<std::string>();
         socket->cork([socket, &payload, &state]() {
             if ( socket->send( payload, uWS::OpCode::TEXT ) == uWS::WebSocket<false, true, PerSocket>::DROPPED )
                 state.pot_snapshot_pending = true;
@@ -4235,7 +4266,6 @@ void Server::flushPOTSnapshot( uWS::WebSocket<false, true, PerSocket>* ws )
     // A slow peer recovers from the one retained result after its socket drains.
     // No second computation or unbounded per-peer result queue is created.
     auto message = potSnapshot();
-    if ( !state->pot_apply_id.empty() ) message[Protocol::Key::ApplyId] = state->pot_apply_id;
     if ( ws->send(message.dump(), uWS::OpCode::TEXT) == uWS::WebSocket<false, true, PerSocket>::DROPPED )
         state->pot_snapshot_pending = true;
 }
