@@ -67,6 +67,8 @@ def register_tools(mcp: FastMCP, transport: FileTransport) -> None:
         """
         処理内容：Plot Over Time の ON/OFF と Coords 座標系の観測点 (x, y, z) を GUI と同じ処理で Apply する。
         LLM向け説明：Plot Over Time は観測点での物理量の時間変化をグラフで可視化する機能。
+        Plot Over Line と異なり、enabled=false でも x、y、z は必須。観測点を維持して OFF にするには、
+        get_state の result.plot_over_time.coords の 3 要素を順に x、y、z に指定する。
         ON にすると可視化ウィンドウに黄色の観測点マーカーが表示される。
         CS では ON と観測点を Apply した後、別操作でタイムステップを更新すると、
         その点の全タイムステップの物理量が計算されてグラフに表示される。

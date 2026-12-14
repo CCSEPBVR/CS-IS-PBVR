@@ -144,6 +144,17 @@ inline constexpr std::string_view McpCommand                = "Command";
 inline constexpr std::string_view McpArguments              = "Arguments";
 inline constexpr std::string_view McpIpAddress              = "IpAddress";
 inline constexpr std::string_view McpConnected              = "Connected";
+inline constexpr std::string_view McpConnection             = "connection";
+inline constexpr std::string_view McpConnectedState         = "connected";
+inline constexpr std::string_view McpInitialized            = "initialized";
+inline constexpr std::string_view McpInitializationPending  = "initialization_pending";
+inline constexpr std::string_view McpHost                   = "host";
+inline constexpr std::string_view McpPort                   = "port";
+inline constexpr std::string_view McpInitialization         = "initialization";
+inline constexpr std::string_view McpMode                   = "mode";
+inline constexpr std::string_view McpSamplingType           = "sampling_type";
+inline constexpr std::string_view McpVolumeDataFilePath     = "volume_data_file_path";
+inline constexpr std::string_view McpTransferFunctionFilePath = "transfer_function_file_path";
 inline constexpr std::string_view McpUserId                 = "user_id";
 inline constexpr std::string_view McpLoggedInUserIds        = "logged_in_user_ids";
 inline constexpr std::string_view McpOperatorId             = "operator_id";
@@ -198,6 +209,12 @@ inline constexpr std::string_view McpXAxis                  = "XAxis";
 inline constexpr std::string_view McpYAxis                  = "YAxis";
 inline constexpr std::string_view McpZAxis                  = "ZAxis";
 inline constexpr std::string_view McpButton                 = "Button";
+inline constexpr std::string_view McpPlayBackControl        = "play_back_control";
+inline constexpr std::string_view McpPlay                   = "play";
+inline constexpr std::string_view McpReverse                = "reverse";
+inline constexpr std::string_view McpKeepLast               = "keep_last";
+inline constexpr std::string_view McpLoop                   = "loop";
+inline constexpr std::string_view McpDataRequestPending     = "data_request_pending";
 inline constexpr std::string_view McpChecked                = "Checked";
 inline constexpr std::string_view McpParameter              = "Parameter";
 inline constexpr std::string_view McpValue                  = "Value";
@@ -244,6 +261,14 @@ inline constexpr std::string_view EndCoords                 = "EndCoords";
 inline constexpr std::string_view ValueOnLine               = "ValueOnLine";
 inline constexpr std::string_view XAxis                     = "XAxis";
 inline constexpr std::string_view Mask                      = "Mask";
+inline constexpr std::string_view McpPlotOverLine           = "plot_over_line";
+inline constexpr std::string_view McpPlotHasUnappliedChanges = "has_unapplied_changes";
+inline constexpr std::string_view McpPlotResolution         = "resolution";
+inline constexpr std::string_view McpPlotStartPoint         = "start_point";
+inline constexpr std::string_view McpPlotEndPoint           = "end_point";
+inline constexpr std::string_view McpPlotHasResult          = "has_result";
+inline constexpr std::string_view McpPlotXAxis              = "x_axis";
+inline constexpr std::string_view McpPlotValueOnLine        = "value_on_line";
 
 // PlotOverTimeEditor
 // Optional CS metadata; legacy IS Samples remain supported.
@@ -308,6 +333,8 @@ inline constexpr std::string_view MaxLimit                  = "MaxLimit";
 namespace Events
 {
 inline constexpr std::string_view McpGetState                   = "GetState";
+inline constexpr std::string_view McpGetPlotOverLineResult      = "GetPlotOverLineResult";
+inline constexpr std::string_view McpSetPlotOverLinePoints     = "SetPlotOverLinePoints";
 inline constexpr std::string_view McpGetPlotOverTimeResult      = "GetPlotOverTimeResult";
 inline constexpr std::string_view McpSetPlotOverTimePoint       = "SetPlotOverTimePoint";
 inline constexpr std::string_view McpGetScreenshot              = "GetScreenshot";

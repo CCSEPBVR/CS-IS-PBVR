@@ -1,7 +1,11 @@
 """PBVRのMCPツールをstdioで公開する。"""
 import logging
+from collections.abc import Sequence
+from typing import Any
 
 from mcp.server.fastmcp import FastMCP
+from mcp.server.fastmcp.exceptions import ToolError
+from mcp.types import ContentBlock, Tool
 
 from tools import (
     animation_control,
@@ -10,6 +14,7 @@ from tools import (
     main_window,
     object_editor,
     play_back_control_tool_bar,
+    plot_over_line_editor,
     plot_over_time_editor,
     point_size_control,
     preference,
@@ -22,8 +27,26 @@ from tools import (
 from transport import FileTransport
 
 
+class PBVRFastMCP(FastMCP):
+    async def list_tools(self) -> list[Tool]:
+        """全ツールの公開入力スキーマでトップレベルの未定義引数を禁止する。"""
+        tools = await super().list_tools()
+        for tool in tools:
+            tool.inputSchema["additionalProperties"] = False
+        return tools
+
+    async def call_tool(self, name: str, arguments: dict[str, Any]) -> Sequence[ContentBlock] | dict[str, Any]:
+        """FastMCPの引数変換前に未定義引数を拒否し、正常時はツールの実行結果を返す。"""
+        tool = self._tool_manager.get_tool(name)
+        if tool is not None:
+            unexpected = arguments.keys() - tool.parameters.get("properties", {})
+            if unexpected:
+                raise ToolError(f"Unexpected argument(s) for {name}: {', '.join(sorted(unexpected))}.")
+        return await super().call_tool(name, arguments)
+
+
 logging.basicConfig(level=logging.INFO)  # MCPのstdioを保つためログは標準エラーに出す。
-mcp = FastMCP("PBVR")
+mcp = PBVRFastMCP("PBVR")
 transport = FileTransport.from_environment()
 
 main_window.register_tools(mcp, transport)
@@ -36,6 +59,7 @@ shading_control.register_tools(mcp, transport)
 volume_transform.register_tools(mcp, transport)
 communication.register_tools(mcp, transport)
 play_back_control_tool_bar.register_tools(mcp, transport)
+plot_over_line_editor.register_tools(mcp, transport)
 plot_over_time_editor.register_tools(mcp, transport)
 time_step_control_tool_bar.register_tools(mcp, transport)
 object_editor.register_tools(mcp, transport)

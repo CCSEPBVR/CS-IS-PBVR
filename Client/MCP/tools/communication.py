@@ -95,6 +95,7 @@ def register_tools(mcp: FastMCP, transport: FileTransport) -> None:
         """
         処理内容：PBVR サーバに接続する。ip_address を省略すると Communication 画面の設定済みアドレスを使用する。
         LLM向け説明：初回導通の前にサーバに接続する必要がある。IP を指定した場合は設定済みアドレスのホスト部分を今回の接続だけで置き換える。
+        事前に get_state の result.connection で connected、host、port を確認し、目的のサーバに接続済みなら再接続は不要。
         完了条件(同期)：両方の WebSocket の接続と User ID の割り当てを確認する。接続できなかった場合は理由も返す。
         R/W(副作用)：W
         """
@@ -144,12 +145,16 @@ def register_tools(mcp: FastMCP, transport: FileTransport) -> None:
         """
         処理内容：接続済みの PBVR サーバで初回導通を行う。
         LLM向け説明：先にサーバへ接続する。モード、サンプリング、ボリューム、伝達関数は明示した値を優先し、省略時は Communication 画面の設定を使う。
+        get_state の result.connection で initialized が true なら initialization で初期化時の指定を確認する。null の場合は指定内容が不明。
+        タイムアウト後も initialization_pending が true の間は初期化要求が残っているため、重複して実行しない。
         mode を省略して画面が Local Viz または未選択なら CS（Remote Viz (Client & Server)）を使用する。sampling_type を省略して画面が未選択なら Uniform を使用する。
         volume_data_file_path を省略して画面も空欄の場合は、パスを指定するか画面で設定するようユーザーに案内する。IS は粒子をシミュレーション出力から取得し、ボリュームパスを登録情報に使う。
         transfer_function_file_path を省略して画面も空欄なら、モードに応じた既定の伝達関数を使う。同じ接続で初回導通済みの場合はエラーを返す。
         ファイル形式拡張対応サーバの CS モードでは、CAM は volume_data_file_path に main.nc または main_*.nc、cam_connectivity_file_path に connectivity.nc を指定する。
         SLAC は volume_data_file_path に mesh.nc、slac_mode_file_pattern に mode.nc または mode_*.nc を指定する。* はファイル名の数字列に一致する。
         補助ファイルが必要というエラーが返った場合は、案内された引数を追加して同じ接続で再実行する。
+        CS では初期化成功後に operate_play_back_control_tool_bar の jump で初回の粒子生成・表示を行う。
+        初回表示前は get_state の result.current_time_step が null で、オブジェクトの座標範囲も null の場合がある。
         完了条件(同期)：要求に対応する成功応答を受け取り、Object Editor に今回の Server Point Object が登録されていることと、その UUID を返す。
         R/W(副作用)：W
         """

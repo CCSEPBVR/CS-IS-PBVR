@@ -330,6 +330,7 @@ void Communication::webSocketDisconnected()
         if ( m_netcdf_auxiliary_dialog ) m_netcdf_auxiliary_dialog->close();
         m_pending_initialize = QJsonObject{};
         m_initialized = false;
+        m_initialization_settings.clear();
         finishMCPInitialization( {}, "server_disconnected", "The server disconnected during initialization." );
         *m_viz_mode = Viz::Mode::Local;
         m_user_id = -1;
@@ -500,6 +501,22 @@ void Communication::appendChatLog( const QString& entry )
     cursor.insertText( entry );
     if( atBottom ) scrollBar->setValue( scrollBar->maximum() );
     m_chat_log.append( entry );
+}
+
+// 現在の接続先、初期化状態、成功した初期化要求の設定を返す。
+QVariantMap Communication::connectionState() const
+{
+    const bool connected = m_web_sockets->isConnected();
+    const bool initialized = connected && m_initialized;
+    return {
+        { QString::fromUtf8( Protocol::Key::McpConnectedState ), connected },
+        { QString::fromUtf8( Protocol::Key::McpInitialized ), initialized },
+        { QString::fromUtf8( Protocol::Key::McpInitializationPending ), connected && !m_pending_initialize.isEmpty() },
+        { QString::fromUtf8( Protocol::Key::McpHost ), connected ? QVariant( m_connection_address.host() ) : QVariant{} },
+        { QString::fromUtf8( Protocol::Key::McpPort ), connected ? QVariant( m_connection_address.port( m_web_sockets->text()->peerPort() ) ) : QVariant{} },
+        { QString::fromUtf8( Protocol::Key::McpInitialization ),
+          initialized && !m_initialization_settings.isEmpty() ? QVariant( m_initialization_settings ) : QVariant{} }
+    };
 }
 
 // 自分の ID、ログイン中の ID 一覧、操作権限者の ID を返す。
@@ -1469,8 +1486,37 @@ void Communication::onTextWebSocketMessageReceived( const QString& receivedMessa
         }
         if ( !status.isEmpty() && status != QStringLiteral( "ReadyVolume" ) ) return;
         QString pointObjectUuid;
+        m_initialization_settings.clear();
         if( matchesPending )
         {
+            const auto mode = static_cast<Viz::Mode>( m_pending_initialize.value( QString::fromUtf8( Protocol::Key::VizMode ) ).toInt() );
+            const auto sampling = static_cast<SamplingType>( m_pending_initialize.value( QString::fromUtf8( Protocol::Key::SamplingType ) ).toInt() );
+            const auto volume = m_pending_initialize.value( QString::fromUtf8( Protocol::Key::VolumeDataFilePath ) ).toString();
+            const auto transfer = m_pending_initialize.value( QString::fromUtf8( Protocol::Key::TransferFunctionFilePath ) ).toString();
+            QString modeName;
+            switch( mode )
+            {
+            case Viz::Mode::RemoteClientAndServer: modeName = QStringLiteral( "CS" ); break;
+            case Viz::Mode::RemoteInSitu: modeName = QStringLiteral( "IS" ); break;
+            case Viz::Mode::LocalClientAndServer: modeName = QStringLiteral( "LocalCS" ); break;
+            case Viz::Mode::Local: break;
+            }
+            QString samplingName;
+            switch( sampling )
+            {
+            case SamplingType::Uniform: samplingName = QStringLiteral( "Uniform" ); break;
+            case SamplingType::Metropolis: samplingName = QStringLiteral( "Metropolis" ); break;
+            case SamplingType::Rejection: samplingName = QStringLiteral( "Rejection" ); break;
+            }
+            if( !modeName.isEmpty() && !samplingName.isEmpty() )
+            {
+                m_initialization_settings = {
+                    { QString::fromUtf8( Protocol::Key::McpMode ), modeName },
+                    { QString::fromUtf8( Protocol::Key::McpSamplingType ), samplingName },
+                    { QString::fromUtf8( Protocol::Key::McpVolumeDataFilePath ), volume },
+                    { QString::fromUtf8( Protocol::Key::McpTransferFunctionFilePath ), transfer.isEmpty() ? QVariant{} : QVariant( transfer ) }
+                };
+            }
             const auto uuids = m_pending_initialize.value( QString::fromUtf8( Protocol::Key::UUID ) ).toArray();
             pointObjectUuid = uuids.at( 0 ).toString();
             if ( m_netcdf_auxiliary_dialog ) m_netcdf_auxiliary_dialog->close();
@@ -1489,11 +1535,8 @@ void Communication::onTextWebSocketMessageReceived( const QString& receivedMessa
             const QJsonObject glyphParameter = obj.value( kGlyphParameter ).toObject();
             emit receiveGlyphParameter( glyphParameter );
         }
-        if( obj.contains( kPlotOverLineParameter )     && obj.value( kPlotOverLineParameter ).isObject() )
-        {
-            const QJsonObject plotOverLineParameter = obj.value( kPlotOverLineParameter ).toObject();
-            emit receivePlotOverLineParameter( plotOverLineParameter );
-        }
+        // 初期設定が欠けている場合も、前回の確定状態を引き継がないように通知する。
+        emit receivePlotOverLineParameter( obj.value( kPlotOverLineParameter ).toObject(), true );
         if( obj.contains( kPlotOverTimeParameter )     && obj.value( kPlotOverTimeParameter ).isObject() )
         {
             const QJsonObject plotOverTimeParameter = obj.value( kPlotOverTimeParameter ).toObject();
@@ -1521,7 +1564,7 @@ void Communication::onTextWebSocketMessageReceived( const QString& receivedMessa
         if( obj.contains( kPlotOverLineParameter ) && obj.value( kPlotOverLineParameter ).isObject() )
         {
             const QJsonObject plotOverLineParameter = obj.value( kPlotOverLineParameter ).toObject();
-            emit receivePlotOverLineParameter( plotOverLineParameter );
+            emit receivePlotOverLineParameter( plotOverLineParameter, false );
         }
         if( obj.contains( kPlotOverTimeParameter ) && obj.value( kPlotOverTimeParameter ).isObject() )
         {
@@ -1542,7 +1585,7 @@ void Communication::onTextWebSocketMessageReceived( const QString& receivedMessa
     else if( event == QString::fromUtf8( Protocol::Events::TimeStepControlParameter ) )  emit receiveTimeStepControlParameter( obj );
     else if( event == QString::fromUtf8( Protocol::Events::GlyphParameter ) )            emit receiveGlyphParameter( obj );
     else if( event == QString::fromUtf8( Protocol::Events::ObjectInfoParameter ) )       emit receiveObjectInfoParameter( obj );
-    else if( event == QString::fromUtf8( Protocol::Events::PlotOverLineParameter ) )     emit receivePlotOverLineParameter( obj );
+    else if( event == QString::fromUtf8( Protocol::Events::PlotOverLineParameter ) )     emit receivePlotOverLineParameter( obj, false );
     else if( event == QString::fromUtf8( Protocol::Events::PlotOverTimeParameter ) )     emit receivePlotOverTimeParameter( obj );
     else if( event == QString::fromUtf8( Protocol::Events::TransferFunctionParameter ) ) emit receiveTransferFunctionParameter( obj );
     else if( event == QString::fromUtf8( Protocol::Events::EnsembleStatisticsParameter ) ) emit receiveEnsembleStatisticsParameter( obj );

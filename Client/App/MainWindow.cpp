@@ -339,6 +339,10 @@ void MainWindow::initializeMCP()
              &MCPWorker::complete, Qt::QueuedConnection );
     connect( m_mcp_worker, &MCPWorker::commandRequested, this,
              &MainWindow::handleMCPCommand, Qt::QueuedConnection );
+    connect( m_plot_over_line_editor, &PlotOverLineEditor::mcpApplyFinished, this,
+             [this]( const QString& requestId, const QVariantMap& result, const QString& code, const QString& message ) {
+                 emit mcpCommandCompleted( requestId, result, code, message, {} );
+             } );
     connect( m_plot_over_time_editor, &PlotOverTimeEditor::mcpApplyFinished, this,
              [this]( const QString& requestId, const QVariantMap& result, const QString& code, const QString& message ) {
                  emit mcpCommandCompleted( requestId, result, code, message, {} );
@@ -404,6 +408,8 @@ const QHash<QString, MainWindow::MCPCommandHandler>& MainWindow::mcpCommandHandl
 {
     static const QHash<QString, MCPCommandHandler> handlers{
         { QString::fromUtf8( Protocol::Events::McpGetState ), &MainWindow::handleMCPGetState },
+        { QString::fromUtf8( Protocol::Events::McpGetPlotOverLineResult ), &MainWindow::handleMCPGetPlotOverLineResult },
+        { QString::fromUtf8( Protocol::Events::McpSetPlotOverLinePoints ), &MainWindow::handleMCPSetPlotOverLinePoints },
         { QString::fromUtf8( Protocol::Events::McpGetPlotOverTimeResult ), &MainWindow::handleMCPGetPlotOverTimeResult },
         { QString::fromUtf8( Protocol::Events::McpSetPlotOverTimePoint ), &MainWindow::handleMCPSetPlotOverTimePoint },
         { QString::fromUtf8( Protocol::Events::McpGetScreenshot ), &MainWindow::handleMCPGetScreenshot },
@@ -583,6 +589,17 @@ MainWindow::MCPCommandResult MainWindow::handleMCPGetState( const QString&, cons
                                      m_object_editor, m_time_step_control_tool_bar,
                                      m_total_particles_tool_bar->totalParticles() );
     result.insert( m_communication->userState() );
+    result.insert( QString::fromUtf8( Protocol::Key::McpConnection ), m_communication->connectionState() );
+    auto plotOverLine = m_plot_over_line_editor->settings();
+    plotOverLine.insert( QString::fromUtf8( Protocol::Key::McpPlotHasUnappliedChanges ), m_plot_over_line_editor->hasUnappliedChanges() );
+    result.insert( QString::fromUtf8( Protocol::Key::McpPlotOverLine ), plotOverLine );
+    result.insert( QString::fromUtf8( Protocol::Key::McpPlayBackControl ), QVariantMap{
+        { QString::fromUtf8( Protocol::Key::McpPlay ), m_play_back_control_tool_bar->buttonForControl( QStringLiteral( "play" ) )->isChecked() },
+        { QString::fromUtf8( Protocol::Key::McpReverse ), m_play_back_control_tool_bar->buttonForControl( QStringLiteral( "reverse" ) )->isChecked() },
+        { QString::fromUtf8( Protocol::Key::McpKeepLast ), m_play_back_control_tool_bar->buttonForControl( QStringLiteral( "keepLast" ) )->isChecked() },
+        { QString::fromUtf8( Protocol::Key::McpLoop ), m_play_back_control_tool_bar->buttonForControl( QStringLiteral( "loop" ) )->isChecked() },
+        { QString::fromUtf8( Protocol::Key::McpDataRequestPending ), m_time_step_control_tool_bar->isDataRequestPending() }
+    } );
     result.insert( QString::fromUtf8( Protocol::Key::McpPlotOverTime ), m_plot_over_time_editor->appliedSettings() );
     result.insert( QString::fromUtf8( Protocol::Key::McpShading ), shadingResult( m_shading_control->settings() ) );
     result.insert( QString::fromUtf8( Protocol::Key::McpAnimationControl ), QVariantMap{
@@ -603,6 +620,40 @@ MainWindow::MCPCommandResult MainWindow::handleMCPGetState( const QString&, cons
     result.insert( QString::fromUtf8( Protocol::Key::McpLabelsState ), labelResult( *m_fps_label, *m_time_step_label ) );
     result.insert( QString::fromUtf8( Protocol::Key::McpFontColorState ), rgbResult( m_color_map_bar->font().color() ) );
     return { result, {}, {} };
+}
+
+// グラフの描画元から表示中の一系列を返す。
+MainWindow::MCPCommandResult MainWindow::handleMCPGetPlotOverLineResult( const QString&, const QJsonObject& arguments )
+{
+    if ( !arguments.isEmpty() ) return { {}, "invalid_arguments", "GetPlotOverLineResult takes no arguments." };
+    return { m_plot_over_line_editor->plotResult( m_time_step_control_tool_bar->appliedTimeStep() ), {}, {} };
+}
+
+// 始点・終点と分割数を検証し、対応する Apply 応答まで要求を保留する。
+MainWindow::MCPCommandResult MainWindow::handleMCPSetPlotOverLinePoints( const QString& requestId, const QJsonObject& arguments )
+{
+    const auto enabled = arguments.value( QString::fromUtf8( Protocol::Key::Enable ) );
+    const auto resolution = arguments.value( QString::fromUtf8( Protocol::Key::Resolution ) );
+    const auto start = arguments.value( QString::fromUtf8( Protocol::Key::StartCoords ) );
+    const auto end = arguments.value( QString::fromUtf8( Protocol::Key::EndCoords ) );
+    if ( !enabled.isBool() || arguments.size() != 1 + !resolution.isUndefined() + !start.isUndefined() + !end.isUndefined() )
+        return { {}, "invalid_arguments", "Specify boolean Enable and only Resolution, StartCoords and EndCoords." };
+    if ( ( enabled.toBool() || !resolution.isUndefined() ) &&
+         ( !resolution.isDouble() || resolution.toDouble() != resolution.toInt() ) )
+        return { {}, "invalid_arguments", "Specify an integer Resolution." };
+    for ( const auto& point : { start, end } )
+    {
+        if ( !enabled.toBool() && point.isUndefined() ) continue;
+        if ( point.toArray().size() != 3 )
+            return { {}, "invalid_arguments", "Specify three coordinates per point (X, Y, Z)." };
+        for ( const auto& coord : point.toArray() )
+            if ( !coord.isDouble() || !std::isfinite( coord.toDouble() ) )
+                return { {}, "invalid_arguments", "Coordinates must be finite numbers." };
+    }
+
+    const auto error = m_plot_over_line_editor->applyPoints( requestId, arguments );
+    if ( !error.isEmpty() ) return { {}, "plot_over_line_apply_failed", error };
+    return { {}, {}, {}, {}, true };
 }
 
 // 要求件数を検証し、グラフに蓄積済みの結果を即時に返す。

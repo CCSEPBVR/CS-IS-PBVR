@@ -4,8 +4,17 @@ Codex、ChatGPT Work（デスクトップアプリ内）、Claude Desktopのい�
 `structured.log` → Python → 接続元アプリの構成です。PythonはPBVRを起動しません。
 PBVRは利用者が手動起動します。通信フォルダーごとにPBVR・Python各1インスタンスを前提とします。
 
-`get_state` は適用済みの状態を取得します。`result.total_particles` は直近のデータ要求完了時に Total Particles ツールバーへ反映された粒子数です。集計対象がなければ `0` を返します。
+`get_state` は Client の現在の状態を取得します。`result.total_particles` は直近のデータ要求完了時に Total Particles ツールバーへ反映された粒子数です。集計対象がなければ `0` を返します。
 
+- `result.connection` の `connected`、`host`、`port` で接続先を、`initialized` で初期化の完了を確認できます。`initialization_pending` が `true` の間は、タイムアウト後も `initialize` を再実行しないでください。
+- `result.connection.initialization` は成功した初期化要求の `mode`、`sampling_type`、`volume_data_file_path`、`transfer_function_file_path`（指定なしは `null`）です。初期化前や要求を特定できない場合は `initialization` が `null` になります。初期化後の伝達関数の編集は反映されません。
+- `result.play_back_control` の `play`、`reverse`、`keep_last`、`loop` は各ボタンのチェック状態です。`operate_play_back_control_tool_bar` では目的の状態と異なるボタンだけを押します（`keep_last` の操作名は `keepLast`）。停止後も `data_request_pending` が `true` ならタイムステップのデータ要求が残っています。
+
+- `set_plot_over_line_points` は `enabled`、`resolution`、Coords の `start_point` と `end_point`（各 [x, y, z]）の変更分だけを Apply します。GUI に未適用の変更がある場合はエラーになります。OFF 時は省略した値を維持し、差分がなければ送信せずに適用済み設定を返します。CS では別操作でタイムステップを更新し、IS ではシミュレーションへの反映後のステップを表示してください。
+- `set_plot_over_line_points` は、後から接続したクライアントでも初期化時に全設定を受信するまで使用できません。Apply がタイムアウトした場合は、`disconnect` → `connect` → `initialize` の順に再接続・再初期化してください。
+  始点・終点の初期座標が GUI の入力範囲外の場合も設定変更はできません。Server 側の初期座標を範囲内に修正してから再接続・再初期化してください。
+- `get_plot_over_line_result` は表示中の1物理量の全点を返します。OFF 時や設定変更後も以前のグラフが残っていればその結果を返します。受信した JSON の `null` は 0 として扱い、マスク外の縦軸値と内部の非有限値は `null` で返します。未描画の場合は `has_result=false` です。
+- `get_state` の `result.plot_over_line` は Editor の ON/OFF、Resolution、選択中の物理量、始点・終点の Translation と Coords を未適用の編集も含めて返します。`has_unapplied_changes` は未適用の変更があれば `true`、なければ `false`、比較対象がなければ `null` です。Apply の応答と結果のステップ番号には更新後の PBVR Server が必要です。
 - `get_plot_over_time_result` は `time_step_count` に指定した件数まで、蓄積済みの最新ステップから取得します。実ステップ番号の昇順で全物理量を返します。蓄積が足りない場合はその時点で取得できる分を返します。
 - `set_plot_over_time_point` は `enabled` と Coords 座標系の `x`、`y`、`z` を Apply し、適用値を返します。CS では ON にしてから別操作でタイムステップを更新すると計算されます。IS ではシミュレーションが出力する結果が順次グラフに入ります。
 - `get_state` の `result.plot_over_time` に適用済みの ON/OFF、物理量、Translation、Coords が入ります。

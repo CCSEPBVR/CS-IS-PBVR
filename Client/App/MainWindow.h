@@ -172,6 +172,8 @@ private:
     static const QHash<QString, MCPCommandHandler>& mcpCommandHandlers();
     void handleMCPCommand( const QString& requestId, const QString& command, const QJsonObject& arguments );
     MCPCommandResult handleMCPGetState( const QString&, const QJsonObject& );
+    MCPCommandResult handleMCPGetPlotOverLineResult( const QString&, const QJsonObject& arguments );
+    MCPCommandResult handleMCPSetPlotOverLinePoints( const QString& requestId, const QJsonObject& arguments );
     MCPCommandResult handleMCPGetPlotOverTimeResult( const QString&, const QJsonObject& arguments );
     MCPCommandResult handleMCPSetPlotOverTimePoint( const QString& requestId, const QJsonObject& arguments );
     MCPCommandResult handleMCPTransferOperator( const QString& requestId, const QJsonObject& arguments );

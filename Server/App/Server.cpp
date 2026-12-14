@@ -1970,6 +1970,7 @@ void Server::requestDataAt(uWS::WebSocket<false, true, PerSocket>* ws, const nlo
                 }
 
                 nlohmann::json plotOverLineParameter;
+                plotOverLineParameter[Protocol::Key::TimeStep] = timeStep;
                 plotOverLineParameter[Protocol::Key::ValueOnLine] = valuesOnLine;
                 plotOverLineParameter[Protocol::Key::XAxis] = xAxis;
                 plotOverLineParameter[Protocol::Key::Mask] = maskU8;
@@ -2670,18 +2671,36 @@ void Server::receiveServerSideSameTimeStepReplace( uWS::WebSocket<false, true, P
 void Server::receivePlotOverLineParameter(uWS::WebSocket<false, true, PerSocket>* ws, const nlohmann::json& received)
 {
     // std::cout << "[Server] plot over line parameter" << std::endl;
+    const auto applyId = received.find(Protocol::Key::ApplyId);
+    const bool correlated = applyId != received.end();
+    if (correlated && (!applyId->is_string() || applyId->get_ref<const std::string&>().empty())) return;
+    // MCP の Apply 失敗は要求元だけに通知する。
+    const auto sendError = [&](const char* message)
+    {
+        const nlohmann::json response{
+            {Protocol::Key::Event, Protocol::Events::PlotOverLineParameter},
+            {Protocol::Key::ApplyId, *applyId},
+            {Protocol::Key::Status, false},
+            {Protocol::Key::Message, message}
+        };
+        ws->send(response.dump(), uWS::OpCode::TEXT);
+    };
+    if (correlated && !ws->getUserData()->state->isOperator)
+        return sendError("Plot Over Line controls are disabled for this client.");
+
+    auto settings = *m_pol_property;
     if (received.contains(Protocol::Key::Enable))
     {
-        m_pol_property->m_plot_flag = received.at(Protocol::Key::Enable).get<bool>();
+        settings.m_plot_flag = received.at(Protocol::Key::Enable).get<bool>();
     }
     if (received.contains(Protocol::Key::Resolution))
     {
-        m_pol_property->m_sampling_size = received.at(Protocol::Key::Resolution).get<int>();
+        settings.m_sampling_size = received.at(Protocol::Key::Resolution).get<int>();
     }
     if (received.contains(Protocol::Key::Target))
     {
         const int target = received.at(Protocol::Key::Target).get<int>();
-        m_pol_property->m_plot_variable = "q" + std::to_string(target + 1);
+        settings.m_plot_variable = "q" + std::to_string(target + 1);
     }
     if (received.contains(Protocol::Key::StartCoords))
     {
@@ -2695,9 +2714,9 @@ void Server::receivePlotOverLineParameter(uWS::WebSocket<false, true, PerSocket>
             std::cout << "StartCoords         : "
                 << x << ", " << y << ", " << z << std::endl;
 
-            m_pol_property->m_start_point[0] = x;
-            m_pol_property->m_start_point[1] = y;
-            m_pol_property->m_start_point[2] = z;
+            settings.m_start_point[0] = x;
+            settings.m_start_point[1] = y;
+            settings.m_start_point[2] = z;
         }
     }
     if (received.contains(Protocol::Key::EndCoords))
@@ -2712,9 +2731,9 @@ void Server::receivePlotOverLineParameter(uWS::WebSocket<false, true, PerSocket>
             std::cout << "EndCoords           : "
                 << x << ", " << y << ", " << z << std::endl;
 
-            m_pol_property->m_end_point[0] = x;
-            m_pol_property->m_end_point[1] = y;
-            m_pol_property->m_end_point[2] = z;
+            settings.m_end_point[0] = x;
+            settings.m_end_point[1] = y;
+            settings.m_end_point[2] = z;
         }
     }
 
@@ -2723,18 +2742,39 @@ void Server::receivePlotOverLineParameter(uWS::WebSocket<false, true, PerSocket>
         // WorkerにPOLパラメータを送信する
         if (m_mpi_size > 1)
         {
-            SendPlotOverLinePropertySignal(*m_pol_property);
+            SendPlotOverLinePropertySignal(settings);
         }
     }
     else // m_server_mode == ServerMode::IS
     {
         // パラメータファイルにPOLパラメータを書き込む
-        ParameterFileWriter ppw;
-        ppw.getPlotOverLineParameter(*m_pol_property);
-        ppw.writePlotOverLineParameterFile();
+        try
+        {
+            ParameterFileWriter ppw;
+            ppw.getPlotOverLineParameter(settings);
+            ppw.writePlotOverLineParameterFile();
+        }
+        catch (const std::exception&)
+        {
+            if (!correlated) throw;
+            return sendError("Failed to write the Plot Over Line parameter file.");
+        }
     }
 
-    ws->publish( k_text_topic, received.dump(), uWS::OpCode::TEXT );
+    *m_pol_property = settings;
+    if (!correlated)
+    {
+        ws->publish( k_text_topic, received.dump(), uWS::OpCode::TEXT );
+        return;
+    }
+
+    auto response = received;
+    if (received.contains(Protocol::Key::StartCoords)) response[Protocol::Key::StartCoords] = settings.m_start_point;
+    if (received.contains(Protocol::Key::EndCoords)) response[Protocol::Key::EndCoords] = settings.m_end_point;
+    response[Protocol::Key::Status] = true;
+    ws->send(response.dump(), uWS::OpCode::TEXT);
+    response.erase(std::string(Protocol::Key::ApplyId));
+    ws->publish(k_text_topic, response.dump(), uWS::OpCode::TEXT);
 }
 
 void Server::receivePlotOverTimeParameter(uWS::WebSocket<false, true, PerSocket>* ws, const nlohmann::json& received)

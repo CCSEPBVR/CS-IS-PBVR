@@ -54,6 +54,7 @@ public:
     bool sendChat( const QString& text, const QString& requestId = {} );
     void shareView( const QString& requestId = {} );
     ApplyShareViewResult applyShareView( int userID );
+    QVariantMap connectionState() const;
     QVariantMap userState() const;
     QStringList chatLog() const;
     QVariantList shareList() const;
@@ -77,7 +78,7 @@ signals:
     void receiveTimeStepControlParameter ( const QJsonObject& payload );
     void receiveGlyphParameter           ( const QJsonObject& payload );
     void receiveObjectInfoParameter      ( const QJsonObject& payload );
-    void receivePlotOverLineParameter    ( const QJsonObject& payload );
+    void receivePlotOverLineParameter    ( const QJsonObject& payload, bool isInitialization );
     void receivePlotOverTimeParameter    ( const QJsonObject& payload );
     void receiveTransferFunctionParameter( const QJsonObject& payload );
     void receiveEnsembleStatisticsParameter( const QJsonObject& payload );
@@ -134,6 +135,7 @@ private:
 
     QStandardItemModel* m_share_view_list_model = nullptr;
     QJsonObject m_pending_initialize;
+    QVariantMap m_initialization_settings;
     QString m_mcp_initialize_request_id;
     QTimer m_mcp_initialization_timer;
     QString m_mcp_communication_request_id;

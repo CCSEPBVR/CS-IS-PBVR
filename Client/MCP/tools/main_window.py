@@ -15,9 +15,22 @@ def register_tools(mcp: FastMCP, transport: FileTransport) -> None:
         """
         処理内容：クライアントのすべてのパラメータの取得を目指す。現時点では、取得に対応している項目をまとめて返す。
         LLM向け説明：現在の取得対象はカメラ、ビューポートの寸法、リピートレベル、適用済みタイムステップ、Total Particles、登録済みオブジェクトの情報など。
+        result.current_time_step は適用済みのステップ。初回表示前は null で、オブジェクトの座標範囲も
+        null の場合がある。CS で座標範囲が必要なら operate_play_back_control_tool_bar の jump で初回表示後に再取得する。
+        result.plot_over_line は GUI の現在の入力値（ON/OFF、Resolution、選択中の物理量、始点・終点）を返す。
+        未適用の編集値も含むため、Server の適用済み設定や表示中のグラフを生成した設定と一致するとは限らない。
+        result.plot_over_line.has_unapplied_changes は GUI の未適用変更の有無。比較対象がなければ null。
+        各点の coords はデータ座標、translation は表示上の移動量。set_plot_over_line_points には coords を使う。
         result.total_particles は Total Particles に反映済みの粒子数。集計対象がなければ 0 を返す。
         result.user_id は自分の User ID、result.logged_in_user_ids はログイン中の User ID 一覧、result.operator_id は現在の操作権限者の User ID。
         User ID は整数。未接続時は ID に null、一覧に空配列が入り、操作権限者がいないときは operator_id に null が入る。
+        result.connection の connected は両 WebSocket の接続状態、host と port は接続先、initialized は Client の初期化完了状態。
+        initialization_pending が true の間は initialize を再実行しない。初期化前は接続済みでも visualization_mode が local の場合がある。
+        result.connection.initialization は成功した要求の mode、sampling_type、volume_data_file_path、
+        transfer_function_file_path（未指定時は null）を返す。要求情報が不明なら initialization は null。初期化後の編集は反映しない。
+        オブジェクトの登録状況は result.objects で確認する。
+        result.play_back_control の play、reverse、keep_last、loop はボタンのチェック状態。切り替え前に確認する。
+        data_request_pending はタイムステップのデータ要求中を示す。停止後も要求済みのデータが適用される場合がある。
         result.shading には現在の方式 (shading_type) と ambient、diffuse、specular、shininess が入る。
         result.color_map_selector には ColorMapSelectorToolBar の現在の表示名 (selected_label) と
         0 始まりの選択インデックス (selected_index) が入る。未選択の場合は両方とも null を返す。
@@ -30,15 +43,17 @@ def register_tools(mcp: FastMCP, transport: FileTransport) -> None:
         R/W(副作用)：R
         """
 
-        # NOTE: 今後の取得候補はカラーマップ、不透明度マップ、
-        # ボリュームデータのパス、伝達関数ファイルのパス。
+        # NOTE: 今後の取得候補はカラーマップ、不透明度マップ。
         return await transport.request("GetState")
 
     @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True), structured_output=False)
     async def get_screenshot() -> ImageContent:
         """
         処理内容：クライアントの可視化領域を撮影し画像を返す。
-        LLM向け説明：現在の描画結果を目視で確認するときに使う。画像は応答サイズに応じて縮小される場合がある。
+        LLM向け説明：可視化スクリーン上のオブジェクト、マーカー、ライン、カラーマップバー、座標軸などを確認する。
+        Qt の Editor、ダイアログ、ツールバー、入力欄、Plot Over Line / Plot Over Time のグラフは写らない。
+        マーカーなどが見えない場合は、他のオブジェクトに隠れている可能性がある。get_state で表示状態を確認し、
+        必要に応じて set_display や set_volume_transform で見え方を調整する。画像は応答サイズに応じて縮小される場合がある。
         完了条件(同期)：要求に対応する成功応答を受け取り、画像データを確認してMCPクライアントに返す。
         R/W(副作用)：R
         """
