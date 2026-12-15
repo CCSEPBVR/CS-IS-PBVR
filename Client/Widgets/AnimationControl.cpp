@@ -3,19 +3,46 @@
 
 #include <QFileDialog>
 #include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QSaveFile>
 #include <QDataStream>
 #include <QDebug>
 #include <QCoreApplication>
+
+namespace
+{
+// 補間区間の端点を共有し、キーフレームが 2 件以上のときの総フレーム数を返す。
+qint64 CalcTotalAnimationFramesInclusiveEnds( qsizetype keyframes, int interp )
+{
+    if ( keyframes < 2 ) return 0;
+    if ( interp <= 0 ) return 0;
+
+    return 1 + qint64( keyframes - 1 ) * interp;
+}
+
+// 画像ファイルのベース名にパスの区切りや改行などが含まれていないことを確認する。
+bool IsCaptureBaseName( const QString& name )
+{
+    return !name.contains( '/' ) && !name.contains( '\\' ) && !name.contains( ':' )
+        && !name.contains( QChar::Null ) && !name.contains( '\r' ) && !name.contains( '\n' );
+}
+
+// ビューにキーフレームの平行移動・拡大縮小・回転を適用する。
+void ApplyXform( kvs::qt::jaea::Screen* screen, const kvs::Xform& xf )
+{
+    screen->scene()->reset();
+    screen->scene()->objectManager()->translate( xf.translation() );
+    screen->scene()->objectManager()->scale( xf.scaling() );
+    screen->scene()->objectManager()->rotate( xf.rotation() );
+}
+}
 
 AnimationControl::AnimationControl( kvs::qt::jaea::Screen* screen, QWidget *parent )
     : QDockWidget( parent )
     , ui( new Ui::AnimationControl )
     , m_screen( screen )
     , m_animation_timer( new QTimer( this ) )
-    , m_animation_paused( false )
-    , m_xforms()
-    , m_xform_index( 0 )
-    , m_interpolation_counter( 0 )
 {
     ui->setupUi( this );
 
@@ -23,7 +50,9 @@ AnimationControl::AnimationControl( kvs::qt::jaea::Screen* screen, QWidget *pare
     ui->captureComboBox->addItem( "Off", QVariant( false ) );
     ui->captureComboBox->setCurrentIndex( 1 );
 
-    connect( ui->interpolationSpinBox, &QSpinBox::valueChanged, this, &AnimationControl::onInterpolationValueChanged );
+    connect( ui->interpolationSpinBox, &QSpinBox::valueChanged, this, &AnimationControl::updateFrameCounts );
+    m_animation_timer->setInterval( 33 );
+    connect( m_animation_timer, &QTimer::timeout, this, &AnimationControl::advancePlayback );
 }
 
 AnimationControl::~AnimationControl()
@@ -31,24 +60,60 @@ AnimationControl::~AnimationControl()
     delete ui;
 }
 
-static inline int CalcTotalAnimationFramesInclusiveEnds( int keyframes, int interp )
+// Image Capture の現在の ON/OFF を返す。
+bool AnimationControl::imageCaptureEnabled() const
 {
-    if ( keyframes < 2 ) return 0;
-    if ( interp <= 0 ) return 0;
+    return ui->captureComboBox->currentData().toBool();
+}
 
-    return 1 + ( keyframes - 1 ) * interp;
+// Image Capture に表示されているファイルのベース名を返す。
+QString AnimationControl::imageFileName() const
+{
+    return ui->imageFileLineEdit->text();
+}
+
+// ベース名を検証し、Image Capture の ON/OFF とファイル名を設定する。
+bool AnimationControl::setImageCapture( bool enabled, const QString& fileName )
+{
+    if( !IsCaptureBaseName( fileName ) || fileName.size() > ui->imageFileLineEdit->maxLength() ) return false;
+
+    ui->captureComboBox->setCurrentIndex( ui->captureComboBox->findData( enabled ) );
+    ui->imageFileLineEdit->setText( fileName );
+    return true;
+}
+
+// Interpolation の現在値を返す。
+int AnimationControl::interpolation() const
+{
+    return ui->interpolationSpinBox->value();
+}
+
+// UI の許容範囲に入る Interpolation を適用する。
+bool AnimationControl::setInterpolation( int value )
+{
+    if( value < ui->interpolationSpinBox->minimum() || value > ui->interpolationSpinBox->maximum() ) return false;
+
+    ui->interpolationSpinBox->setValue( value );
+    return true;
+}
+
+// メモリ上のキーフレームの件数を返す。
+qsizetype AnimationControl::totalKeyFrames() const
+{
+    return m_xforms.size();
+}
+
+// 現在のキーフレーム一覧と Interpolation に基づく総フレーム数を返す。
+qint64 AnimationControl::totalAnimationFrames() const
+{
+    return CalcTotalAnimationFramesInclusiveEnds( totalKeyFrames(), interpolation() );
 }
 
 void AnimationControl::onAddKeyFrameAdd( kvs::Xform xform )
 {
     m_xforms.push_back( xform );
 
-    ui->totalKeyFramesDisplayLabel->setText( QString::number( m_xforms.size() ) );
-
-    const int interp = ui->interpolationSpinBox->value();
-    ui->totalAnimationFramesDisplayLabel->setText(
-        QString::number( CalcTotalAnimationFramesInclusiveEnds( static_cast<int>( m_xforms.size() ), interp ) )
-        );
+    updateFrameCounts();
 }
 
 void AnimationControl::onRemoveLastKeyFrame()
@@ -58,115 +123,110 @@ void AnimationControl::onRemoveLastKeyFrame()
         m_xforms.pop_back();
     }
 
-    ui->totalKeyFramesDisplayLabel->setText( QString::number( m_xforms.size() ) );
-
-    const int interp = ui->interpolationSpinBox->value();
-    ui->totalAnimationFramesDisplayLabel->setText(
-        QString::number( CalcTotalAnimationFramesInclusiveEnds( static_cast<int>( m_xforms.size() ), interp ) )
-        );
+    updateFrameCounts();
 }
 
 void AnimationControl::onClearKeyFrame()
 {
     m_xforms.clear();
-    ui->totalKeyFramesDisplayLabel->setText( QString::number( m_xforms.size() ) );
-    ui->totalAnimationFramesDisplayLabel->setText( "0" );
+    updateFrameCounts();
 }
 
-static inline void ApplyXform( kvs::qt::jaea::Screen* screen, const kvs::Xform& xf )
+// アニメーションが再生中かどうかを返す。
+bool AnimationControl::isPlaying() const
 {
-    screen->scene()->reset();
-    screen->scene()->objectManager()->translate( xf.translation() );
-    screen->scene()->objectManager()->scale( xf.scaling() );
-    screen->scene()->objectManager()->rotate( xf.rotation() );
-    screen->update();
+    return m_animation_timer->isActive();
 }
 
 void AnimationControl::onPlayKeyFrame()
 {
-    const int num_frames = static_cast<int>( m_xforms.size() );
+    const QString error = togglePlayback();
+    if( !error.isEmpty() ) qWarning().noquote() << error;
+}
 
-    const int interp = ui->interpolationSpinBox->value();
-
-    if( num_frames < 2 )
+// 再生中なら停止し、停止中なら現在のキーフレームと設定で再生を開始する。失敗時はエラーを返す。
+QString AnimationControl::togglePlayback()
+{
+    if( isPlaying() )
     {
-        qWarning() << "Insufficient keyframes for animation.";
-        return;
+        stopPlayback();
+        return {};
     }
 
-    if( interp <= 0 )
+    const qint64 frameCount = totalAnimationFrames();
+    if( frameCount == 0 ) return QStringLiteral( "Insufficient keyframes for animation." );
+
+    if( imageCaptureEnabled() )
     {
-        qWarning() << "Interpolation must be > 0.";
-        return;
+        const QString baseName = imageFileName();
+        if( !IsCaptureBaseName( baseName ) )
+            return QStringLiteral( "Image File Name must be a base name without a path." );
+        m_capture_path_prefix = QDir( QCoreApplication::applicationDirPath() ).filePath( baseName + '_' );
     }
 
-    if( m_animation_timer->isActive() )
+    m_playback_xforms = m_xforms;
+    m_playback_interpolation = interpolation();
+    m_playback_frame = 0;
+    m_playback_frame_count = frameCount;
+    m_animation_timer->start();
+    return {};
+}
+
+// 先頭または補間済みの変換を適用し、このフレームを描画して必要なら連番画像を保存する。
+void AnimationControl::advancePlayback()
+{
+    if( m_playback_frame == 0 )
     {
-        m_animation_paused = !m_animation_paused;
-        if( m_animation_paused )
-        {
-            m_animation_timer->stop();
-            return;
-        }
+        ApplyXform( m_screen, m_playback_xforms.front() );
+    }
+    else
+    {
+        const qint64 previousFrame = m_playback_frame - 1;
+        const qsizetype segment = previousFrame / m_playback_interpolation;
+        const int step = previousFrame % m_playback_interpolation + 1;
+        ApplyXform( m_screen, InterpolateXform( step, m_playback_interpolation,
+                                               m_playback_xforms[segment], m_playback_xforms[segment + 1] ) );
     }
 
-    m_animation_paused = false;
-
-    int loop_counter = 0;
-    const bool capture = ui->captureComboBox->currentData().toBool();
-
+    // 描画を後続のイベントに委ねず、現在のフレームを反映してから画像を取得する。
+    m_screen->repaint();
+    if( !m_capture_path_prefix.isEmpty() )
     {
-        const kvs::Xform& first = m_xforms.front();
-        ApplyXform( m_screen, first );
-
-        if( capture ) { onScreenShot( loop_counter ); }
-        ++loop_counter;
-
-        QCoreApplication::processEvents();
-        m_animation_timer->start( 1000 );
-
-        if( m_animation_paused ) { return; }
+        const QString frameNumber = QString::number( m_playback_frame + 1 ).rightJustified( 6, '0' );
+        const QString filePath = m_capture_path_prefix + frameNumber + ".bmp";
+        if( !m_screen->grabFramebuffer().save( filePath ) )
+            qWarning() << "Could not save animation frame:" << filePath;
     }
 
-    for( int i = 0; i < num_frames - 1; ++i )
-    {
-        const kvs::Xform& start = m_xforms[i];
-        const kvs::Xform& end   = m_xforms[i + 1];
+    if( ++m_playback_frame == m_playback_frame_count ) stopPlayback();
+}
 
-        for( int step = 1; step <= interp; ++step )
-        {
-            kvs::Xform xform_new = InterpolateXform( step, interp, start, end );
-
-            ApplyXform( m_screen, xform_new );
-
-            if( capture ) { onScreenShot( loop_counter ); }
-            ++loop_counter;
-
-            QCoreApplication::processEvents();
-            m_animation_timer->start( 1000 );
-
-            if( m_animation_paused ) { return; }
-        }
-    }
-
+// 現在の再生を終了し、再生開始時に保持したキーフレームと画像出力先を解放する。
+void AnimationControl::stopPlayback()
+{
     m_animation_timer->stop();
+    m_playback_xforms.clear();
+    m_capture_path_prefix.clear();
 }
 
 void AnimationControl::onLoadKeyFrameFile()
 {
-    onClearKeyFrame();
-
-    QString file_name = QFileDialog::getOpenFileName( this, "Load Keyframes", QDir::currentPath(), "Binary Files (*.anim)" );
+    const QString file_name = QFileDialog::getOpenFileName( this, "Load Keyframes", QDir::currentPath(), "Binary Files (*.anim)" );
     if( file_name.isEmpty() )
         return;
 
-    QFile file( file_name );
-    if( !file.open( QIODevice::ReadOnly ) )
-    {
-        qWarning() << "Could not open file for reading.";
-        return;
-    }
+    const QString error = loadKeyFrames( file_name );
+    if( !error.isEmpty() ) qWarning().noquote() << error;
+}
 
+// .anim ファイルを一時領域に読み取り、全件成功後に一覧と件数表示を更新する。失敗時はエラーを返す。
+QString AnimationControl::loadKeyFrames( const QString& filePath )
+{
+    QFile file( filePath );
+    if( !QFileInfo( file ).isFile() || !file.open( QIODevice::ReadOnly ) )
+        return QStringLiteral( "Could not open animation file for reading: %1" ).arg( filePath );
+
+    QVector<kvs::Xform> xforms;
     QDataStream in( &file );
     while( !in.atEnd() )
     {
@@ -182,6 +242,9 @@ void AnimationControl::onLoadKeyFrameFile()
             >> rotation_3 >> rotation_4 >> rotation_5
             >> rotation_6 >> rotation_7 >> rotation_8;
 
+        if( in.status() != QDataStream::Ok )
+            return QStringLiteral( "Could not read a complete keyframe from animation file: %1" ).arg( filePath );
+
         kvs::Xform xform(
             kvs::Vec3( translation_x, translation_y, translation_z ),
             kvs::Vec3( scaling_x, scaling_y, scaling_z ),
@@ -190,30 +253,37 @@ void AnimationControl::onLoadKeyFrameFile()
                 rotation_3, rotation_4, rotation_5,
                 rotation_6, rotation_7, rotation_8 ) );
 
-        onAddKeyFrameAdd( xform );
+        xforms.push_back( xform );
     }
 
-    file.close();
+    if( file.error() != QFileDevice::NoError )
+        return QStringLiteral( "Could not finish reading animation file: %1" ).arg( filePath );
+
+    m_xforms.swap( xforms );
+    updateFrameCounts();
+    return {};
 }
 
 void AnimationControl::onSaveKeyFrameFile()
 {
-    QString file_name = QFileDialog::getSaveFileName( this, "Save Keyframes", QDir::currentPath(), "Binary Files (*.anim)" );
-
-    if( !file_name.endsWith( ".anim", Qt::CaseInsensitive ) )
-    {
-        file_name += ".anim";
-    }
-
+    const QString file_name = QFileDialog::getSaveFileName( this, "Save Keyframes", QDir::currentPath(), "Binary Files (*.anim)" );
     if( file_name.isEmpty() )
         return;
 
-    QFile file(file_name);
+    QString savedPath;
+    const QString error = saveKeyFrames( file_name, savedPath );
+    if( !error.isEmpty() ) qWarning().noquote() << error;
+}
+
+// 既存の .anim 形式で全件を書き込み、確定した絶対パスを savedPath に返す。失敗時はエラーを返す。
+QString AnimationControl::saveKeyFrames( const QString& filePath, QString& savedPath ) const
+{
+    QString path = QFileInfo( filePath ).absoluteFilePath();
+    if( !path.endsWith( ".anim", Qt::CaseInsensitive ) ) path += ".anim";
+
+    QSaveFile file( path );
     if( !file.open( QIODevice::WriteOnly ) )
-    {
-        qWarning() << "Could not open file for writing.";
-        return;
-    }
+        return QStringLiteral( "Could not open animation file for writing: %1" ).arg( path );
 
     QDataStream out( &file );
     for( const kvs::Xform& xform : m_xforms )
@@ -234,18 +304,15 @@ void AnimationControl::onSaveKeyFrameFile()
             << xform.rotation()[2].y()
             << xform.rotation()[2].z();
     }
-    file.close();
-}
+    if( out.status() != QDataStream::Ok )
+        return QStringLiteral( "Could not write animation file: %1" ).arg( path );
+    if( !file.commit() )
+        return QStringLiteral( "Could not commit animation file: %1" ).arg( path );
+    if( !QFileInfo( path ).isFile() )
+        return QStringLiteral( "Could not verify the saved animation file: %1" ).arg( path );
 
-void AnimationControl::onScreenShot(int loopCounter)
-{
-    QString frame_number = QString::asprintf( "%06d", loopCounter + 1 );
-    QString file_name = ui->imageFileLineEdit->text();
-
-    QImage image = m_screen->grabFramebuffer();
-
-    QString full_file_name = file_name + "_" + frame_number + ".bmp";
-    image.save( full_file_name );
+    savedPath = path;
+    return {};
 }
 
 void AnimationControl::onLoadParameter( const QString& filePath )
@@ -360,10 +427,9 @@ float AnimationControl::Norm( const float a, const float b, const float c, const
     return sqrt( a * a + b * b + c * c + d * d );
 }
 
-void AnimationControl::onInterpolationValueChanged()
+// キーフレーム数と総フレーム数を画面に反映する。
+void AnimationControl::updateFrameCounts()
 {
-    const int interp = ui->interpolationSpinBox->value();
-    ui->totalAnimationFramesDisplayLabel->setText(
-        QString::number( CalcTotalAnimationFramesInclusiveEnds( static_cast<int>( m_xforms.size() ), interp ) )
-        );
+    ui->totalKeyFramesDisplayLabel->setText( QString::number( totalKeyFrames() ) );
+    ui->totalAnimationFramesDisplayLabel->setText( QString::number( totalAnimationFrames() ) );
 }

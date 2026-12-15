@@ -1,4 +1,5 @@
 #include "MCPState.h"
+#include "../../Shared/JsonKeys.h"
 #include "ObjectEditor.h"
 #include "TimeStepControlToolBar.h"
 #include <kvs/StochasticRenderingCompositor>
@@ -60,11 +61,12 @@ QVariantMap MCPState::collect( kvs::qt::jaea::Screen* screen,
         { "bottom", Number( camera->bottom() ) }, { "top", Number( camera->top() ) },
         { "projection_matrix", matrix( camera->projectionMatrix() ) }
     };
+    const QSize viewportSize = screen->size();
     return {
         { "captured_at", QDateTime::currentDateTimeUtc().toString( Qt::ISODateWithMs ) },
         { "visualization_mode", modeName.isEmpty() ? QVariant() : QVariant( modeName ) },
-        { "viewport", QVariantMap{ { "width", int( screen->width() ) },
-                                   { "height", int( screen->height() ) },
+        { "viewport", QVariantMap{ { QString::fromUtf8( Protocol::Key::McpViewportWidth ), viewportSize.width() },
+                                   { QString::fromUtf8( Protocol::Key::McpViewportHeight ), viewportSize.height() },
                                    { "device_pixel_ratio", screen->devicePixelRatioF() } } },
         { "camera", cameraState },
         { "object_manager_xform", matrix( screen->scene()->objectManager()->xform().toMatrix() ) },

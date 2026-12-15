@@ -45,6 +45,10 @@ public:
     explicit ObjectEditor( kvs::qt::jaea::Screen* screen, WebSocketPair* websockets, Viz::Mode* vizMode, QWidget *parent = nullptr );
     ~ObjectEditor();
     void reset();
+    // 破棄済みデータを含め、応答を消化するまで新しい要求を待たせる。
+    bool hasInFlightDataRequest() const { return m_pending_request_time_step >= 0; }
+    bool requestGlyphSameTimeStepReplace();
+    void cancelGlyphRefresh( const QString& requestId );
     void setEnsembleTransferFunctionEditor( EnsembleTransferFunctionEditor* editor );
     // Value-only snapshot of registered dataset metadata and live scene objects.
     // Must be called on the GUI thread; never imports data or changes state.
@@ -93,6 +97,7 @@ signals:
     void updateTranslation();
     void shading( kvs::RendererBase* );
     void dataRequestCompleted( const int requestTimeStep );
+    void glyphRefreshFinished( const QString& requestId, int timeStep, const QString& code, const QString& message );
     void allDataRemoved();
     void dataRequestDiscarded(); // Finished without applying a current dataset.
     void mcpObjectLoadFinished( const QString& requestId, const QString& code, const QString& message );
@@ -107,6 +112,8 @@ public slots:
 
     // NOTE:バイナリソケット用
     void onUnpack( const QByteArray& binary );
+    void onGlyphRefreshData( const QString& requestId, const QByteArray& body );
+    void onGlyphRefreshFailed( const QString& requestId, const QString& message );
 
     // NOTE:テキストソケット用
     void onReceiveObjectInfoParameter( const QJsonObject& payload );
@@ -120,6 +127,7 @@ public slots:
     void onTransferFunctionUpdate();
 
     void onRequestDataAt( int requestTimeStep );
+    void onRequestDataAtWithId( int requestTimeStep, const QString& requestId );
 
     void onLoadParameter( const QString& filePath ); // KPI
     void onSaveParameter( const QString& filePath ); // KPI
@@ -147,6 +155,7 @@ private:
     kvs::Vec3 m_result_min_object_coords;
     kvs::Vec3 m_result_max_object_coords;
 
+    QString m_glyph_refresh_request_id;
     int m_pending_request_time_step = -1;
     int m_scene_time_step = -1;
     quint64 m_data_generation = 0;    // GUI-only; invalidated on full removal/reset.
@@ -219,7 +228,7 @@ private:
     void refreshLoadedObjectVisibility( const ObjectInfoExtractor::ObjectInfo& info );
     void calculateTotalMinMaxTimeStep();
 
-    void sendNeedSameTimeStepReplacePatches( const std::function<bool( ObjectInfoExtractor::Format )>& isTargetFormat );
+    bool sendNeedSameTimeStepReplacePatches( const std::function<bool( ObjectInfoExtractor::Format )>& isTargetFormat );
 
     void updateVisibility( const int requestTimeStep );
     void registerObject( ObjectInfoExtractor::ObjectInfo& info );
@@ -227,6 +236,8 @@ private:
     void replacePolygonRenderer( int rendererId );
     bool applyObjectExport( const QModelIndex& index, const QString& outputDirectory );
     void exportPointObject( const ObjectInfoExtractor::ObjectInfo& info, int requestTimeStep );
+    void unpackServerData( const QByteArray& binary );
+    void failGlyphRefresh( const QString& requestId, const QString& code, const QString& message );
     void requestServerDataAt( const int requestTimeStep );
     void beginHybridDataRequest( const int requestTimeStep );
     void completeLocalDataRequest( const int requestTimeStep );

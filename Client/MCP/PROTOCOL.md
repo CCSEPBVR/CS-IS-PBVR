@@ -31,8 +31,8 @@ UTF-8（BOMなし）JSON Linesで、LFまでが1レコードです。CRLFもJSON
 |---|---|
 | version | 数値1（Pythonは整数1を送信、PBVRは数値として1との一致を確認） |
 | request_id | 空でない文字列。PythonはUUID v4。照合にはこのIDだけを使う |
-| Command | 文字列。`GetState`、`GetScreenshot`、`ListColorMapPresets`、`SetColorMapSelectorToolBar`、`SetColorMapPreset`、`SetOpacityMapExpression`、`SetOpacityMapControlPoints`、`SetTransferFunctionRange`、`SetTransferFunctionVariable`、`SetRepetitionLevel`、`SetPointSize`、`SetShading`、`SetVolumeTransform`、`OperatePlayBackControlToolBar`、`OperateTimeStepControlToolBar`、`LoadObject`、`DeleteObject`、`SetDisplay`、`SetKeepInitial`、`SetKeepFinal`、`SetFocus`、`SetObjectColor`、`SetObjectOpacity`、`SetParticleLimit`、`SetObjectCoordinate`、`SetObjectExport`、`Connect`、`Initialize`、`Disconnect` のいずれか |
-| Arguments | `GetState`では省略可。`GetScreenshot`、`ListColorMapPresets`、`Disconnect`では省略するか空のオブジェクトを指定。`SetColorMapSelectorToolBar` では 0 始まりの整数 `Index` のみを指定。`SetRepetitionLevel`ではリピートレベルを含むオブジェクト（例 `{"RepetitionLevel":8}`）。`SetPointSize` では数値の `PointSize` のみを指定。`SetShading` では方式または係数を1項目以上指定。`SetVolumeTransform` では `Translation`、`Scale`、`Rotation` をすべて指定。`OperatePlayBackControlToolBar`では `Button`、`OperateTimeStepControlToolBar`では `Parameter` と `Value`、`LoadObject`では `File`、`DeleteObject` では `UUID`、`SetDisplay`では `UUID` と `IsDisplay`、`SetKeepInitial`では `UUID` と `IsKeepInitial`、`SetKeepFinal`では `UUID` と `IsKeepFinal`、`SetFocus`では `UUID` と `IsFocus`、`SetObjectColor`では `UUID` と `PolygonColor`、`SetObjectOpacity`では `UUID` と `PolygonOpacity`、`SetColorMapPreset`では `Index` と `ColorMapPreset`、`SetOpacityMapExpression`では `Index` と `Expression`、`SetOpacityMapControlPoints`では `Index` と `ControlPoints`、`SetTransferFunctionRange`では `Index` と `ColorRangeMode` または `OpacityRangeMode`、`SetTransferFunctionVariable`では `Index` と `ColorVariable` または `OpacityVariable`、`SetParticleLimit`では `ParticleLimit` が必須。`SetObjectCoordinate` では文字列の `CoordinateX`、`CoordinateY`、`CoordinateZ` が必須。`SetObjectExport` では真偽値の `IsExport` が必須で、ON のときは文字列の `ExportDirectory` も必須。`Connect`と`Initialize`では省略可。指定方法は下記を参照 |
+| Command | 文字列。`GetState`、`SetGlyphParameter`、`GetPlotOverLineResult`、`SetPlotOverLinePoints`、`GetPlotOverTimeResult`、`SetPlotOverTimePoint`、`GetScreenshot`、`ListColorMapPresets`、`SetColorMapSelectorToolBar`、`SetColorMapPreset`、`SetOpacityMapExpression`、`SetOpacityMapControlPoints`、`SetTransferFunctionRange`、`SetTransferFunctionVariable`、`SetRepetitionLevel`、`SetPointSize`、`SetColorMapBar`、`SetOrientationAxis`、`SetBackGroundColor`、`SetResolution`、`SetLabel`、`SetFontColor`、`SetShading`、`SetVolumeTransform`、`OperatePlayBackControlToolBar`、`OperateTimeStepControlToolBar`、`LoadObject`、`DeleteObject`、`SetDisplay`、`SetKeepInitial`、`SetKeepFinal`、`SetFocus`、`SetObjectColor`、`SetObjectOpacity`、`SetParticleLimit`、`SetObjectCoordinate`、`SetObjectExport`、`Connect`、`Initialize`、`Disconnect`、`SetAnimationImageCapture`、`SetAnimationInterpolation`、`GetAnimationKeyFrame`、`DeleteAnimationKeyFrame`、`DeleteAnimationAllKeyFrames`、`PlayAnimation`、`SaveAnimationKeyFrames`、`LoadAnimationKeyFrames` のいずれか |
+| Arguments | `GetState`と`SetGlyphParameter`では省略可。`GetScreenshot`、`ListColorMapPresets`、`Disconnect`では省略するか空のオブジェクトを指定。`SetColorMapSelectorToolBar` では 0 始まりの整数 `Index` のみを指定。`SetRepetitionLevel`ではリピートレベルを含むオブジェクト（例 `{"RepetitionLevel":8}`）。`SetPointSize` では数値の `PointSize` のみを指定。`SetShading` では方式または係数を1項目以上指定。Preference の6コマンドでは下表の引数をすべて指定。`SetVolumeTransform` では `Translation`、`Scale`、`Rotation` をすべて指定。`OperatePlayBackControlToolBar`では `Button`、`OperateTimeStepControlToolBar`では `Parameter` と `Value`、`LoadObject`では `File`、`DeleteObject` では `UUID`、`SetDisplay`では `UUID` と `IsDisplay`、`SetKeepInitial`では `UUID` と `IsKeepInitial`、`SetKeepFinal`では `UUID` と `IsKeepFinal`、`SetFocus`では `UUID` と `IsFocus`、`SetObjectColor`では `UUID` と `PolygonColor`、`SetObjectOpacity`では `UUID` と `PolygonOpacity`、`SetColorMapPreset`では `Index` と `ColorMapPreset`、`SetOpacityMapExpression`では `Index` と `Expression`、`SetOpacityMapControlPoints`では `Index` と `ControlPoints`、`SetTransferFunctionRange`では `Index` と `ColorRangeMode` または `OpacityRangeMode`、`SetTransferFunctionVariable`では `Index` と `ColorVariable` または `OpacityVariable`、`SetParticleLimit`では `ParticleLimit` が必須。`SetObjectCoordinate` では文字列の `CoordinateX`、`CoordinateY`、`CoordinateZ` が必須。`SetObjectExport` では真偽値の `IsExport` が必須で、ON のときは文字列の `ExportDirectory` も必須。`Connect`と`Initialize`では省略可。指定方法は下記を参照 |
 | session_id | PBVRのMCPWorker生成ごとに一意なUUID文字列（通常PBVR起動1回に1つ） |
 | ok | boolean |
 | result / error | 成功時result object、失敗時error objectのいずれか |
@@ -46,8 +46,86 @@ duplicate_request、invalid_arguments、permission_deniedです。同一PBVRセ�
 プロトコルバージョンは引き続き`1`です。未使用の`request_id`を持つ旧形式のファイル要求で、
 `command`キーが使われ、必須の`Command`キーがない場合、PBVRは`invalid_request`を返します。
 
+### Plot Over Time
+
+| Command | 必須の Arguments | 成功時の result |
+|---|---|---|
+| `GetPlotOverLineResult` | なし | `{"has_result":true,"time_step":10,"x_axis":[0.0,0.5,1.0],"value_on_line":[1.2,null,3.4]}` |
+| `SetPlotOverLinePoints` | `Enable`（真偽値）、`Resolution`（整数）、`StartCoords`、`EndCoords`（各 XYZ の有限値配列）。OFF 時は Enable 以外を省略可能 | `GetState` の `plot_over_line` から `has_unapplied_changes` を除いた形式 |
+| `GetPlotOverTimeResult` | `TimeStepCount`（0～2147483647 の整数） | `{"requested_count":2,"returned_count":2,"samples":[{"time_step":20,"values":[1.2,3.4]},{"time_step":30,"values":[1.5,null]}]}` |
+| `SetPlotOverTimePoint` | `Enable`（真偽値）、`Coords`（-1000000～1000000 の有限値を X、Y、Z 順に並べた配列） | `{"enabled":true,"coords":[1.0,2.0,3.0]}` |
+
+取得はその時点で蓄積済みの最新ステップから指定件数までを選び、実ステップ番号の昇順で返します。欠番は補完せず、各ステップの `values` には q1、q2、… の順で全物理量を含めます。無効な値は `null`、該当ステップが0件の場合は `samples: []` です。既存の 1 MiB のファイル応答上限を超える要求は `response_too_large` を返します。
+
+設定は操作権限を必要とし、Editor の Apply を経由します。ファイル要求の `request_id` に対応する WebSocket の `ApplyId` を照合し、CS では設定の受理、IS では観測点ファイルの保存を確認して結果を返します。返す座標はサーバが保持する単精度の適用値です。いずれのコマンドもタイムステップを更新しません。
+
+`GetState` の `result.plot_over_line` は `enabled`、`resolution`、`variable`（未選択時は `null`）、`start_point` と `end_point`（各 `translation` と `coords`）を含みます。
+現在の GUI 入力値と適用済みスナップショットの差分を `has_unapplied_changes` で示します。比較対象は Enable、Resolution、Target、始点・終点の Coords です。Translation だけの変化は含みません。`false` でも Server 設定の確定や操作権限は保証されません。
+
+`SetPlotOverLinePoints` は GUI に未適用の変更がある場合はエラーを返します。GUI の範囲と精度を適用し、差分がなければ送信せずに適用済み設定を返します。変更がある場合は差分だけを送信し、ApplyId が一致する成功応答を待ちます。待機中は GUI と VR からの設定変更を制限します。物理量とタイムステップは変更しません。
+
+`SetPlotOverLinePoints` は、`Initialize` で `Enable`、`Resolution`、`Target`、`StartCoords`、`EndCoords` をすべて受信するまで `plot_over_line_apply_failed` を返します。後から接続したクライアントも同様です。Apply がタイムアウトすると `plot_over_line_apply_timeout` を返し、自動再送は行いません。再接続・再初期化で全設定を受信するまで、差分の有無にかかわらず設定変更を拒否します。通常の差分通知や遅延した Apply 応答では解除しません。
+
+`Initialize` で受信した `StartCoords` または `EndCoords` のいずれかの成分が対応する GUI 入力欄の範囲外の場合も、`SetPlotOverLinePoints` は `plot_over_line_apply_failed` を返します。最小値と最大値は範囲に含み、範囲内での小数桁の丸めは許容します。
+
+`GetPlotOverLineResult` は描画時のステップと1系列の全点を返します。Server から受信した JSON の `null` は 0 として扱います。マスク外の点も残し、その `value_on_line` は `null` とします。内部の非有限値は両軸とも `null` で返します。未描画時は `has_result=false`、現在のステップと空配列を返します。
+
+`GetState` の `result.plot_over_time` は `enabled`、`variable`（例 `"q1"`。未選択時は `null`）、`translation`、`coords` を含みます。初回 Apply 前は有効な初期設定、以降は最後に適用された値を返します。MCP から観測点を設定しても物理量の選択は確定しません。
+
+### その他のコマンド
+
 PythonのMCPツール`get_state`は`GetState`を送り、上記の**応答エンベロープ全体**をdictとして返します。
+
+### Glyph Editor
+
+`SetGlyphParameter` の `Arguments` は省略可能です。各引数はキーごと省略できます。明示的な `null` は `invalid_arguments` です。指定値と適用済みの保持値を合成し、変更後のモードで検証します。
+
+| ファイル通信キー | 型・範囲 |
+| --- | --- |
+| `Type` | `Arrow`、`Diamond`、`Sphere` |
+| `ScaleFactor` | 0～99.99 の有限数、小数点以下 2 桁まで |
+| `Direction1`、`Direction2`、`Direction3` | `q1`～`qN`。省略値も含めて 3 成分が互いに異なること |
+| `SizeMode`、`ColorDataMode` | `Constant`、`Variable Array` |
+| `SizeVariables`、`ColorDataVariables` | 対応するモードが `Variable Array` の場合に指定できる物理量名の配列。長さは 1～N、順序を維持し、重複可。配列長を Number of Variables に使用 |
+| `DistributionMode` | `Uniform`、`All Points`、`Every Nth Point` |
+| `NumberOfSamplePoints`、`Seed` | `Uniform` の場合のみ指定可能な整数。順に 1～10000000、0～9999999 |
+| `Stride` | `Every Nth Point` の場合のみ指定可能な 1～99 の整数 |
+| `ColorMapPreset` | `ListColorMapPresets` が返す名前と完全一致する文字列。Color Data Mode を問わず指定可能 |
+
+N は現在のデータセットの物理量数です。全 14 項目が任意です。`All Points` ではサンプル点数、シード、Stride を指定できません。
+
+```json
+{"version":1,"request_id":"7d0c2f0e-3b1a-4c58-9e6f-2a4b1c7d9e30","Command":"SetGlyphParameter","Arguments":{"Type":"Sphere","ScaleFactor":1.5,"SizeMode":"Variable Array","SizeVariables":["q1","q2"],"ColorMapPreset":"Viridis (matplotlib)"}}
+```
+
+成功時の `result` は設定差分の有無を示す `Changed`、更新したステップ番号または `null` を示す `TimeStep`、および `glyph` を含みます。Python 側では `Changed` と `TimeStep` を `changed` と `time_step` に変換します。
+
+```json
+{"Changed":true,"TimeStep":10,"glyph":{"type":"Sphere","scale_factor":1.5,"direction1":"q1","direction2":"q2","direction3":"q3","size_mode":"Variable Array","size_variables":["q1","q2"],"distribution_mode":"Uniform","number_of_sample_points":1000,"seed":1,"stride":3,"color_map":"Viridis (matplotlib)","color_map_rgb":null,"color_mode":"Constant","color_variables":["q1"],"has_unapplied_changes":false}}
+```
+
+`GetState` の `result.glyph` は同じ形式です。Client が最後に受信または Apply した値を返し、手動 Apply の値は Client のスナップショットに基づきます。`has_unapplied_changes` は GUI の編集中の値との差を示します。未接続、初期値未取得、物理量数が 3 未満など、取得できないときは `glyph:null` です。プリセットと完全一致する場合は `color_map` に名前を返し、それ以外は `color_map_rgb` にすべての RGB 整数三つ組を元の順序で返します。使わない方の項目は `null` です。
+
+変更時は差分だけを WebSocket で送り、同じ ApplyId を持つ Server 応答と適用値を確認します。CS では同一タイムステップの置換を通知し、今回の RequestId と一致する現在ステップのデータが適用されるまで待ちます。IS は Server が Glyph パラメータファイルを書き終えた時点で Apply を確認でき、タイムステップ更新は省略します。GPU 描画および IS のシミュレーション側のデータ生成は同期完了条件の対象外です。CS は既存の単発データ要求を使うため、Plot Over Line などの有効な更新処理も実行されます。変更なしの場合は通常、送信せず `Changed:false`、`TimeStep:null` を返します。CS で Apply に成功してデータ更新だけが失敗した場合は、差分なしの要求で現在ステップの更新を再試行できます。
+
+| エラー | 条件 |
+| --- | --- |
+| `invalid_arguments` | 未定義の引数、型、値、物理量、配列、モードの組み合わせが不正 |
+| `not_connected`、`permission_denied`、`glyph_unavailable` | 未接続、権限なし、または利用可能な初期設定がない |
+| `glyph_unapplied_changes` | Glyph Editor に未 Apply の編集がある |
+| `color_map_presets_unavailable` | プリセット定義を取得できない |
+| `glyph_apply_failed`、`glyph_apply_timeout` | GUI・送信・Server で失敗、または応答期限内に適用を確認できない |
+| `glyph_refresh_unsupported` | CS の更新が必要で、Server が RequestId 付き Glyph 更新に対応していない |
+| `button_disabled`、`data_request_in_progress`、`time_step_unavailable` | CS で単発更新不可、別のデータ要求中、または表示中のステップがない |
+| `server_disconnected`、`data_request_discarded`、`time_step_timeout`、`time_step_mismatch` | 処理中の切断、データの破棄、適用待ちの期限切れ、または要求ステップとの不一致 |
+
+Apply 応答の待機は 10 秒、CS のデータ適用の待機は 100 秒です。Apply 応答がタイムアウトした場合は Server の適用状態が不明です。再接続・再初期化して設定を確認してください。Apply 確認後の更新エラーでは適用済みの設定を維持します。更新のタイムアウト後は遅い応答を待たずに、空の引数で現在ステップの更新だけを新しい RequestId で再試行できます。期限切れの ID は、再試行中や通常再生中に届いても使用しません。通常の配信はこの更新の完了確認に使用しません。
+
+WebSocket では、対応 Server が CS の初期化通知に `GlyphRefreshProtocolVersion: 1` を付けます。CS の Glyph 更新は、置換通知の直後に `RequestDataAt` へ新しい小文字 UUID の `RequestId` を付けて送ります。要求元の `/text` への BINARY メッセージは `PBGF`（4バイト）、版（1バイト）、RequestId（ASCII 36バイト）、本体長（符号なし64ビット、ビッグエンディアン）、既存のバイナリ本体の順です。他クライアントへは既存の `/binary` 配信を使用します。失敗時は要求元に `Event: RequestDataAt`、`RequestId`、`Status: false`、`Message` を返します。
+
+
 PBVRからの失敗はok:false、Pythonの設定・I/O・不正応答・期限超過はMCPツールの例外として返ります。
+`result` の `user_id`、`logged_in_user_ids`、`operator_id` は Communication が認識している自分の ID、ログイン中の ID 一覧、操作権限者の ID です。ID は整数で、一覧は昇順です。未接続時は ID が `null`、一覧が `[]` になります。操作権限者がいないときは `operator_id` が `null` になります。
 MCPツール`set_repetition_level`は公開引数`repetition_level`を`Arguments.RepetitionLevel`に変換して`SetRepetitionLevel`を送ります。
 GUIスレッドがRepetition Level Controlの入力範囲と操作可否を確認し、Applyを実行します。
 リピートレベルは、描画結果を平均化してノイズを低減するための描画の繰り返し回数を指す。
@@ -56,6 +134,42 @@ GUIスレッドがRepetition Level Controlの入力範囲と操作可否を確�
 タイムアウトは応答が期限までに観測できなかったことだけを意味します。
 ロック取得後の送信から待機終了までを1要求として直列化し、待ち行列の待ち時間は期限に含みません。
 キャンセル時も実行中のファイル処理の終了を待ってからロックを解放します。
+
+## Preference
+
+| Command | Arguments | 成功時の result |
+|---|---|---|
+| `SetColorMapBar` | `IsDisplay`（真偽値）、`Caption`（文字列）、`OrientationType`（0 = Horizontal、1 = Vertical） | `display`、`caption`、`orientation_type` |
+| `SetOrientationAxis` | `IsDisplay`（真偽値）、`AxisType`（0 = CorneredAxis、1 = CenteredAxis、2 = NoneAxis）、`BoxType`（0 = WiredBox、1 = SolidBox） | `display`、`axis_type`、`box_type` |
+| `SetBackGroundColor` | `Color`（RGB 配列） | `color` |
+| `SetResolution` | `Width`（310～3840）、`Height`（310～2160）。どちらも論理ピクセル単位の整数 | `width`、`height` |
+| `SetLabel` | `ShowFps`（FPS 表示の真偽値）、`ShowTimeStep`（現在のタイムステップ表示の真偽値） | `show_fps`、`show_time_step` |
+| `SetFontColor` | `Color`（RGB 配列） | `color` |
+
+各引数は必須です。RGB は赤・緑・青の順で各 0～255 の整数を指定します。ファイル要求の全引数を検証してから GUI スレッドで適用します。凡例バーとオリエンテーションボックスは非表示時もキャプションや向き、形式を適用します。Python は対応する要求の成功応答を待ち、描画側で確認した値を返します。入力が不正な場合は `invalid_arguments`、読み戻し値が要求に一致しない場合は `preference_apply_failed` を返します。寸法が一致しない場合は `resolution_mismatch` とし、エラーメッセージに実寸の幅と高さを含めます。
+
+`GetState` の `result.color_map_bar`、`result.orientation_axis`、`result.labels` は対応する成功応答と同じ項目を持ちます。`result.background_color` と `result.font_color` は RGB 配列です。実寸は `result.viewport.width` と `result.viewport.height` で確認できます。
+
+## Animation Control
+
+| Command | Arguments | 成功時の result |
+|---|---|---|
+| `SetAnimationImageCapture` | `image_capture`（真偽値）、`image_file_name`（ベース名の文字列） | 適用後の `image_capture`、`image_file_name` |
+| `SetAnimationInterpolation` | `interpolation`（1～1000 の整数） | 適用後の `interpolation` |
+| `GetAnimationKeyFrame` | 省略または空オブジェクト | 末尾への登録後の `total_key_frames` |
+| `DeleteAnimationKeyFrame` | 省略または空オブジェクト | 末尾の 1 件を削除した後の `total_key_frames` |
+| `DeleteAnimationAllKeyFrames` | 省略または空オブジェクト | `total_key_frames` が 0 |
+| `PlayAnimation` | 省略または空オブジェクト | 切り替え直後の `playing`（真偽値）と `total_key_frames` |
+| `SaveAnimationKeyFrames` | `file_path`（PBVR 側の保存先） | 書き込み確定後の絶対パス `file_path` |
+| `LoadAnimationKeyFrames` | `file_path`（PBVR 側の読み込み元） | 置き換え後の `total_key_frames`、`total_animation_frames` |
+
+8 コマンドとも書き込み操作です。Python は今回の `request_id` に対する PBVR の成功応答から結果を返します。失敗時は PBVR のエラーコードとメッセージをツールエラーにします。
+
+末尾削除の対象がない場合は `no_key_frames`、ファイル操作に失敗した場合は `animation_save_failed` または `animation_load_failed` を返します。読み込みに失敗した場合は元の一覧を保持します。再生開始には 2 件以上のキーフレームが必要です。再生開始と停止は切り替え時点で応答します。
+
+`GetState` の `result.animation_control` には `image_capture`、`image_file_name`、`interpolation`、`total_key_frames`、`total_animation_frames` が入ります。総フレーム数はキーフレームが 0 件または 1 件の場合は 0、2 件以上の場合は `1 + (total_key_frames - 1) * interpolation` です。
+
+## 要求のキャンセル
 
 Pythonの要求管理処理はキャンセル時にスレッド安全なEventを通知し、AnyIOのshield付き
 CancelScope内でファイル処理タスクをasyncio.shieldで待ちます。繰り返しの直接キャンセルも
@@ -598,7 +712,7 @@ MCP ツール `set_object_export` は `enabled` を `Arguments.IsExport` に、`
 `IpAddress`には IPv4 または IPv6 アドレスを指定でき、今回の接続に使う URL のホスト部分を置き換えます。
 すでに接続済みの場合は、IP の省略または指定先が同一なら現在の接続状態を返します。
 
-接続試行は GUI スレッドで行います。バイナリ用とテキスト用の WebSocket が両方接続済みになった時点で、同じ `request_id` に `ok:true` と `result.Connected:true` を返します。
+接続試行は GUI スレッドで行います。バイナリ用とテキスト用の WebSocket が両方接続済みになり、サーバから User ID を受け取った時点で、同じ `request_id` に `ok:true` と `result.Connected:true` を返します。
 接続できない場合は `ok:true` と `result.Connected:false`、理由を示す `result.Reason`（文字列）を返します。
 接続待ちのタイムアウトは GUI での試行開始から 15 秒です。失敗時は今回の試行で開いたソケットを中断します。
 Python の `connect` は `Connected` を `connected` に、失敗時は `Reason` を `reason` に変換します。
@@ -620,6 +734,10 @@ Python の `connect` は `Connected` を `connected` に、失敗時は `Reason`
 | `SamplingType` | `Uniform`、`Metropolis`、`Rejection` | 画面の選択を使う。未選択の場合は `Uniform` |
 | `VolumeDataFilePath` | CS ではサーバ側で読み込むファイルのパス。IS では Object Editor に登録するデータのパス。粒子はシミュレーション出力から取得する | 画面のパスを使う。画面も空欄の場合は、パスを指定するか画面で設定するよう案内する |
 | `TransferFunctionFilePath` | サーバ側の伝達関数 JSON のパス | 画面のパスを使う。画面も空欄の場合は、CS では成分数に応じた伝達関数を生成し、IS では既存のシミュレーション側の設定ファイルとフォールバックを使う |
+| `CamConnectivityFilePath` | CAM main file に対応する単一の connectivity file のパス | CAM で必要な場合は `cam_connectivity_file_path` を指定して再実行するよう案内する |
+| `SlacModeFilePattern` | SLAC mesh file に対応する mode file のパスまたは連番パターン | SLAC で必要な場合は `slac_mode_file_pattern` を指定して再実行するよう案内する |
+
+CAM・SLAC の入力はファイル形式拡張対応サーバの CS モードで使用します。CAM は `VolumeDataFilePath` に main file、SLAC は mesh file を指定します。CAM main と SLAC mode はファイル名の数字列を `*` に置き換えて連番を指定できます。補助パスはサーバ側で解決します。
 
 パスを引数で指定する場合は、空白以外の文字を含む文字列を渡してください。
 
@@ -654,6 +772,25 @@ Python の `disconnect` は成功応答を `{"disconnected":true}` に変換し�
 | `invalid_arguments` | `Arguments` に空のオブジェクト以外を指定した |
 | `disconnection_timeout` | 切断開始から 15 秒以内に完了を確認できなかった。タイムアウト時は両方のソケットを中断する |
 
+## Communication
+
+| MCP ツール | R/W | `Command` | `Arguments` | ファイル応答の `result` |
+|---|---|---|---|---|
+| `transfer_operator` | W | `TransferOperator` | `UserID`（移譲先の整数 ID） | `NewOperatorID` |
+| `send_chat` | W | `SendChat` | `Text`（空白のみを除く、空でない文字列） | `UserID`、`Text` |
+| `get_chat_log` | R | `GetChatLog` | 省略または `{}` | `ChatLog` |
+| `add_share_view` | W | `AddShareView` | 省略または `{}` | `UserID`、`View` |
+| `get_share_list` | R | `GetShareList` | 省略または `{}` | `ShareList` |
+| `apply_share_view` | W | `ApplyShareView` | `UserID`（適用する行の整数 ID） | `ShareList` |
+
+`ChatLog` はチャットと入退室通知の表示文字列を順に並べた配列です。`ShareList` は `{UserID, View}` の行を表示順に並べた配列です。`View` の `Translation` と `Scale` は3要素の配列で、`Rotation` は行順の3×3行列です。Python の公開応答では `NewOperatorID` が `operator_id`、`Text` が `message` になり、他の項目名もスネークケースになります。
+
+移譲・送信・共有では、クライアントが WebSocket 用の `RequestId` を発行します。サーバは `TransferOperator`、`Chat`、`ShareView` の既存イベントで、要求元へ `RequestId` と `Status:true` を付けた更新を1回送信し、他の利用者へは通常の更新通知を配信します。拒否は要求元に `Status:false` と `Message` で返します。クライアントは該当イベントと `RequestId` を照合し、要求した値を GUI 側で確認した後に元のファイル `request_id` へ応答します。
+
+移譲にはサーバ側で現在の操作権限を持つことと、移譲先のテキスト WebSocket が接続中であることが必要です。サーバはログイン時の `ID` イベントで `LoggedInUserIDs` と `OperatorID` を通知し、クライアントはその後の `Join`、`Left`、`Operator`、`TransferOperator` で状態を更新します。チャットと視点共有は操作権限がなくても使えます。視点共有は自分の行を追加または上書きします。視点適用は GUI 操作と同じく保存済みの行列を呼び出し元の画面に適用します。自分の ID でも同じ手順で行を選択します。
+
+主なエラーは `invalid_arguments`、`not_connected`、`permission_denied`、`communication_rejected`、`communication_timeout`、`communication_apply_failed`、`share_view_not_found` です。応答がファイル通信の上限である 1 MiB を超えた場合は `response_too_large` を返します。
+
 ## ファイル異常
 
 - PBVR起動時にないファイルは作成。既存structured.logは維持。
@@ -683,7 +820,7 @@ Python の `disconnect` は成功応答を `{"disconnected":true}` に変換し�
 `GetState`のハンドラーは下記をまとめてQVariantMap/Listへコピーします。
 GUIのmcpCommandCompletedをワーカーのcompleteへキュー接続します。GUI/シーンのポインターは渡しません。
 GUIが重い処理中なら取得も待ちます。取得後の描画完了は待ちません。
-GUI入力欄の未適用値は読みません。データ要求や設定変更を起こしません。
+Plot Over Line は GUI 入力欄の未適用値も読みます。データ要求や設定変更を起こしません。
 
 数値はJSON number、整数と記したものは整数値。存在しない値、非有限浮動小数点はnull。
 ベクトルは[x,y,z]、行列は4×4の行配列です。行優先に列挙し、列ベクトルに左から掛けるKVSの行列です。
@@ -693,6 +830,19 @@ GUI入力欄の未適用値は読みません。データ要求や設定変更�
 |---|---|---|
 | captured_at | string、UTC ISO 8601ミリ秒付き | GUIコピー時の時刻（描画完了時刻ではない） |
 | visualization_mode | string/null | MainWindow.m_viz_mode。local / local_client_server / remote_client_server / remote_in_situ。不明値null |
+| connection.connected | boolean | Binary と Text の両 WebSocket が接続済み |
+| connection.initialized | boolean | 接続中で Client が初期化済み。初回表示前でも true になり得る |
+| connection.initialization_pending | boolean | 接続中で初期化要求を保持中。タイムアウト後も応答待ちなら true |
+| connection.host | string/null | 接続先ホスト。未接続時は null |
+| connection.port | integer/null | 接続先ポート。未接続時は null |
+| connection.initialization | object/null | 現在の接続で成功した GUI または MCP の初期化要求。未初期化、切断後、対応する要求が不明の場合は null。以下の4項目は要求時の値 |
+| connection.initialization.mode | string | CS / IS / LocalCS。LocalCS は GUI の LocalClientAndServer を示す応答専用値 |
+| connection.initialization.sampling_type | string | Uniform / Metropolis / Rejection |
+| connection.initialization.volume_data_file_path | string | 初期化に指定したボリュームデータのパス |
+| connection.initialization.transfer_function_file_path | string/null | 初期化に指定した伝達関数のパス。指定なしは null。初期化後の編集は反映しない |
+| plot_over_line.has_unapplied_changes | boolean/null | GUI に未適用の変更があれば true、なければ false。スナップショットがなければ null |
+| play_back_control.play, reverse, keep_last, loop | 各 boolean | 再生ツールバーの各チェック状態。keep_last は操作名 keepLast に対応 |
+| play_back_control.data_request_pending | boolean | タイムステップのデータ要求中。false でも描画やグラフ更新の完了は保証しない |
 | viewport.width, height | integer、Qt論理pixel | 既存Screen.width()/height()。ドックを除く描画ウィジェット領域 |
 | viewport.device_pixel_ratio | number | Screen.devicePixelRatioF()。物理pixelとの比率 |
 | camera | object | scene.camera()。データ未読み込みでもカメラは存在 |

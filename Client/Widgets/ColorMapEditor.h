@@ -30,7 +30,8 @@ public:
     // Preset タブに並ぶ色マップ名を表示順で返す。定義を読み込めない場合は空のリストを返す。
     static QStringList presetNames();
     // 指定した名前のプリセットの色を返す。該当する名前がない場合は空のリストを返す。
-    static QVector<QColor> presetColors( const QString& name );
+    static QVector<QColor> presetColors( const QString& name, bool* presetsAvailable = nullptr );
+    static QString presetName( const QVector<QColor>& colors );
 
 private:
     Ui::ColorMapEditor *ui;

@@ -4,10 +4,26 @@ Codex、ChatGPT Work（デスクトップアプリ内）、Claude Desktopのい�
 `structured.log` → Python → 接続元アプリの構成です。PythonはPBVRを起動しません。
 PBVRは利用者が手動起動します。通信フォルダーごとにPBVR・Python各1インスタンスを前提とします。
 
-`get_state` は適用済みの状態を取得します。`result.total_particles` は直近のデータ要求完了時に Total Particles ツールバーへ反映された粒子数です。集計対象がなければ `0` を返します。
+`get_state` は Client の現在の状態を取得します。`result.total_particles` は直近のデータ要求完了時に Total Particles ツールバーへ反映された粒子数です。集計対象がなければ `0` を返します。
+
+- `result.connection` の `connected`、`host`、`port` で接続先を、`initialized` で初期化の完了を確認できます。`initialization_pending` が `true` の間は、タイムアウト後も `initialize` を再実行しないでください。
+- `result.connection.initialization` は成功した初期化要求の `mode`、`sampling_type`、`volume_data_file_path`、`transfer_function_file_path`（指定なしは `null`）です。初期化前や要求を特定できない場合は `initialization` が `null` になります。初期化後の伝達関数の編集は反映されません。
+- `result.play_back_control` の `play`、`reverse`、`keep_last`、`loop` は各ボタンのチェック状態です。`operate_play_back_control_tool_bar` では目的の状態と異なるボタンだけを押します（`keep_last` の操作名は `keepLast`）。停止後も `data_request_pending` が `true` ならタイムステップのデータ要求が残っています。
+
+- `set_glyph_parameter` は Glyph Editor の指定項目を Apply します。CS は表示中のステップを更新し、IS は Apply まで待ちます。`get_state` の `result.glyph` で Client の適用済み値と未 Apply の編集の有無を確認できます。
+- `set_plot_over_line_points` は `enabled`、`resolution`、Coords の `start_point` と `end_point`（各 [x, y, z]）の変更分だけを Apply します。GUI に未適用の変更がある場合はエラーになります。OFF 時は省略した値を維持し、差分がなければ送信せずに適用済み設定を返します。CS では別操作でタイムステップを更新し、IS ではシミュレーションへの反映後のステップを表示してください。
+- `set_plot_over_line_points` は、後から接続したクライアントでも初期化時に全設定を受信するまで使用できません。Apply がタイムアウトした場合は、`disconnect` → `connect` → `initialize` の順に再接続・再初期化してください。
+  始点・終点の初期座標が GUI の入力範囲外の場合も設定変更はできません。Server 側の初期座標を範囲内に修正してから再接続・再初期化してください。
+- `get_plot_over_line_result` は表示中の1物理量の全点を返します。OFF 時や設定変更後も以前のグラフが残っていればその結果を返します。受信した JSON の `null` は 0 として扱い、マスク外の縦軸値と内部の非有限値は `null` で返します。未描画の場合は `has_result=false` です。
+- `get_state` の `result.plot_over_line` は Editor の ON/OFF、Resolution、選択中の物理量、始点・終点の Translation と Coords を未適用の編集も含めて返します。`has_unapplied_changes` は未適用の変更があれば `true`、なければ `false`、比較対象がなければ `null` です。Apply の応答と結果のステップ番号には更新後の PBVR Server が必要です。
+- `get_plot_over_time_result` は `time_step_count` に指定した件数まで、蓄積済みの最新ステップから取得します。実ステップ番号の昇順で全物理量を返します。蓄積が足りない場合はその時点で取得できる分を返します。
+- `set_plot_over_time_point` は `enabled` と Coords 座標系の `x`、`y`、`z` を Apply し、適用値を返します。CS では ON にしてから別操作でタイムステップを更新すると計算されます。IS ではシミュレーションが出力する結果が順次グラフに入ります。
+- `get_state` の `result.plot_over_time` に適用済みの ON/OFF、物理量、Translation、Coords が入ります。
+
 `set_repetition_level` はGUIのApplyと同じ経路でリピートレベルを設定し、適用後の値を返します。
 `set_point_size` は登録済みの点群にポイントサイズを適用し、Point Size Control から読み戻した値を返します。
 `set_shading` は指定した方式や係数を Shading Control に適用し、読み戻した設定一式を返します。現在値は `get_state` の `result.shading` で確認できます。方式は `None`、`Lambert`、`Phong`、`Blinn-Phong` を指定できます。
+Preference は `set_color_map_bar`、`set_orientation_axis`、`set_back_ground_color`、`set_resolution`、`set_label`、`set_font_color` で操作できます。現在の適用値は `get_state` の `result.color_map_bar`、`result.orientation_axis`、`result.background_color`、`result.viewport`、`result.labels`、`result.font_color` に入ります。解像度は論理ピクセルです。
 `set_volume_transform` は GUI の Volume Transform の Apply と同じ処理で表示の位置・大きさ・向きを設定し、適用後の `Translation`、`Scale`、`Rotation`（度）を返します。
 `operate_play_back_control_tool_bar` は指定された GUI ボタンを押し、切り替え後の `checked` または適用済みの `time_step` を返します。
 `operate_time_step_control_tool_bar` は `parameter`（`min`、`max`、`step_interval`）と整数の `value` を受け取り、GUI の設定値が変わったかどうかを `changed` で返します。
@@ -31,10 +47,20 @@ PBVRは利用者が手動起動します。通信フォルダーごとにPBVR・
 
 `play`、`reverse`、`keepLast` を ON にすると、そのボタン自身と `loop` が操作できます。
 `connect` は初回導通の前に PBVR サーバへ接続します。`ip_address` を省略すると Communication 画面の設定済みアドレスを使います。
-IPv4 または IPv6 アドレスを指定すると、今回の接続だけホスト部分を置き換えます。両方の WebSocket が接続済みなら `connected: true` を返します。
-`initialize` は接続後に初回導通を行います。明示した引数を優先し、省略した項目には Communication 画面の設定を使います。画面にボリュームデータファイルパスが設定されていれば、引数なしで呼び出せます。パスが引数にも画面にもない場合は、パスを指定するか画面で設定するよう案内します。
+IPv4 または IPv6 アドレスを指定すると、今回の接続だけホスト部分を置き換えます。両方の WebSocket の接続と User ID の割り当てを確認すると `connected: true` を返します。
+`initialize` は接続後に初回導通を行います。モード、サンプリング、ボリューム、伝達関数は明示した引数を優先し、省略した項目には Communication 画面の設定を使います。ボリュームパスが引数にも画面にもない場合は、パスを指定するか画面で設定するよう案内します。
+
+ファイル形式拡張対応サーバの CS モードで CAM・SLAC NetCDF を使う場合は、主ファイルと補助ファイルをサーバ側のパスで指定します。次の例の `*` はファイル名の数字列に一致し、単一ファイルのパスも指定できます。
+
+- CAM の例　`{"mode":"CS","volume_data_file_path":"/data/main_*.nc","cam_connectivity_file_path":"/data/connectivity.nc"}`
+- SLAC の例　`{"mode":"CS","volume_data_file_path":"/data/mesh.nc","slac_mode_file_pattern":"/data/mode_*.nc"}`
 モード引数を省略したとき、画面で Local Viz が選択されている場合やモードが未選択の場合は `CS` を使います。サンプリングタイプも未選択なら `Uniform` を使います。伝達関数ファイルパスが引数にも画面にもない場合は、モードに応じた既定の伝達関数を使います。成功時は、Object Editor に登録された Server Point Object の確認結果と UUID を返します。
 `disconnect` は引数なしで PBVR サーバとの接続を切断し、両方の WebSocket が未接続になると `disconnected: true` を返します。すでに切断済みの場合も同じ結果を返します。CS・ISモード、サンプリングタイプ、ボリュームデータファイルパス、伝達関数ファイルパスを変更する前に使用します。
+
+`transfer_operator` は操作権限者が指定の利用者へ権限を移すときに使います。接続中の ID と操作権限者は `get_state` の `result.logged_in_user_ids` と `result.operator_id` で確認できます。自分の ID は `result.user_id` に入ります。
+`send_chat` は Chat Log への追加を確認したチャットを返します。`get_chat_log` はチャットと入退室通知を表示順に返します。
+`add_share_view` は現在の画面の視点を自分の ID で共有します。`get_share_list` は共有された視点を表示順に返します。`apply_share_view` は指定 ID に保存されている視点を自分の画面に適用し、Share List を返します。
+
 `get_screenshot` は引数なしでPBVRの可視化領域を撮影し、PNG画像を1件返します。通信サイズに応じて画像を縮小し、
 メニューやドックは画像の範囲外です。撮影は進行中のデータ読み込みやタイムステップ変更の完了を待ちません。
 `list_color_map_presets` は引数なしで、Color Map Editor の Preset タブで選択できるカラーマップのプリセット名を `presets` に表示順で返します。PBVR サーバへの接続やデータの登録は不要です。
@@ -45,6 +71,14 @@ IPv4 または IPv6 アドレスを指定すると、今回の接続だけホス
 `set_transfer_function_variable` は `tf_index` で指定した伝達関数の色（`channel` が `color`）または不透明度（`opacity`）の変数を、式 `variable`（例 `q2`、`z`、`sqrt(q1^2+q2^2+q3^2)`）に設定し、Transfer Function Editor の Apply を実行します。サーバは式を検査しないため、送信前に書き方とデータの成分数を確かめ、誤りがあればエラーを返します。送信済みの設定への反映結果は `applied`、設定された式は `variable` に入ります。可視化に反映するときは、続けて `operate_play_back_control_tool_bar` に `{"button":"jump"}` を渡します。
 `set_color_map_selector_tool_bar` は、0 始まりの `index` でスクリーンの凡例バーに表示する項目を選択します。適用後の `selected_label` と `selected_index` は、`get_state` の `result.color_map_selector` でも確認できます。
 要求・応答はUTF-8のJSON Linesで、`request_id`により照合します。自動再送は行いません。
+
+Animation Control の設定と件数は `get_state` の `result.animation_control` に反映されます。
+
+- `set_animation_image_capture` は `image_capture` と `image_file_name` を設定します。ON で再生を開始すると、補間フレームを含めた各フレームの画像を PBVR の実行ファイルと同じディレクトリに連番の BMP で保存します。
+- `set_animation_interpolation` はキーフレーム間の補間に使う `interpolation` を 1～1000 に設定します。
+- `get_animation_key_frame` は現在のビューをキーフレーム一覧の末尾に追加します。`delete_animation_key_frame` は末尾の 1 件、`delete_animation_all_key_frames` は全件を削除します。いずれも操作後の件数を返します。
+- `play_animation` は再生を開始または停止し、切り替え直後の状態と件数を返します。再生には 2 件以上のキーフレームが必要です。
+- `save_animation_key_frames` と `load_animation_key_frames` は `file_path` に指定した PBVR 側の .anim ファイルに保存または読み込みを行います。保存は出力先の絶対パスを、読み込みは置き換え後のキーフレーム数と総フレーム数を返します。
 
 通常画面版のWindows・macOS Clientを対象とします。ローカル接続では接続元アプリとPBVRを同一端末で起動します。
 s86のClaude Codeから接続する場合は、[s86からのリモート接続](#s86からのリモート接続)を参照してください。
@@ -227,7 +261,7 @@ PBVR Clientは起動時に不足している通信ファイルを作成し、既
    args = ["/Users/your-user/path/to/CS-IS-PBVR/Client/MCP/server.py"]
    cwd = "/Users/your-user/path/to/CS-IS-PBVR/Client/MCP"
    tool_timeout_sec = 180
-   enabled_tools = ["get_state", "get_screenshot", "list_color_map_presets", "set_color_map_selector_tool_bar", "set_color_map_preset", "set_opacity_map_expression", "set_opacity_map_control_points", "set_transfer_function_range", "set_transfer_function_variable", "set_repetition_level", "set_point_size", "set_shading", "set_volume_transform", "operate_play_back_control_tool_bar", "operate_time_step_control_tool_bar", "load_object", "delete_object", "set_display", "set_keep_initial", "set_keep_final", "set_focus", "set_object_color", "set_object_opacity", "set_particle_limit", "set_object_coordinate", "set_object_export", "connect", "initialize", "disconnect"]
+   enabled_tools = ["get_state", "get_screenshot", "list_color_map_presets", "set_color_map_selector_tool_bar", "set_color_map_preset", "set_opacity_map_expression", "set_opacity_map_control_points", "set_transfer_function_range", "set_transfer_function_variable", "set_repetition_level", "set_point_size", "set_shading", "set_color_map_bar", "set_orientation_axis", "set_back_ground_color", "set_resolution", "set_label", "set_font_color", "set_volume_transform", "operate_play_back_control_tool_bar", "operate_time_step_control_tool_bar", "load_object", "delete_object", "set_display", "set_keep_initial", "set_keep_final", "set_focus", "set_object_color", "set_object_opacity", "set_particle_limit", "set_object_coordinate", "set_object_export", "connect", "initialize", "disconnect", "set_animation_image_capture", "set_animation_interpolation", "get_animation_key_frame", "delete_animation_key_frame", "delete_animation_all_key_frames", "play_animation", "save_animation_key_frames", "load_animation_key_frames"]
 
    [mcp_servers.pbvr.env]
    PBVR_CTRL_DIR = "/Users/your-user/path/to/CS-IS-PBVR/Client/MCP/ctrl"
@@ -365,7 +399,7 @@ Windowsが開いているファイルの削除・置換を拒否する場合、�
 
 1. 両プロセスに同じ既存の絶対通信パスを設定し、PBVR→接続元アプリの順で起動する。
    macOSではMCP受付がWindows専用エラーにならないこと、日本語・空白を含むパスでも接続できることを確認する。
-2. 公開ツールに`get_state`、`get_screenshot`、`list_color_map_presets`、`set_color_map_selector_tool_bar`、`set_color_map_preset`、`set_opacity_map_expression`、`set_opacity_map_control_points`、`set_transfer_function_range`、`set_transfer_function_variable`、`set_repetition_level`、`set_point_size`、`set_shading`、`set_volume_transform`、`operate_play_back_control_tool_bar`、`operate_time_step_control_tool_bar`、`load_object`、`delete_object`、`set_display`、`set_keep_initial`、`set_keep_final`、`set_focus`、`set_object_color`、`set_object_opacity`、`set_particle_limit`、`set_object_coordinate`、`set_object_export`、`connect`、`initialize`、`disconnect`が表示されることを確認し、`get_state`を呼び出す。
+2. 公開ツールに`get_state`、`set_glyph_parameter`、`get_screenshot`、`list_color_map_presets`、`set_color_map_selector_tool_bar`、`set_color_map_preset`、`set_opacity_map_expression`、`set_opacity_map_control_points`、`set_transfer_function_range`、`set_transfer_function_variable`、`set_repetition_level`、`set_point_size`、`set_shading`、`set_color_map_bar`、`set_orientation_axis`、`set_back_ground_color`、`set_resolution`、`set_label`、`set_font_color`、`set_volume_transform`、`operate_play_back_control_tool_bar`、`operate_time_step_control_tool_bar`、`load_object`、`delete_object`、`set_display`、`set_keep_initial`、`set_keep_final`、`set_focus`、`set_object_color`、`set_object_opacity`、`set_particle_limit`、`set_object_coordinate`、`set_object_export`、`connect`、`initialize`、`disconnect`、`transfer_operator`、`send_chat`、`get_chat_log`、`add_share_view`、`get_share_list`、`apply_share_view`、`set_animation_image_capture`、`set_animation_interpolation`、`get_animation_key_frame`、`delete_animation_key_frame`、`delete_animation_all_key_frames`、`play_animation`、`save_animation_key_frames`、`load_animation_key_frames`が表示されることを確認し、`get_state`を呼び出す。
    `ok:true`、空データでは`objects:[]`・`current_time_step:null`・`total_particles:0`を確認する。
    空データの状態で `operate_time_step_control_tool_bar` に `{"parameter":"min","value":0}` を渡し、`time_step_range_unavailable` が返り、Min 欄が変わらないことを確認する。
    データ登録後もGUIの適用済み状態と応答を照合し、取得が設定変更やデータ要求を起こさないことを確認する。
@@ -428,6 +462,26 @@ macOSではデバイス番号とinodeで同一性を判定し、書き込み後�
 短い書き込みは未書き込み部分を続け、open/read/write/fsyncの中断（EINTR）は再試行します。
 要求や応答全体の再送はしません。seekやファイル情報取得などの失敗はエラーとして扱います。
 途中の失敗は受付停止として扱い、部分行を成功応答として表示しません。
+
+### Glyph Editor の実機確認
+
+確認前に `get_state().result.glyph` と Display、Current Time Step、Next Time Step、Min、Max、Step Interval を控えます。未 Apply の編集があれば先に GUI で確認してください。以下は物理量が 3 つ以上あり、初期の方向が q1、q2、q3 の場合の例です。
+
+| 確認 | 代表的な MCP 入力と期待結果 |
+| --- | --- |
+| 正常系・部分指定 | `{"type":"Sphere","scale_factor":1.5,"color_map":"Viridis (matplotlib)"}`。指定項目だけが変わり、`glyph` を GUI と `get_state().result.glyph` に照合できる |
+| Direction の入れ替え | 初期の方向から `{"direction1":"q2"}` は拒否、`{"direction1":"q2","direction2":"q1"}` は成功 |
+| モード変更 | `{"size_mode":"Variable Array","size_variables":["q1","q2","q1"],"color_mode":"Variable Array","color_variables":["q3"]}`。配列の順序・重複と個数を確認。`{"distribution_mode":"Every Nth Point","stride":3}` で間引きを設定 |
+| 不正な入力 | `{"distribution_mode":"All Points","seed":1}`、`{"distribution_mode":"Every Nth Point","stride":0}`、`{"scale_factor":1.234}`、`{"type":"Sphere","stride":null}`、存在しない物理量やプリセットを拒否し、設定値を維持 |
+| 未 Apply の編集 | GUI で設定を編集したまま `{"type":"Diamond"}` を送ると拒否。編集中の値を GUI に維持し、`get_state` は適用済み値と `has_unapplied_changes:true` を返す |
+| 変更なし | `{}` または適用済みと同じ値で通常は `changed:false,time_step:null`。Apply と更新の送信も発生しない |
+| CS | Current と Next を異なる値にして変更。返る `time_step` は Current と一致し、Current、Next、Min、Max、Step Interval、Display は確認前の値を維持する。Glyph を非表示にした場合も同様 |
+| IS | 初回表示前または表示中に変更。Apply 成功で `time_step:null` を返し、表示ステップと Display を維持する。シミュレーションへの反映とデータ生成は別途確認 |
+| CS の応答照合 | 2 クライアントで同じステップを要求し、別クライアントの応答だけでは Glyph 更新が完了しないことと、そのクライアントは従来形式でデータを受け取ることを確認 |
+| CS の更新再試行 | Apply 後の更新だけがタイムアウトした場合、`get_state` で適用済み値を確認する。遅い応答を待たずに `{}` を送り、Apply を再送せず、新しい応答で `changed:false` と更新した Current が返ることを確認 |
+| 旧Server | RequestId 付き更新に未対応の Server では、CS の更新を伴う操作が Apply 前に `glyph_refresh_unsupported` で拒否されることを確認 |
+
+確認後は控えた値を `set_glyph_parameter` で戻します。Variable Array の配列、Uniform のサンプル点数とシード、Every Nth Point の Stride は対応モードで指定してください。元のモードで使わない保持値も復元する場合は、先にその値を使用するモードで設定し、最後に元のモードへ戻します。手動編集された Color Map は `color_map_rgb` として取得できますが、MCP の `color_map` はプリセット名のみを受け付けるため、元の色配列は GUI で復元してください。
 
 ## 未対応事項
 

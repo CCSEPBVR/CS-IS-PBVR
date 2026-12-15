@@ -6,12 +6,14 @@
 #include <QHash>
 #include <QJsonArray>
 #include <QSet>
+#include <QUuid>
 #include <optional>
 #include <cmath>
 #include <algorithm>
 #include "../MCP/MCPWorker.h"
 #include "../MCP/MCPState.h"
 #include "../../Shared/JsonKeys.h"
+#include <kvs/Background>
 #include <kvs/EventTimer>
 #include <kvs/PointImporter>
 #include <kvs/PolygonImporter>
@@ -46,6 +48,58 @@ QVariantMap shadingResult( const ShadingSettings& settings )
     }
     return result;
 }
+
+#ifndef OPENXR_SCREEN
+// 描画側から凡例バーの表示と形式を読み戻す。
+QVariantMap colorMapBarResult( const kvs::ColorMapBar& bar )
+{
+    return {
+        { QString::fromUtf8( Protocol::Key::McpDisplayResult ), bar.isVisible() },
+        { QString::fromUtf8( Protocol::Key::McpCaptionResult ), QString::fromStdString( bar.caption() ) },
+        { QString::fromUtf8( Protocol::Key::McpOrientationTypeResult ), int( bar.orientation() ) }
+    };
+}
+
+// 描画側からオリエンテーションボックスの表示と形式を読み戻す。
+QVariantMap orientationAxisResult( const kvs::OrientationAxis& axis )
+{
+    return {
+        { QString::fromUtf8( Protocol::Key::McpDisplayResult ), axis.isVisible() },
+        { QString::fromUtf8( Protocol::Key::McpAxisTypeResult ), int( axis.axisType() ) },
+        { QString::fromUtf8( Protocol::Key::McpBoxTypeResult ), int( axis.boxType() ) }
+    };
+}
+
+// 描画側から FPS とタイムステップの表示状態を読み戻す。
+QVariantMap labelResult( const kvs::Label& fps, const kvs::Label& timeStep )
+{
+    return {
+        { QString::fromUtf8( Protocol::Key::McpShowFpsResult ), fps.isVisible() },
+        { QString::fromUtf8( Protocol::Key::McpShowTimeStepResult ), timeStep.isVisible() }
+    };
+}
+
+// RGB の各成分を MCP 応答用の配列に変換する。
+QVariantList rgbResult( const kvs::RGBColor& color )
+{
+    return { int( color.r() ), int( color.g() ), int( color.b() ) };
+}
+
+// 必須の RGB 配列を検証し、全成分が有効な場合に色を返す。
+std::optional<kvs::RGBColor> preferenceColorArgument( const QJsonObject& arguments )
+{
+    const auto components = arguments.value( QString::fromUtf8( Protocol::Key::McpPreferenceColor ) ).toArray();
+    if( arguments.size() != 1 || components.size() != 3 ) return std::nullopt;
+
+    const int red = components[0].toInt( -1 );
+    const int green = components[1].toInt( -1 );
+    const int blue = components[2].toInt( -1 );
+    if( red < 0 || red > 255 || green < 0 || green > 255 || blue < 0 || blue > 255 )
+        return std::nullopt;
+
+    return kvs::RGBColor( red, green, blue );
+}
+#endif
 }
 
 MainWindow::MainWindow( kvs::qt::Application& app, QWidget *parent )
@@ -286,12 +340,24 @@ void MainWindow::initializeMCP()
              &MCPWorker::complete, Qt::QueuedConnection );
     connect( m_mcp_worker, &MCPWorker::commandRequested, this,
              &MainWindow::handleMCPCommand, Qt::QueuedConnection );
+    connect( m_plot_over_line_editor, &PlotOverLineEditor::mcpApplyFinished, this,
+             [this]( const QString& requestId, const QVariantMap& result, const QString& code, const QString& message ) {
+                 emit mcpCommandCompleted( requestId, result, code, message, {} );
+             } );
+    connect( m_plot_over_time_editor, &PlotOverTimeEditor::mcpApplyFinished, this,
+             [this]( const QString& requestId, const QVariantMap& result, const QString& code, const QString& message ) {
+                 emit mcpCommandCompleted( requestId, result, code, message, {} );
+             } );
     connect( m_communication, &Communication::serverConnectionFinished, this,
              &MainWindow::onMCPServerConnectionFinished );
     connect( m_communication, &Communication::serverDisconnectionFinished, this,
              &MainWindow::onMCPServerDisconnectionFinished );
     connect( m_communication, &Communication::mcpInitializationFinished, this,
              &MainWindow::onMCPInitializationFinished );
+    connect( m_communication, &Communication::mcpCommunicationFinished, this,
+             [this]( const QString& requestId, const QVariantMap& result, const QString& code, const QString& message ) {
+                 emit mcpCommandCompleted( requestId, result, code, message, {} );
+             } );
     connect( m_object_editor, &ObjectEditor::mcpObjectLoadFinished, this,
              [this]( const QString& requestId, const QString& code, const QString& message ) {
                  QVariantMap result;
@@ -325,6 +391,63 @@ void MainWindow::initializeMCP()
     connect( m_object_editor, &ObjectEditor::dataRequestDiscarded, this, [this]() {
         finishMCPPlayBackControlToolBarOperation( {}, "data_request_discarded", "The time step data request was discarded." );
     } );
+    connect( m_object_editor, &ObjectEditor::glyphRefreshFinished, this,
+             [this]( const QString& requestId, int timeStep, const QString& code, const QString& message ) {
+        if( requestId != m_mcp_glyph_refresh_id ) return;
+        if( !code.isEmpty() )
+        {
+            finishMCPGlyph( code, message );
+            return;
+        }
+        if( timeStep != m_mcp_glyph_time_step )
+        {
+            finishMCPGlyph( "time_step_mismatch", "The applied step did not match the requested step." );
+            return;
+        }
+        m_glyph_refresh_pending = false;
+        finishMCPGlyph();
+    } );
+    connect( m_glyph_editor, &GlyphEditor::glyphSettingsInvalidated, this, [this]() {
+        m_glyph_refresh_pending = false;
+        if( !m_web_sockets->isConnected() )
+            finishMCPGlyph( "server_disconnected", "The server disconnected during the Glyph operation." );
+        else
+            finishMCPGlyph( "data_request_discarded", "The Glyph dataset changed during the operation." );
+    } );
+    connect( m_object_editor, &ObjectEditor::allDataRemoved, m_glyph_editor, &GlyphEditor::reset );
+    connect( m_glyph_editor, &GlyphEditor::mcpGlyphApplyFinished, this,
+             [this]( const QString& code, const QString& message ) {
+        if( m_mcp_glyph_request_id.isEmpty() ) return;
+        if( !code.isEmpty() )
+        {
+            finishMCPGlyph( code, message );
+            return;
+        }
+        m_mcp_glyph_applied = m_glyph_editor->appliedSettings();
+        if( *m_viz_mode == Viz::Mode::RemoteInSitu )
+        {
+            m_object_editor->onGlyphParameterUpdate();
+            finishMCPGlyph();
+        }
+        else
+        {
+            m_glyph_refresh_pending = true;
+            startMCPGlyphRefresh();
+        }
+    } );
+    m_mcp_glyph_timer.setSingleShot( true );
+    m_mcp_glyph_timer.setTimerType( Qt::PreciseTimer );
+    connect( &m_mcp_glyph_timer, &QTimer::timeout, this, [this]() {
+        if( m_mcp_glyph_time_step >= 0 )
+        {
+            finishMCPGlyph( "time_step_timeout", "Timed out waiting for the requested time step to be applied." );
+        }
+        else
+        {
+            m_glyph_editor->cancelMCPApply( true );
+            finishMCPGlyph( "glyph_apply_timeout", "The server did not acknowledge the Glyph Apply. The server Apply state is unknown." );
+        }
+    } );
     m_mcp_play_back_control_timer.setSingleShot( true );
     // Python 側の既定の応答期限より先に、GUI 側の待機を終了する。
     m_mcp_play_back_control_timer.setInterval( 110000 );
@@ -343,6 +466,11 @@ const QHash<QString, MainWindow::MCPCommandHandler>& MainWindow::mcpCommandHandl
 {
     static const QHash<QString, MCPCommandHandler> handlers{
         { QString::fromUtf8( Protocol::Events::McpGetState ), &MainWindow::handleMCPGetState },
+        { QString::fromUtf8( Protocol::Events::McpSetGlyphParameter ), &MainWindow::handleMCPSetGlyphParameter },
+        { QString::fromUtf8( Protocol::Events::McpGetPlotOverLineResult ), &MainWindow::handleMCPGetPlotOverLineResult },
+        { QString::fromUtf8( Protocol::Events::McpSetPlotOverLinePoints ), &MainWindow::handleMCPSetPlotOverLinePoints },
+        { QString::fromUtf8( Protocol::Events::McpGetPlotOverTimeResult ), &MainWindow::handleMCPGetPlotOverTimeResult },
+        { QString::fromUtf8( Protocol::Events::McpSetPlotOverTimePoint ), &MainWindow::handleMCPSetPlotOverTimePoint },
         { QString::fromUtf8( Protocol::Events::McpGetScreenshot ), &MainWindow::handleMCPGetScreenshot },
         { QString::fromUtf8( Protocol::Events::McpListColorMapPresets ), &MainWindow::handleMCPListColorMapPresets },
         { QString::fromUtf8( Protocol::Events::McpSetColorMapPreset ), &MainWindow::handleMCPSetColorMapPreset },
@@ -354,8 +482,28 @@ const QHash<QString, MainWindow::MCPCommandHandler>& MainWindow::mcpCommandHandl
         { QString::fromUtf8( Protocol::Events::McpConnect ), &MainWindow::handleMCPConnect },
         { QString::fromUtf8( Protocol::Events::Initialize ), &MainWindow::handleMCPInitialize },
         { QString::fromUtf8( Protocol::Events::McpDisconnect ), &MainWindow::handleMCPDisconnect },
+        { QString::fromUtf8( Protocol::Events::TransferOperator ), &MainWindow::handleMCPTransferOperator },
+        { QString::fromUtf8( Protocol::Events::McpSendChat ), &MainWindow::handleMCPSendChat },
+        { QString::fromUtf8( Protocol::Events::McpGetChatLog ), &MainWindow::handleMCPGetChatLog },
+        { QString::fromUtf8( Protocol::Events::McpAddShareView ), &MainWindow::handleMCPAddShareView },
+        { QString::fromUtf8( Protocol::Events::McpGetShareList ), &MainWindow::handleMCPGetShareList },
+        { QString::fromUtf8( Protocol::Events::McpApplyShareView ), &MainWindow::handleMCPApplyShareView },
         { QString::fromUtf8( Protocol::Events::McpSetRepetitionLevel ), &MainWindow::handleMCPSetRepetitionLevel },
+        { QString::fromUtf8( Protocol::Events::McpSetAnimationImageCapture ), &MainWindow::handleMCPSetAnimationImageCapture },
+        { QString::fromUtf8( Protocol::Events::McpSetAnimationInterpolation ), &MainWindow::handleMCPSetAnimationInterpolation },
+        { QString::fromUtf8( Protocol::Events::McpGetAnimationKeyFrame ), &MainWindow::handleMCPGetAnimationKeyFrame },
+        { QString::fromUtf8( Protocol::Events::McpDeleteAnimationKeyFrame ), &MainWindow::handleMCPDeleteAnimationKeyFrame },
+        { QString::fromUtf8( Protocol::Events::McpDeleteAnimationAllKeyFrames ), &MainWindow::handleMCPDeleteAnimationAllKeyFrames },
+        { QString::fromUtf8( Protocol::Events::McpPlayAnimation ), &MainWindow::handleMCPPlayAnimation },
+        { QString::fromUtf8( Protocol::Events::McpSaveAnimationKeyFrames ), &MainWindow::handleMCPSaveAnimationKeyFrames },
+        { QString::fromUtf8( Protocol::Events::McpLoadAnimationKeyFrames ), &MainWindow::handleMCPLoadAnimationKeyFrames },
         { QString::fromUtf8( Protocol::Events::McpSetPointSize ), &MainWindow::handleMCPSetPointSize },
+        { QString::fromUtf8( Protocol::Events::McpSetColorMapBar ), &MainWindow::handleMCPSetColorMapBar },
+        { QString::fromUtf8( Protocol::Events::McpSetOrientationAxis ), &MainWindow::handleMCPSetOrientationAxis },
+        { QString::fromUtf8( Protocol::Events::McpSetBackGroundColor ), &MainWindow::handleMCPSetBackGroundColor },
+        { QString::fromUtf8( Protocol::Events::McpSetResolution ), &MainWindow::handleMCPSetResolution },
+        { QString::fromUtf8( Protocol::Events::McpSetLabel ), &MainWindow::handleMCPSetLabel },
+        { QString::fromUtf8( Protocol::Events::McpSetFontColor ), &MainWindow::handleMCPSetFontColor },
         { QString::fromUtf8( Protocol::Events::McpSetShading ), &MainWindow::handleMCPSetShading },
         { QString::fromUtf8( Protocol::Events::McpSetVolumeTransform ), &MainWindow::handleMCPSetVolumeTransform },
         { QString::fromUtf8( Protocol::Events::McpLoadObject ), &MainWindow::handleMCPLoadObject },
@@ -390,19 +538,341 @@ void MainWindow::handleMCPCommand( const QString& requestId, const QString& comm
     emit mcpCommandCompleted( requestId, response.result, response.code, response.message, response.screenshot );
 }
 
+// 凡例バーの全引数を検証し、描画側で確認した値を返す。
+MainWindow::MCPCommandResult MainWindow::handleMCPSetColorMapBar( const QString&, const QJsonObject& arguments )
+{
+    const auto display = arguments.value( QString::fromUtf8( Protocol::Key::IsDisplay ) );
+    const auto caption = arguments.value( QString::fromUtf8( Protocol::Key::McpPreferenceCaption ) );
+    const int orientation = arguments.value( QString::fromUtf8( Protocol::Key::McpPreferenceOrientationType ) ).toInt( -1 );
+    if( arguments.size() != 3 || !display.isBool() || !caption.isString() ||
+        orientation < Preference::Horizontal || orientation > Preference::Vertical )
+        return { {}, "invalid_arguments", "Specify IsDisplay, Caption, and OrientationType (0 or 1)." };
+
+    if( !m_preference->setColorMapBarSetting( display.toBool(), caption.toString(),
+                                             static_cast<Preference::OrientationType>( orientation ) ) )
+        return { {}, "invalid_arguments", "Caption must fit the Preference text field and contain no NUL characters." };
+
+    const auto& bar = *m_color_map_bar;
+    if( bar.isVisible() != display.toBool() || QString::fromStdString( bar.caption() ) != caption.toString() ||
+        int( bar.orientation() ) != orientation )
+        return { {}, "preference_apply_failed", "The color map bar settings did not match the request." };
+
+    return { colorMapBarResult( bar ), {}, {} };
+}
+
+// オリエンテーションボックスの全引数を検証し、描画側で確認した値を返す。
+MainWindow::MCPCommandResult MainWindow::handleMCPSetOrientationAxis( const QString&, const QJsonObject& arguments )
+{
+    const auto display = arguments.value( QString::fromUtf8( Protocol::Key::IsDisplay ) );
+    const int axisType = arguments.value( QString::fromUtf8( Protocol::Key::McpPreferenceAxisType ) ).toInt( -1 );
+    const int boxType = arguments.value( QString::fromUtf8( Protocol::Key::McpPreferenceBoxType ) ).toInt( -1 );
+    if( arguments.size() != 3 || !display.isBool() || axisType < Preference::CorneredAxis ||
+        axisType > Preference::NoneAxis || boxType < Preference::WiredBox || boxType > Preference::SolidBox )
+        return { {}, "invalid_arguments", "Specify IsDisplay, AxisType (0 to 2), and BoxType (0 or 1)." };
+
+    m_preference->setOrientationAxisSetting( display.toBool(), static_cast<Preference::AxisType>( axisType ),
+                                             static_cast<Preference::BoxType>( boxType ) );
+    const auto& axis = *m_orientation_axis;
+    if( axis.isVisible() != display.toBool() || int( axis.axisType() ) != axisType || int( axis.boxType() ) != boxType )
+        return { {}, "preference_apply_failed", "The orientation axis settings did not match the request." };
+
+    return { orientationAxisResult( axis ), {}, {} };
+}
+
+// 背景色を検証し、シーンに適用された色を返す。
+MainWindow::MCPCommandResult MainWindow::handleMCPSetBackGroundColor( const QString&, const QJsonObject& arguments )
+{
+    const auto color = preferenceColorArgument( arguments );
+    if( !color ) return { {}, "invalid_arguments", "Specify three RGB integers from 0 to 255." };
+
+    m_preference->setBackgroundColorSetting( QColor( color->r(), color->g(), color->b() ) );
+    const auto applied = rgbResult( m_screen->scene()->background()->color() );
+    if( applied != rgbResult( *color ) )
+        return { {}, "preference_apply_failed", "The screen background color did not match the request." };
+
+    return { { { QString::fromUtf8( Protocol::Key::McpColorResult ), applied } }, {}, {} };
+}
+
+// スクリーンの実寸を読み戻し、不一致の場合は実寸とともにエラーを返す。
+MainWindow::MCPCommandResult MainWindow::handleMCPSetResolution( const QString&, const QJsonObject& arguments )
+{
+    const int width = arguments.value( QString::fromUtf8( Protocol::Key::McpWidth ) ).toInt( -1 );
+    const int height = arguments.value( QString::fromUtf8( Protocol::Key::McpHeight ) ).toInt( -1 );
+    if( arguments.size() != 2 || !m_preference->setResolutionSetting( width, height ) )
+        return { {}, "invalid_arguments", "Specify integer Width (310 to 3840) and Height (310 to 2160)." };
+
+    const QSize actual = m_screen->size();
+    if( actual != QSize( width, height ) )
+        return { {}, "resolution_mismatch",
+                 QStringLiteral( "Actual screen size in logical pixels: width=%1, height=%2." )
+                     .arg( actual.width() ).arg( actual.height() ) };
+
+    return { { { QString::fromUtf8( Protocol::Key::McpViewportWidth ), actual.width() },
+               { QString::fromUtf8( Protocol::Key::McpViewportHeight ), actual.height() } }, {}, {} };
+}
+
+// FPS とタイムステップの表示を適用し、両方の表示状態を確認して返す。
+MainWindow::MCPCommandResult MainWindow::handleMCPSetLabel( const QString&, const QJsonObject& arguments )
+{
+    const auto showFps = arguments.value( QString::fromUtf8( Protocol::Key::McpPreferenceShowFps ) );
+    const auto showTimeStep = arguments.value( QString::fromUtf8( Protocol::Key::McpPreferenceShowTimeStep ) );
+    if( arguments.size() != 2 || !showFps.isBool() || !showTimeStep.isBool() )
+        return { {}, "invalid_arguments", "Specify boolean ShowFps and ShowTimeStep." };
+
+    m_preference->setLabelSetting( showFps.toBool(), showTimeStep.toBool() );
+    if( m_fps_label->isVisible() != showFps.toBool() || m_time_step_label->isVisible() != showTimeStep.toBool() )
+        return { {}, "preference_apply_failed", "The label visibility did not match the request." };
+
+    return { labelResult( *m_fps_label, *m_time_step_label ), {}, {} };
+}
+
+// 文字色を検証し、凡例バーと両ラベルに適用された色を確認して返す。
+MainWindow::MCPCommandResult MainWindow::handleMCPSetFontColor( const QString&, const QJsonObject& arguments )
+{
+    const auto color = preferenceColorArgument( arguments );
+    if( !color ) return { {}, "invalid_arguments", "Specify three RGB integers from 0 to 255." };
+
+    m_preference->setFontColorSetting( QColor( color->r(), color->g(), color->b() ) );
+    const auto applied = rgbResult( m_color_map_bar->font().color() );
+    if( applied != rgbResult( *color ) || applied != rgbResult( m_fps_label->font().color() ) ||
+        applied != rgbResult( m_time_step_label->font().color() ) )
+        return { {}, "preference_apply_failed", "The color map bar and label text colors did not match the request." };
+
+    return { { { QString::fromUtf8( Protocol::Key::McpColorResult ), applied } }, {}, {} };
+}
+
 // 現在の画面と描画設定の状態を取得し、応答結果として返す。
 MainWindow::MCPCommandResult MainWindow::handleMCPGetState( const QString&, const QJsonObject& )
 {
     auto result = MCPState::collect( m_screen, m_compositor, *m_viz_mode,
                                      m_object_editor, m_time_step_control_tool_bar,
                                      m_total_particles_tool_bar->totalParticles() );
+    result.insert( m_communication->userState() );
+    result.insert( QString::fromUtf8( Protocol::Key::McpGlyph ), m_glyph_editor->appliedSettings() );
+    result.insert( QString::fromUtf8( Protocol::Key::McpConnection ), m_communication->connectionState() );
+    auto plotOverLine = m_plot_over_line_editor->settings();
+    plotOverLine.insert( QString::fromUtf8( Protocol::Key::McpPlotHasUnappliedChanges ), m_plot_over_line_editor->hasUnappliedChanges() );
+    result.insert( QString::fromUtf8( Protocol::Key::McpPlotOverLine ), plotOverLine );
+    result.insert( QString::fromUtf8( Protocol::Key::McpPlayBackControl ), QVariantMap{
+        { QString::fromUtf8( Protocol::Key::McpPlay ), m_play_back_control_tool_bar->buttonForControl( QStringLiteral( "play" ) )->isChecked() },
+        { QString::fromUtf8( Protocol::Key::McpReverse ), m_play_back_control_tool_bar->buttonForControl( QStringLiteral( "reverse" ) )->isChecked() },
+        { QString::fromUtf8( Protocol::Key::McpKeepLast ), m_play_back_control_tool_bar->buttonForControl( QStringLiteral( "keepLast" ) )->isChecked() },
+        { QString::fromUtf8( Protocol::Key::McpLoop ), m_play_back_control_tool_bar->buttonForControl( QStringLiteral( "loop" ) )->isChecked() },
+        { QString::fromUtf8( Protocol::Key::McpDataRequestPending ), m_time_step_control_tool_bar->isDataRequestPending() }
+    } );
+    result.insert( QString::fromUtf8( Protocol::Key::McpPlotOverTime ), m_plot_over_time_editor->appliedSettings() );
     result.insert( QString::fromUtf8( Protocol::Key::McpShading ), shadingResult( m_shading_control->settings() ) );
+    result.insert( QString::fromUtf8( Protocol::Key::McpAnimationControl ), QVariantMap{
+        { QString::fromUtf8( Protocol::Key::McpAnimationCapture ), m_animation_control->imageCaptureEnabled() },
+        { QString::fromUtf8( Protocol::Key::McpAnimationImageFileName ), m_animation_control->imageFileName() },
+        { QString::fromUtf8( Protocol::Key::McpAnimationInterpolation ), m_animation_control->interpolation() },
+        { QString::fromUtf8( Protocol::Key::McpTotalKeyFrames ), qint64( m_animation_control->totalKeyFrames() ) },
+        { QString::fromUtf8( Protocol::Key::McpTotalAnimationFrames ), m_animation_control->totalAnimationFrames() }
+    } );
     const auto selection = m_color_map_bar_selector_tool_bar->currentSelection();
     result.insert( QString::fromUtf8( Protocol::Key::McpColorMapSelector ), QVariantMap{
         { QString::fromUtf8( Protocol::Key::McpColorMapSelectedLabel ), selection ? QVariant( selection->label ) : QVariant() },
         { QString::fromUtf8( Protocol::Key::McpColorMapSelectedIndex ), selection ? QVariant( selection->index ) : QVariant() }
     } );
+    result.insert( QString::fromUtf8( Protocol::Key::McpColorMapBarState ), colorMapBarResult( *m_color_map_bar ) );
+    result.insert( QString::fromUtf8( Protocol::Key::McpOrientationAxisState ), orientationAxisResult( *m_orientation_axis ) );
+    result.insert( QString::fromUtf8( Protocol::Key::McpBackgroundColorState ), rgbResult( m_screen->scene()->background()->color() ) );
+    result.insert( QString::fromUtf8( Protocol::Key::McpLabelsState ), labelResult( *m_fps_label, *m_time_step_label ) );
+    result.insert( QString::fromUtf8( Protocol::Key::McpFontColorState ), rgbResult( m_color_map_bar->font().color() ) );
     return { result, {}, {} };
+}
+
+// グラフの描画元から表示中の一系列を返す。
+MainWindow::MCPCommandResult MainWindow::handleMCPGetPlotOverLineResult( const QString&, const QJsonObject& arguments )
+{
+    if ( !arguments.isEmpty() ) return { {}, "invalid_arguments", "GetPlotOverLineResult takes no arguments." };
+    return { m_plot_over_line_editor->plotResult( m_time_step_control_tool_bar->appliedTimeStep() ), {}, {} };
+}
+
+// 引数を検証し、変更がある場合は Apply、必要な場合は CS のデータ更新を待つ。
+MainWindow::MCPCommandResult MainWindow::handleMCPSetGlyphParameter( const QString& requestId, const QJsonObject& arguments )
+{
+    if( !m_mcp_glyph_request_id.isEmpty() )
+        return { {}, "glyph_apply_failed", "Another Glyph operation is still in progress." };
+
+    QJsonObject diff;
+    QString message;
+    const auto code = m_glyph_editor->prepareMCPApply( arguments, diff, message );
+    if( !code.isEmpty() ) return { {}, code, message };
+
+    const bool cs = *m_viz_mode == Viz::Mode::LocalClientAndServer || *m_viz_mode == Viz::Mode::RemoteClientAndServer;
+    if( !cs && *m_viz_mode != Viz::Mode::RemoteInSitu )
+        return { {}, "glyph_unavailable", "Glyph settings are unavailable in the current visualization mode." };
+    if( diff.isEmpty() && !( cs && m_glyph_refresh_pending ) )
+        return { mcpGlyphResult( false, -1 ), {}, {} };
+
+    if( cs )
+    {
+        if( !m_communication->supportsGlyphRefresh() )
+            return { {}, "glyph_refresh_unsupported", "The server does not support correlated CS Glyph refresh." };
+        const auto check = checkMCPGlyphRefresh();
+        if( !check.code.isEmpty() ) return check;
+    }
+
+    m_mcp_glyph_request_id = requestId;
+    m_mcp_glyph_initial_step = cs ? m_time_step_control_tool_bar->appliedTimeStep() : -1;
+    m_mcp_glyph_changed = !diff.isEmpty();
+    if( m_mcp_glyph_changed )
+    {
+        // Apply とデータ更新を合わせて GUI 側の 110 秒の待機時間に収める。
+        m_mcp_glyph_timer.start( 10000 );
+        if( !m_glyph_editor->beginMCPApply( diff ) )
+        {
+            m_mcp_glyph_request_id.clear();
+            m_mcp_glyph_timer.stop();
+            return { {}, "glyph_apply_failed", "Failed to reflect or send the Glyph settings." };
+        }
+    }
+    else
+    {
+        m_mcp_glyph_applied = m_glyph_editor->appliedSettings();
+        startMCPGlyphRefresh();
+    }
+    return { {}, {}, {}, {}, true };
+}
+
+// 現在ステップを更新する場合に限り、単発要求の前提条件を確認する。
+MainWindow::MCPCommandResult MainWindow::checkMCPGlyphRefresh() const
+{
+    if( !m_web_sockets->isConnected() )
+        return { {}, "server_disconnected", "The server is disconnected." };
+    if( m_time_step_control_tool_bar->isDataRequestPending() || m_object_editor->hasInFlightDataRequest() ||
+        !m_mcp_play_back_control_request_id.isEmpty() )
+        return { {}, "data_request_in_progress", "Another time step data request is still in progress." };
+    if( m_time_step_control_tool_bar->appliedTimeStep() < 0 )
+        return { {}, "time_step_unavailable", "Display a time step before updating Glyph data in CS mode." };
+    for( const auto& name : { QStringLiteral( "play" ), QStringLiteral( "reverse" ), QStringLiteral( "keepLast" ) } )
+    {
+        if( m_play_back_control_tool_bar->buttonForControl( name )->isChecked() )
+            return { {}, "button_disabled", "Stop playback before updating Glyph data." };
+    }
+    if( !m_play_back_control_tool_bar->buttonForControl( QStringLiteral( "jump" ) )->isEnabled() )
+        return { {}, "button_disabled", "A single time step update is disabled." };
+    return {};
+}
+
+// 差分と更新ステップを適用済みの Glyph 設定と一緒に返す。
+QVariantMap MainWindow::mcpGlyphResult( bool changed, int timeStep ) const
+{
+    return {
+        { QString::fromUtf8( Protocol::Key::McpChanged ), changed },
+        { QString::fromUtf8( Protocol::Key::TimeStep ), timeStep < 0 ? QVariant() : QVariant( timeStep ) },
+        { QString::fromUtf8( Protocol::Key::McpGlyph ), m_mcp_glyph_applied.isValid() ?
+              m_mcp_glyph_applied : m_glyph_editor->appliedSettings() }
+    };
+}
+
+// 置換を通知してから、表示中のステップを既存の単発要求経路で取得する。
+void MainWindow::startMCPGlyphRefresh()
+{
+    const auto check = checkMCPGlyphRefresh();
+    if( check.code == QStringLiteral( "server_disconnected" ) )
+    {
+        finishMCPGlyph( check.code, check.message );
+        return;
+    }
+    if( !m_object_editor->requestGlyphSameTimeStepReplace() )
+    {
+        finishMCPGlyph( "glyph_apply_failed", "Could not send the Glyph replacement request." );
+        return;
+    }
+    if( !check.code.isEmpty() )
+    {
+        finishMCPGlyph( check.code, check.message );
+        return;
+    }
+
+    if( m_time_step_control_tool_bar->appliedTimeStep() != m_mcp_glyph_initial_step )
+    {
+        finishMCPGlyph( "time_step_mismatch", "The displayed time step changed while waiting for Glyph Apply." );
+        return;
+    }
+    const auto refreshId = QUuid::createUuid().toString( QUuid::WithoutBraces );
+    m_mcp_glyph_refresh_id = refreshId;
+    m_mcp_glyph_time_step = m_mcp_glyph_initial_step;
+    m_mcp_glyph_timer.start( 100000 );
+    if( !m_time_step_control_tool_bar->requestSingleTimeStep( m_mcp_glyph_time_step, refreshId ) )
+        finishMCPGlyph( "data_request_in_progress", "Another time step data request is still in progress." );
+}
+
+// 待機を解除して元の要求に一度だけ通知する。
+void MainWindow::finishMCPGlyph( const QString& code, const QString& message )
+{
+    if( m_mcp_glyph_request_id.isEmpty() ) return;
+    const auto id = m_mcp_glyph_request_id;
+    m_mcp_glyph_request_id.clear();
+    m_mcp_glyph_timer.stop();
+    const auto refreshId = m_mcp_glyph_refresh_id;
+    m_mcp_glyph_refresh_id.clear();
+    m_object_editor->cancelGlyphRefresh( refreshId );
+    const auto result = code.isEmpty() ? mcpGlyphResult( m_mcp_glyph_changed, m_mcp_glyph_time_step ) : QVariantMap{};
+    const auto detail = !code.isEmpty() && m_mcp_glyph_applied.isValid()
+        ? QStringLiteral( "The Glyph settings were applied. " ) + message : message;
+    m_mcp_glyph_time_step = -1;
+    m_mcp_glyph_applied = {};
+    emit mcpCommandCompleted( id, result, code, detail, {} );
+}
+
+// 始点・終点と分割数を検証し、対応する Apply 応答まで要求を保留する。
+MainWindow::MCPCommandResult MainWindow::handleMCPSetPlotOverLinePoints( const QString& requestId, const QJsonObject& arguments )
+{
+    const auto enabled = arguments.value( QString::fromUtf8( Protocol::Key::Enable ) );
+    const auto resolution = arguments.value( QString::fromUtf8( Protocol::Key::Resolution ) );
+    const auto start = arguments.value( QString::fromUtf8( Protocol::Key::StartCoords ) );
+    const auto end = arguments.value( QString::fromUtf8( Protocol::Key::EndCoords ) );
+    if ( !enabled.isBool() || arguments.size() != 1 + !resolution.isUndefined() + !start.isUndefined() + !end.isUndefined() )
+        return { {}, "invalid_arguments", "Specify boolean Enable and only Resolution, StartCoords and EndCoords." };
+    if ( ( enabled.toBool() || !resolution.isUndefined() ) &&
+         ( !resolution.isDouble() || resolution.toDouble() != resolution.toInt() ) )
+        return { {}, "invalid_arguments", "Specify an integer Resolution." };
+    for ( const auto& point : { start, end } )
+    {
+        if ( !enabled.toBool() && point.isUndefined() ) continue;
+        if ( point.toArray().size() != 3 )
+            return { {}, "invalid_arguments", "Specify three coordinates per point (X, Y, Z)." };
+        for ( const auto& coord : point.toArray() )
+            if ( !coord.isDouble() || !std::isfinite( coord.toDouble() ) )
+                return { {}, "invalid_arguments", "Coordinates must be finite numbers." };
+    }
+
+    const auto error = m_plot_over_line_editor->applyPoints( requestId, arguments );
+    if ( !error.isEmpty() ) return { {}, "plot_over_line_apply_failed", error };
+    return { {}, {}, {}, {}, true };
+}
+
+// 要求件数を検証し、グラフに蓄積済みの結果を即時に返す。
+MainWindow::MCPCommandResult MainWindow::handleMCPGetPlotOverTimeResult( const QString&, const QJsonObject& arguments )
+{
+    const int count = arguments.value( QString::fromUtf8( Protocol::Key::McpPlotTimeStepCount ) ).toInt( -1 );
+    if ( arguments.size() != 1 || count < 0 )
+        return { {}, "invalid_arguments", "Specify a TimeStepCount integer from 0 to 2147483647." };
+
+    return { m_plot_over_time_editor->plotResults( count ), {}, {} };
+}
+
+// 観測点と ON/OFF を検証して Editor に渡し、Apply 応答まで要求を保留する。
+MainWindow::MCPCommandResult MainWindow::handleMCPSetPlotOverTimePoint( const QString& requestId, const QJsonObject& arguments )
+{
+    const auto enabled = arguments.value( QString::fromUtf8( Protocol::Key::Enable ) );
+    const auto coords = arguments.value( QString::fromUtf8( Protocol::Key::Coords ) ).toArray();
+    if ( arguments.size() != 2 || !enabled.isBool() || coords.size() != 3 )
+        return { {}, "invalid_arguments", "Specify boolean Enable and three Coords numbers (X, Y, Z)." };
+    for ( const auto& coord : coords )
+    {
+        const double value = coord.toDouble();
+        if ( !coord.isDouble() || !std::isfinite( value ) || std::abs( value ) > 1000000.0 )
+            return { {}, "invalid_arguments", "Each Coords value must be a finite number from -1000000 to 1000000." };
+    }
+
+    const auto error = m_plot_over_time_editor->applyPoint(
+        enabled.toBool(), coords.at( 0 ).toDouble(), coords.at( 1 ).toDouble(), coords.at( 2 ).toDouble(), requestId );
+    if ( !error.isEmpty() ) return { {}, "plot_over_time_apply_failed", error };
+    return { {}, {}, {}, {}, true };
 }
 
 // GUIスレッドで可視化領域を撮影し、画像または取得エラーを返す。
@@ -753,6 +1223,123 @@ MainWindow::MCPCommandResult MainWindow::handleMCPSetRepetitionLevel( const QStr
         return { {}, "invalid_arguments", "repetition_level must be an integer in the repetition control's range" };
     }
     return { {}, "permission_denied", "Repetition level control is disabled for this client" };
+}
+
+// Image Capture の引数を検証して反映し、画面から読み戻した設定を返す。
+MainWindow::MCPCommandResult MainWindow::handleMCPSetAnimationImageCapture( const QString&, const QJsonObject& arguments )
+{
+    const auto captureKey = QString::fromUtf8( Protocol::Key::McpAnimationCapture );
+    const auto fileNameKey = QString::fromUtf8( Protocol::Key::McpAnimationImageFileName );
+    const auto capture = arguments.value( captureKey );
+    const auto fileName = arguments.value( fileNameKey );
+    if( arguments.size() != 2 || !capture.isBool() || !fileName.isString() )
+        return { {}, "invalid_arguments", "Specify a boolean image_capture and a string image_file_name." };
+
+    if( !m_animation_control->setImageCapture( capture.toBool(), fileName.toString() ) )
+        return { {}, "invalid_arguments", "image_file_name must be a base name that fits the file name field." };
+
+    return { {
+        { captureKey, m_animation_control->imageCaptureEnabled() },
+        { fileNameKey, m_animation_control->imageFileName() }
+    }, {}, {} };
+}
+
+// UI の許容範囲で Interpolation を設定し、反映後の値を返す。
+MainWindow::MCPCommandResult MainWindow::handleMCPSetAnimationInterpolation( const QString&, const QJsonObject& arguments )
+{
+    const auto key = QString::fromUtf8( Protocol::Key::McpAnimationInterpolation );
+    if( arguments.size() != 1 || !m_animation_control->setInterpolation( arguments.value( key ).toInt( -1 ) ) )
+        return { {}, "invalid_arguments", "interpolation must be an integer in the animation control's range." };
+
+    return { { { key, m_animation_control->interpolation() } }, {}, {} };
+}
+
+// 現在のビューを末尾に登録し、今回の操作で 1 件増えたことを確認して件数を返す。
+MainWindow::MCPCommandResult MainWindow::handleMCPGetAnimationKeyFrame( const QString&, const QJsonObject& )
+{
+    const qsizetype before = m_animation_control->totalKeyFrames();
+    m_animation_control->onAddKeyFrameAdd( m_screen->scene()->objectManager()->xform() );
+    const qsizetype after = m_animation_control->totalKeyFrames();
+    if( after - before != 1 )
+        return { {}, "key_frame_add_failed", "The keyframe count did not increase by one." };
+
+    return { { { QString::fromUtf8( Protocol::Key::McpTotalKeyFrames ), qint64( after ) } }, {}, {} };
+}
+
+// 末尾を削除し、今回の操作で 1 件減ったことを確認して件数を返す。
+MainWindow::MCPCommandResult MainWindow::handleMCPDeleteAnimationKeyFrame( const QString&, const QJsonObject& )
+{
+    const qsizetype before = m_animation_control->totalKeyFrames();
+    if( before == 0 )
+        return { {}, "no_key_frames", "There are no animation keyframes to delete." };
+
+    m_animation_control->onRemoveLastKeyFrame();
+    const qsizetype after = m_animation_control->totalKeyFrames();
+    if( before - after != 1 )
+        return { {}, "key_frame_delete_failed", "The keyframe count did not decrease by one." };
+
+    return { { { QString::fromUtf8( Protocol::Key::McpTotalKeyFrames ), qint64( after ) } }, {}, {} };
+}
+
+// 一覧を空にし、削除後の件数が 0 であることを確認して返す。
+MainWindow::MCPCommandResult MainWindow::handleMCPDeleteAnimationAllKeyFrames( const QString&, const QJsonObject& )
+{
+    m_animation_control->onClearKeyFrame();
+    const qsizetype after = m_animation_control->totalKeyFrames();
+    if( after != 0 )
+        return { {}, "key_frame_delete_failed", "The keyframe list is not empty after clearing it." };
+
+    return { { { QString::fromUtf8( Protocol::Key::McpTotalKeyFrames ), qint64( after ) } }, {}, {} };
+}
+
+// 再生を開始または停止し、切り替え後の再生状態とキーフレーム件数を返す。
+MainWindow::MCPCommandResult MainWindow::handleMCPPlayAnimation( const QString&, const QJsonObject& )
+{
+    const QString error = m_animation_control->togglePlayback();
+    if( !error.isEmpty() ) return { {}, "animation_playback_failed", error };
+
+    return { {
+        { QString::fromUtf8( Protocol::Key::McpAnimationPlaying ), m_animation_control->isPlaying() },
+        { QString::fromUtf8( Protocol::Key::McpTotalKeyFrames ), qint64( m_animation_control->totalKeyFrames() ) }
+    }, {}, {} };
+}
+
+// アニメーションのファイルパス引数を取得し、形式が不正なら空文字列を返す。
+static QString animationFilePath( const QJsonObject& arguments )
+{
+    if( arguments.size() != 1 ) return {};
+    const QString path = arguments.value( QString::fromUtf8( Protocol::Key::McpAnimationFilePath ) ).toString();
+    if( path.trimmed().isEmpty() || path.contains( QChar::Null ) || path.endsWith( '/' ) || path.endsWith( '\\' ) )
+        return {};
+    return path;
+}
+
+// キーフレームを .anim ファイルに確定し、確認した出力先を返す。
+MainWindow::MCPCommandResult MainWindow::handleMCPSaveAnimationKeyFrames( const QString&, const QJsonObject& arguments )
+{
+    const QString path = animationFilePath( arguments );
+    if( path.isEmpty() ) return { {}, "invalid_arguments", "Specify file_path as a nonempty file name or path." };
+
+    QString savedPath;
+    const QString error = m_animation_control->saveKeyFrames( path, savedPath );
+    if( !error.isEmpty() ) return { {}, "animation_save_failed", error };
+
+    return { { { QString::fromUtf8( Protocol::Key::McpAnimationFilePath ), savedPath } }, {}, {} };
+}
+
+// .anim の全件読み込みと一覧の置き換えを完了し、更新後の両方の件数を返す。
+MainWindow::MCPCommandResult MainWindow::handleMCPLoadAnimationKeyFrames( const QString&, const QJsonObject& arguments )
+{
+    const QString path = animationFilePath( arguments );
+    if( path.isEmpty() ) return { {}, "invalid_arguments", "Specify file_path as a nonempty file name or path." };
+
+    const QString error = m_animation_control->loadKeyFrames( path );
+    if( !error.isEmpty() ) return { {}, "animation_load_failed", error };
+
+    return { {
+        { QString::fromUtf8( Protocol::Key::McpTotalKeyFrames ), qint64( m_animation_control->totalKeyFrames() ) },
+        { QString::fromUtf8( Protocol::Key::McpTotalAnimationFrames ), m_animation_control->totalAnimationFrames() }
+    }, {}, {} };
 }
 
 // ポイントサイズの引数を検証して適用し、ウィジェットから読み戻した値またはエラーを返す。
@@ -1215,6 +1802,8 @@ MainWindow::MCPCommandResult MainWindow::handleMCPInitialize( const QString& req
     const auto samplingValue = arguments.value( QString::fromUtf8( Protocol::Key::SamplingType ) );
     const auto volumePath = arguments.value( QString::fromUtf8( Protocol::Key::VolumeDataFilePath ) );
     const auto transferFunctionPath = arguments.value( QString::fromUtf8( Protocol::Key::TransferFunctionFilePath ) );
+    const auto camConnectivityPath = arguments.value( QString::fromUtf8( Protocol::Key::CamConnectivityFilePath ) );
+    const auto slacModePattern = arguments.value( QString::fromUtf8( Protocol::Key::SlacModeFilePattern ) );
     if( !volumePath.isUndefined() && ( !volumePath.isString() || volumePath.toString().trimmed().isEmpty() ) )
         return { {}, "invalid_arguments", "Specify a non-empty volume_data_file_path or omit it to use the Communication setting." };
 
@@ -1222,8 +1811,16 @@ MainWindow::MCPCommandResult MainWindow::handleMCPInitialize( const QString& req
         ( !transferFunctionPath.isString() || transferFunctionPath.toString().trimmed().isEmpty() ) )
         return { {}, "invalid_arguments", "Specify a non-empty transfer_function_file_path or omit it." };
 
+    if( !camConnectivityPath.isUndefined() &&
+        ( !camConnectivityPath.isString() || camConnectivityPath.toString().trimmed().isEmpty() ) )
+        return { {}, "invalid_arguments", "Specify a non-empty cam_connectivity_file_path or omit it." };
+
+    if( !slacModePattern.isUndefined() &&
+        ( !slacModePattern.isString() || slacModePattern.toString().trimmed().isEmpty() ) )
+        return { {}, "invalid_arguments", "Specify a non-empty slac_mode_file_pattern or omit it." };
+
     const int knownArguments = !volumePath.isUndefined() + !modeValue.isUndefined() + !samplingValue.isUndefined() +
-                               !transferFunctionPath.isUndefined();
+                               !transferFunctionPath.isUndefined() + !camConnectivityPath.isUndefined() + !slacModePattern.isUndefined();
     if( arguments.size() != knownArguments )
         return { {}, "invalid_arguments", "Initialize received an unknown argument." };
 
@@ -1241,10 +1838,60 @@ MainWindow::MCPCommandResult MainWindow::handleMCPInitialize( const QString& req
         return { {}, "invalid_arguments", "sampling_type must be Uniform, Metropolis, or Rejection." };
 
     m_communication->initializeFromMCP( requestId, mode, sampling, volumePath.toString(),
-                                       transferFunctionPath.toString() );
+                                       transferFunctionPath.toString(), camConnectivityPath.toString(), slacModePattern.toString() );
     MCPCommandResult response;
     response.deferred = true;
     return response;
+}
+
+// User ID を検証し、操作権限の移譲結果を Communication から受け取る。
+MainWindow::MCPCommandResult MainWindow::handleMCPTransferOperator( const QString& requestId, const QJsonObject& arguments )
+{
+    const int userID = arguments.value( QString::fromUtf8( Protocol::Key::UserID ) ).toInt( -1 );
+    if( userID < 0 ) return { {}, "invalid_arguments", "Specify a nonnegative integer User ID." };
+    m_communication->transferOperator( userID, requestId );
+    return { {}, {}, {}, {}, true };
+}
+
+// チャット送信を要求し、Chat Log への反映結果を Communication から受け取る。
+MainWindow::MCPCommandResult MainWindow::handleMCPSendChat( const QString& requestId, const QJsonObject& arguments )
+{
+    const auto text = arguments.value( QString::fromUtf8( Protocol::Key::Text ) ).toString();
+    if( text.trimmed().isEmpty() ) return { {}, "invalid_arguments", "Specify a nonempty chat message." };
+    m_communication->sendChat( text, requestId );
+    return { {}, {}, {}, {}, true };
+}
+
+// Chat Log に表示されたチャットと入退室通知を返す。
+MainWindow::MCPCommandResult MainWindow::handleMCPGetChatLog( const QString&, const QJsonObject& )
+{
+    return { { { QString::fromUtf8( Protocol::Key::McpChatLog ), m_communication->chatLog() } }, {}, {} };
+}
+
+// 現在の視点の共有を要求し、共有一覧への反映結果を Communication から受け取る。
+MainWindow::MCPCommandResult MainWindow::handleMCPAddShareView( const QString& requestId, const QJsonObject& )
+{
+    m_communication->shareView( requestId );
+    return { {}, {}, {}, {}, true };
+}
+
+// Communication の共有一覧を表示順に返す。
+MainWindow::MCPCommandResult MainWindow::handleMCPGetShareList( const QString&, const QJsonObject& )
+{
+    return { { { QString::fromUtf8( Protocol::Key::McpShareList ), m_communication->shareList() } }, {}, {} };
+}
+
+// 指定された共有視点を画面へ適用し、適用完了後の共有一覧を返す。
+MainWindow::MCPCommandResult MainWindow::handleMCPApplyShareView( const QString&, const QJsonObject& arguments )
+{
+    const int userID = arguments.value( QString::fromUtf8( Protocol::Key::UserID ) ).toInt( -1 );
+    if( userID < 0 ) return { {}, "invalid_arguments", "Specify a nonnegative integer User ID." };
+    const auto result = m_communication->applyShareView( userID );
+    if( result == Communication::ApplyShareViewResult::NotFound )
+        return { {}, "share_view_not_found", "No shared view matches the specified User ID." };
+    if( result == Communication::ApplyShareViewResult::Failed )
+        return { {}, "communication_apply_failed", "The shared view could not be confirmed on the screen." };
+    return { { { QString::fromUtf8( Protocol::Key::McpShareList ), m_communication->shareList() } }, {}, {} };
 }
 
 // 成功応答に対応する UUID と形式のアイテムを Object Editor で確認し、MCP 要求の結果を返す。
@@ -1319,6 +1966,13 @@ void MainWindow::stopMCP()
     m_mcp_play_back_control_timer.stop();
     m_mcp_play_back_control_request_id.clear();
     m_mcp_play_back_control_button.clear();
+    m_mcp_glyph_timer.stop();
+    m_mcp_glyph_request_id.clear();
+    m_object_editor->cancelGlyphRefresh( m_mcp_glyph_refresh_id );
+    m_mcp_glyph_refresh_id.clear();
+    m_mcp_glyph_time_step = -1;
+    m_mcp_glyph_applied = {};
+    m_glyph_editor->cancelMCPApply( true );
 #endif
 }
 
@@ -1389,6 +2043,7 @@ void MainWindow::onUpdateNumberOfVector( const int numberOfVector )
         }
         else
         {
+            m_glyph_editor->onUpdateNumberOfVector( numberOfVector );
             m_glyph_editor_action->setEnabled( false );
         }
     }
@@ -1466,6 +2121,7 @@ void MainWindow::initializeToolBar()
     if( m_time_step_control_tool_bar )
     {
         connect( m_time_step_control_tool_bar, &TimeStepControlToolBar::requestDataAt       , m_object_editor             , &ObjectEditor::onRequestDataAt );
+        connect( m_time_step_control_tool_bar, &TimeStepControlToolBar::requestGlyphDataAt, m_object_editor, &ObjectEditor::onRequestDataAtWithId );
         connect( m_time_step_control_tool_bar, &TimeStepControlToolBar::dataRequestCompleted, m_play_back_control_tool_bar, &PlayBackControlToolBar::onDataRequestCompleted );
         connect( m_time_step_control_tool_bar, &TimeStepControlToolBar::dataRequestCompleted, m_total_particles_tool_bar  , &TotalParticlesToolBar::onUpdateTotalParticles );
         connect( m_time_step_control_tool_bar, &TimeStepControlToolBar::dataRequestCompleted, m_preference                , &Preference::onDataRequestCompleted );
@@ -1632,6 +2288,8 @@ void MainWindow::initializeCommunication()
 
         // NOTE:バイナリソケット用
         connect( m_communication, &Communication::unpack, m_object_editor, &ObjectEditor::onUnpack );
+        connect( m_communication, &Communication::glyphRefreshData, m_object_editor, &ObjectEditor::onGlyphRefreshData );
+        connect( m_communication, &Communication::glyphRefreshFailed, m_object_editor, &ObjectEditor::onGlyphRefreshFailed );
 
         // NOTE:テキストソケット用        
         connect( m_communication, &Communication::receiveTimeStepControlParameter , m_time_step_control_tool_bar, &TimeStepControlToolBar::onReceiveTimeStepControlParameter );
@@ -1716,6 +2374,8 @@ void MainWindow::initializePlotOverTimeEditor()
         m_plot_over_time_editor->adjustSize();
         m_plot_over_time_editor->close();
         addDockWidget( Qt::LeftDockWidgetArea, m_plot_over_time_editor );
+        connect( m_plot_over_time_editor, &PlotOverTimeEditor::updateStatusBarMessage,
+                 this, &MainWindow::onUpdateStatusBarMessage );
     }
 }
 

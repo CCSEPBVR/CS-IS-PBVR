@@ -33,11 +33,16 @@ def register_tools(mcp: FastMCP, transport: FileTransport) -> None:
           previous / next は Next Time Step を基準に 1 ステップ戻る / 進む。
           初回表示前の previous / next は Next Time Step に設定されたステップを表示する。
           jump は Next Time Step に設定されたステップを表示する。initialize 後の初回表示にも使える。
+          CS で Plot Over Line / Plot Over Time を ON にして Apply した後のグラフ更新にも使う。
+          同じステップで再計算するには、Next Time Step が現在の表示ステップと一致することを確認し、
+          next で先に進めず jump を使う。
           reverse / play は Step Interval の時間間隔で 1 ステップずつ逆再生 / 再生する。
           keepLast は利用可能な最大ステップに Max 欄を更新し、そのステップを表示する。
           IS モードでは、シミュレーションの進行とともに更新される最新ステップに追従する。
           loop は折り返し設定を切り替える。ON のとき、再生は上端から下端、逆再生は下端から上端に戻る。
           reverse、play、keepLast、loop は押すたびに ON / OFF を切り替える。
+          get_state の result.play_back_control で reverse、play、keep_last（keepLast に対応）、loop を確認し、
+          目的の状態と異なる場合だけ押す。停止後も data_request_pending が true ならデータ要求が残っている。
           通常の GUI 操作で reverse、play、keepLast を ON にした後に操作できるのは、ON のボタン自身と loop。
           keepLast が ON の間も loop は切り替えられる。別のモードを開始したり単発操作を行ったりするには、
           先に ON のボタンをもう一度押して OFF にする。GUI で無効なボタンは操作できない。

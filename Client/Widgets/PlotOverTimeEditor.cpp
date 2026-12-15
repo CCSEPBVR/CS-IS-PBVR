@@ -120,6 +120,13 @@ PlotOverTimeEditor::PlotOverTimeEditor( kvs::qt::jaea::Screen* screen, WebSocket
 
     onOperatorStateUpdate( m_is_operator );
     setPointCoords( 0.0, 0.0, 0.0 );
+    m_applied_point = QJsonArray{ 0.0, 0.0, 0.0 };
+    m_applied_translation = displayedTranslation();
+    m_apply_timer.setSingleShot( true );
+    m_apply_timer.setInterval( 110000 );
+    connect( &m_apply_timer, &QTimer::timeout, this, [this]() {
+        finishApply( "plot_over_time_apply_timeout", "Timed out waiting for the Plot Over Time Apply response." );
+    } );
     m_plot_inited = true;
 }
 
@@ -130,16 +137,25 @@ PlotOverTimeEditor::~PlotOverTimeEditor()
 
 void PlotOverTimeEditor::reset()
 {
+    if ( !m_pending_apply.isEmpty() )
+        finishApply( "plot_over_time_apply_interrupted", "The Plot Over Time session was reset during Apply." );
     m_applied_observation = QJsonObject();
-    m_applied_point = QJsonArray();
-    m_pending_apply.clear();
+    m_has_server_settings = false;
+    m_applied_enabled = false;
+    m_applied_variable.clear();
+    m_variable_list.clear();
+    const QSignalBlocker blocker( ui->displayGraphComboBox );
+    ui->displayGraphComboBox->clear();
     m_calculation_state = "idle";
     clearPlot();
     m_auto_fit = true;
     updateCalculationStatus();
 
     onOperatorStateUpdate( false );
+    ui->plotOverTimeCheckBox->setChecked( false );
     setPointCoords( 0.0, 0.0, 0.0 );
+    m_applied_point = QJsonArray{ 0.0, 0.0, 0.0 };
+    m_applied_translation = displayedTranslation();
 }
 
 void PlotOverTimeEditor::onOperatorStateUpdate( const bool operatorState )
@@ -148,7 +164,7 @@ void PlotOverTimeEditor::onOperatorStateUpdate( const bool operatorState )
 
     ui->plotOverTimeCheckBox->setEnabled( m_is_operator );
     ui->pointGroupBox->setEnabled( m_is_operator );
-    ui->applyPushButton->setEnabled( m_is_operator );
+    ui->applyPushButton->setEnabled( m_is_operator && m_pending_apply.isEmpty() );
 }
 
 void PlotOverTimeEditor::onUpdateNumberOfVector( const int numberOfVector )
@@ -165,6 +181,7 @@ void PlotOverTimeEditor::onUpdateNumberOfVector( const int numberOfVector )
     ui->displayGraphComboBox->addItems( m_variable_list );
     ui->displayGraphComboBox->setCurrentIndex( 0 );
     ui->displayGraphComboBox->blockSignals( false );
+    if ( m_applied_variable.isEmpty() ) m_applied_variable = ui->displayGraphComboBox->currentText();
 
     // Metadata may arrive after the reconnect snapshot; retain received samples.
     if ( !m_samples.isEmpty() ) redrawPlotFromBuffers( 0 );
@@ -328,43 +345,55 @@ void PlotOverTimeEditor::onReceivePlotOverTimeParameter( const QJsonObject& payl
     const auto kSamples = key(Protocol::Key::Samples);
     const bool ownAcknowledgement = !m_pending_apply.isEmpty() &&
         payload.value(key(Protocol::Key::ApplyId)).toString() == m_pending_apply;
+    const auto status = payload.value(key(Protocol::Key::Status));
+    if ( status.isBool() && !status.toBool() )
+    {
+        if ( ownAcknowledgement )
+            finishApply( "plot_over_time_apply_failed", payload.value(key(Protocol::Key::Message)).toString() );
+        return;
+    }
+
+    const auto enabled = payload.value(key(Protocol::Key::Enable));
+    const auto coords = payload.value(kCoords).toArray();
+    const bool hasSettings = enabled.isBool() && coords.size() == 3;
+    if ( ownAcknowledgement && !hasSettings )
+    {
+        finishApply( "plot_over_time_apply_failed", "The Plot Over Time Apply response is missing settings." );
+        return;
+    }
 
     if ( payload.contains(kApplied) )
     {
         const auto applied = payload.value(kApplied).toObject();
-        const auto datasetKey = key(Protocol::Key::DatasetId);
-        const bool newDataset = applied.value(datasetKey) != m_applied_observation.value(datasetKey);
-        // Earlier Apply acknowledgements must not undo a more recent local Apply.
-        if ( !m_pending_apply.isEmpty() && !ownAcknowledgement && !newDataset ) return;
         if ( applied != m_applied_observation ) clearPlot();
         m_applied_observation = applied;
-        m_applied_point = applied.value(kCoords).toArray();
-        if ( ownAcknowledgement || newDataset ) m_pending_apply.clear();
     }
-    else if ( payload.contains(kCoords) )
+    else if ( hasSettings )
     {
         m_calculation_state = "idle";
         // Legacy IS settings have no CS observation metadata.
-        const auto point = payload.value(kCoords).toArray();
         // Retain IS history across observation point changes.
         m_applied_observation = QJsonObject();
-        m_applied_point = point;
-        m_pending_apply.clear();
     }
 
-    // An acknowledgement updates applied state, without overwriting draft edits
+    // A GUI acknowledgement updates applied state, without overwriting draft edits
     // made while it was in flight. Remote settings still update the marker.
-    if ( !ownAcknowledgement )
+    if ( hasSettings && ( ownAcknowledgement || status.toBool() || !m_has_server_settings ||
+                          coords != m_applied_point || enabled.toBool() != m_applied_enabled ) )
     {
-        if ( payload.contains(key(Protocol::Key::Enable)) )
-            ui->plotOverTimeCheckBox->setChecked( payload.value(key(Protocol::Key::Enable)).toBool() );
-        if ( payload.contains(kCoords) )
+        m_has_server_settings = true;
+        m_applied_enabled = enabled.toBool();
+        m_applied_point = coords;
+        if ( ownAcknowledgement && m_pending_mcp_request.isEmpty() )
         {
-            const auto coords = payload.value(kCoords).toArray();
-            if ( coords.size() == 3 )
-            {
-                setPointCoords( coords[0].toDouble(), coords[1].toDouble(), coords[2].toDouble() );
-            }
+            m_applied_translation = m_pending_translation;
+            if ( !m_pending_variable.isEmpty() ) m_applied_variable = m_pending_variable;
+        }
+        else
+        {
+            ui->plotOverTimeCheckBox->setChecked( m_applied_enabled );
+            setPointCoords( coords[0].toDouble(), coords[1].toDouble(), coords[2].toDouble() );
+            m_applied_translation = displayedTranslation();
         }
     }
 
@@ -408,6 +437,7 @@ void PlotOverTimeEditor::onReceivePlotOverTimeParameter( const QJsonObject& payl
     if ( !m_samples.isEmpty() )
         redrawPlotFromBuffers( ui->displayGraphComboBox->currentIndex() );
     updateCalculationStatus();
+    if ( ownAcknowledgement ) finishApply( {}, {} );
 }
 
 void PlotOverTimeEditor::clearPlot()
@@ -443,7 +473,7 @@ void PlotOverTimeEditor::updateCalculationStatus()
 
 void PlotOverTimeEditor::onDrawVRPlotOverTime( kvs::Real32 coordArray[ 2 * 3 ] )
 {
-    if( !m_web_sockets->isConnected() ) return;
+    if( !m_web_sockets->isConnected() || !m_is_operator || !m_pending_apply.isEmpty() ) return;
 
     setPointCoords( coordArray[0], coordArray[1], coordArray[2] );
 
@@ -452,7 +482,7 @@ void PlotOverTimeEditor::onDrawVRPlotOverTime( kvs::Real32 coordArray[ 2 * 3 ] )
 
 void PlotOverTimeEditor::onToggleShowHideVRPlotOverTime()
 {
-    if( !m_web_sockets->isConnected() ) return;
+    if( !m_web_sockets->isConnected() || !m_is_operator || !m_pending_apply.isEmpty() ) return;
     ui->plotOverTimeCheckBox->setChecked( !ui->plotOverTimeCheckBox->isChecked() );
     onApply();
 }
@@ -481,6 +511,7 @@ void PlotOverTimeEditor::redrawPlotFromBuffers( int index, bool resetView )
         ui->displayGraphComboBox->setCurrentIndex(std::max(0, std::min(index, nvariables - 1)));
     }
     index = std::max(0, std::min(index, nvariables - 1));
+    if ( m_applied_variable.isEmpty() ) m_applied_variable = ui->displayGraphComboBox->itemText( index );
     const double missing = std::numeric_limits<double>::quiet_NaN();
     m_time_buffer.clear();
     m_value_buffers = QVector<QVector<double>>(nvariables);
@@ -569,31 +600,113 @@ void PlotOverTimeEditor::onPlotOverTimeCheckBox()
 
 void PlotOverTimeEditor::onApply()
 {
-    if ( !m_web_sockets->isConnected() ) return;
-    const auto kCoords = QString::fromUtf8(Protocol::Key::Coords);
-    // The interpolator uses float coordinates. Compare/send that exact condition.
+    const auto message = applyPoint( ui->plotOverTimeCheckBox->isChecked(), m_x_coord, m_y_coord, m_z_coord, {} );
+    if ( !message.isEmpty() ) emit updateStatusBarMessage( message );
+}
+
+// Coords で観測点を指定し、GUI と MCP 共通の Apply 要求を送る。送信できない場合は理由を返す。
+QString PlotOverTimeEditor::applyPoint( bool enabled, double x, double y, double z, const QString& requestId )
+{
+    if ( !m_web_sockets->isConnected() ) return "The PBVR server is disconnected.";
+    if ( !m_has_server_settings ) return "Initialize the PBVR server connection before applying Plot Over Time settings.";
+    if ( !m_is_operator ) return "Plot Over Time controls are disabled for this client.";
+    if ( !m_pending_apply.isEmpty() ) return "A Plot Over Time Apply is already pending.";
+
+    // The interpolator uses float coordinates. Send that exact condition.
     QJsonArray coords;
-    coords.append(static_cast<double>(static_cast<float>(m_x_coord)));
-    coords.append(static_cast<double>(static_cast<float>(m_y_coord)));
-    coords.append(static_cast<double>(static_cast<float>(m_z_coord)));
-    // Only CS starts a new plot when the observation point changes.
-    if ( !m_applied_observation.isEmpty() && coords != m_applied_point )
+    for ( double coordinate : { x, y, z } )
     {
-        clearPlot();
-        m_calculation_state = ui->plotOverTimeCheckBox->isChecked() ? "pending" : "idle";
+        if ( !std::isfinite( coordinate ) || std::abs( coordinate ) > std::numeric_limits<float>::max() )
+            return "Plot Over Time coordinates must be finite and representable as floats.";
+        coords.append( static_cast<double>( static_cast<float>( coordinate ) ) );
     }
-    m_applied_point = coords;
-    QJsonObject message;
-    message.insert(QString::fromUtf8(Protocol::Key::Event), QString::fromUtf8(Protocol::Events::PlotOverTimeParameter));
-    message.insert(QString::fromUtf8(Protocol::Key::Enable), ui->plotOverTimeCheckBox->isChecked());
-    message.insert(kCoords, coords);
-    if ( !m_applied_observation.isEmpty() )
+
+    const auto applyId = QUuid::createUuid().toString( QUuid::WithoutBraces );
+    const QJsonObject message{
+        { QString::fromUtf8( Protocol::Key::Event ), QString::fromUtf8( Protocol::Events::PlotOverTimeParameter ) },
+        { QString::fromUtf8( Protocol::Key::Enable ), enabled },
+        { QString::fromUtf8( Protocol::Key::Coords ), coords },
+        { QString::fromUtf8( Protocol::Key::ApplyId ), applyId }
+    };
+    if ( m_web_sockets->text()->sendTextMessage( QJsonDocument( message ).toJson( QJsonDocument::Compact ) ) <= 0 )
+        return "Failed to send the Plot Over Time Apply request.";
+
+    m_pending_apply = applyId;
+    m_pending_mcp_request = requestId;
+    if ( requestId.isEmpty() )
     {
-        m_applied_observation.insert(kCoords, coords);
-        m_pending_apply = QUuid::createUuid().toString(QUuid::WithoutBraces);
-        message.insert(QString::fromUtf8(Protocol::Key::ApplyId), m_pending_apply);
+        m_pending_translation = displayedTranslation();
+        m_pending_variable = ui->displayGraphComboBox->currentText();
     }
-    m_web_sockets->text()->sendTextMessage(QJsonDocument(message).toJson(QJsonDocument::Compact));
-    updateCalculationStatus();
+    ui->applyPushButton->setEnabled( false );
+    m_apply_timer.start();
     // Apply only transfers settings; it never requests a time-step update.
+    return {};
+}
+
+// Translation 欄の表示値を X、Y、Z の順に返す。
+QJsonArray PlotOverTimeEditor::displayedTranslation() const
+{
+    return { ui->pointTranslationXDoubleSpinBox->value(),
+             ui->pointTranslationYDoubleSpinBox->value(),
+             ui->pointTranslationZDoubleSpinBox->value() };
+}
+
+// 初期設定または最後に適用を確認した設定を返す。
+QVariantMap PlotOverTimeEditor::appliedSettings() const
+{
+    return {
+        { QString::fromUtf8( Protocol::Key::McpPlotEnabled ), m_applied_enabled },
+        { QString::fromUtf8( Protocol::Key::McpPlotVariable ), m_applied_variable.isEmpty() ? QVariant() : QVariant( m_applied_variable ) },
+        { QString::fromUtf8( Protocol::Key::McpPlotTranslation ), m_applied_translation.toVariantList() },
+        { QString::fromUtf8( Protocol::Key::McpPlotCoords ), m_applied_point.toVariantList() }
+    };
+}
+
+// 最新の count 件の実ステップと全物理量を、ステップ番号の昇順で返す。
+QVariantMap PlotOverTimeEditor::plotResults( int count ) const
+{
+    const auto returned = std::min<qsizetype>( count, m_samples.size() );
+    auto it = m_samples.constEnd();
+    for ( qsizetype i = 0; i < returned; ++i ) --it;
+
+    QJsonArray samples;
+    for ( ; it != m_samples.constEnd(); ++it )
+    {
+        QJsonArray values;
+        for ( double value : it.value() )
+            values.append( std::isfinite( value ) ? QJsonValue( value ) : QJsonValue( QJsonValue::Null ) );
+        samples.append( QJsonObject{
+            { QString::fromUtf8( Protocol::Key::McpPlotTimeStep ), it.key() },
+            { QString::fromUtf8( Protocol::Key::McpPlotValues ), values }
+        } );
+    }
+    return {
+        { QString::fromUtf8( Protocol::Key::McpPlotRequestedCount ), count },
+        { QString::fromUtf8( Protocol::Key::McpPlotReturnedCount ), static_cast<int>( returned ) },
+        { QString::fromUtf8( Protocol::Key::McpPlotSamples ), samples.toVariantList() }
+    };
+}
+
+// Apply の待機を解除し、MCP の要求元または GUI に結果を通知する。
+void PlotOverTimeEditor::finishApply( const QString& code, const QString& message )
+{
+    const auto requestId = m_pending_mcp_request;
+    m_apply_timer.stop();
+    m_pending_apply.clear();
+    m_pending_mcp_request.clear();
+    m_pending_variable.clear();
+    m_pending_translation = QJsonArray();
+    ui->applyPushButton->setEnabled( m_is_operator );
+    if ( !requestId.isEmpty() )
+    {
+        QVariantMap result;
+        if ( code.isEmpty() )
+        {
+            result.insert( QString::fromUtf8( Protocol::Key::McpPlotEnabled ), m_applied_enabled );
+            result.insert( QString::fromUtf8( Protocol::Key::McpPlotCoords ), m_applied_point.toVariantList() );
+        }
+        emit mcpApplyFinished( requestId, result, code, message );
+    }
+    else if ( !code.isEmpty() ) emit updateStatusBarMessage( message );
 }

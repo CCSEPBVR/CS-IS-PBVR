@@ -172,6 +172,21 @@ private:
     static const QHash<QString, MCPCommandHandler>& mcpCommandHandlers();
     void handleMCPCommand( const QString& requestId, const QString& command, const QJsonObject& arguments );
     MCPCommandResult handleMCPGetState( const QString&, const QJsonObject& );
+    MCPCommandResult handleMCPSetGlyphParameter( const QString& requestId, const QJsonObject& arguments );
+    MCPCommandResult checkMCPGlyphRefresh() const;
+    QVariantMap mcpGlyphResult( bool changed, int timeStep ) const;
+    void startMCPGlyphRefresh();
+    void finishMCPGlyph( const QString& code = {}, const QString& message = {} );
+    MCPCommandResult handleMCPGetPlotOverLineResult( const QString&, const QJsonObject& arguments );
+    MCPCommandResult handleMCPSetPlotOverLinePoints( const QString& requestId, const QJsonObject& arguments );
+    MCPCommandResult handleMCPGetPlotOverTimeResult( const QString&, const QJsonObject& arguments );
+    MCPCommandResult handleMCPSetPlotOverTimePoint( const QString& requestId, const QJsonObject& arguments );
+    MCPCommandResult handleMCPTransferOperator( const QString& requestId, const QJsonObject& arguments );
+    MCPCommandResult handleMCPSendChat( const QString& requestId, const QJsonObject& arguments );
+    MCPCommandResult handleMCPGetChatLog( const QString&, const QJsonObject& );
+    MCPCommandResult handleMCPAddShareView( const QString& requestId, const QJsonObject& );
+    MCPCommandResult handleMCPGetShareList( const QString&, const QJsonObject& );
+    MCPCommandResult handleMCPApplyShareView( const QString&, const QJsonObject& arguments );
     MCPCommandResult handleMCPGetScreenshot( const QString&, const QJsonObject& );
     MCPCommandResult handleMCPListColorMapPresets( const QString&, const QJsonObject& );
     MCPCommandResult handleMCPSetColorMapPreset( const QString&, const QJsonObject& arguments );
@@ -181,7 +196,21 @@ private:
     MCPCommandResult handleMCPSetTransferFunctionVariable( const QString&, const QJsonObject& arguments );
     MCPCommandResult handleMCPSetColorMapSelectorToolBar( const QString&, const QJsonObject& arguments );
     MCPCommandResult handleMCPSetRepetitionLevel( const QString&, const QJsonObject& arguments );
+    MCPCommandResult handleMCPSetAnimationImageCapture( const QString&, const QJsonObject& arguments );
+    MCPCommandResult handleMCPSetAnimationInterpolation( const QString&, const QJsonObject& arguments );
+    MCPCommandResult handleMCPGetAnimationKeyFrame( const QString&, const QJsonObject& );
+    MCPCommandResult handleMCPDeleteAnimationKeyFrame( const QString&, const QJsonObject& );
+    MCPCommandResult handleMCPDeleteAnimationAllKeyFrames( const QString&, const QJsonObject& );
+    MCPCommandResult handleMCPPlayAnimation( const QString&, const QJsonObject& );
+    MCPCommandResult handleMCPSaveAnimationKeyFrames( const QString&, const QJsonObject& arguments );
+    MCPCommandResult handleMCPLoadAnimationKeyFrames( const QString&, const QJsonObject& arguments );
     MCPCommandResult handleMCPSetPointSize( const QString&, const QJsonObject& arguments );
+    MCPCommandResult handleMCPSetColorMapBar( const QString&, const QJsonObject& arguments );
+    MCPCommandResult handleMCPSetOrientationAxis( const QString&, const QJsonObject& arguments );
+    MCPCommandResult handleMCPSetBackGroundColor( const QString&, const QJsonObject& arguments );
+    MCPCommandResult handleMCPSetResolution( const QString&, const QJsonObject& arguments );
+    MCPCommandResult handleMCPSetLabel( const QString&, const QJsonObject& arguments );
+    MCPCommandResult handleMCPSetFontColor( const QString&, const QJsonObject& arguments );
     MCPCommandResult handleMCPSetShading( const QString&, const QJsonObject& arguments );
     MCPCommandResult handleMCPSetVolumeTransform( const QString&, const QJsonObject& arguments );
     MCPCommandResult handleMCPLoadObject( const QString& requestId, const QJsonObject& arguments );
@@ -210,6 +239,14 @@ private:
     QString m_mcp_play_back_control_request_id;
     QString m_mcp_play_back_control_button;
     QTimer m_mcp_play_back_control_timer;
+    QTimer m_mcp_glyph_timer;
+    QString m_mcp_glyph_request_id;
+    QVariant m_mcp_glyph_applied;
+    bool m_mcp_glyph_changed = false;
+    int m_mcp_glyph_initial_step = -1;
+    int m_mcp_glyph_time_step = -1;
+    bool m_glyph_refresh_pending = false;
+    QString m_mcp_glyph_refresh_id;
 #endif
 
     void initializeShaderAndFonts();

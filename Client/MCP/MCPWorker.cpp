@@ -41,7 +41,15 @@ void MCPWorker::fail( const QString& message )
 void MCPWorker::respond( const QJsonValue& id, const QVariantMap& state,
                          const QString& code, const QString& message )
 {
-    appendResponse( MCPProtocol::response( id, m_session, state, code, message ) );
+    const auto line = MCPProtocol::response( id, m_session, state, code, message );
+    if( line.size() - 1 > MCPProtocol::MaxResponseLineSize )
+    {
+        const QString error = "The response exceeds 1 MiB.";
+        emit logEntry( "error", "response_too_large: " + error );
+        appendResponse( MCPProtocol::response( id, m_session, {}, "response_too_large", error ) );
+        return;
+    }
+    appendResponse( line );
 }
 
 // 応答行を通信ログに追記し、要約があればドックに表示する。

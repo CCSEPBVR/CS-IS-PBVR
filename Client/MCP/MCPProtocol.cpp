@@ -19,6 +19,13 @@ QJsonObject MCPProtocol::parse( const QByteArray& line, QString& code, QString& 
     { code = "unsupported_version"; message = "Expected version 1"; }
     else if( command.toString() == QString::fromUtf8( Protocol::Events::McpGetScreenshot ) ||
              command.toString() == QString::fromUtf8( Protocol::Events::McpListColorMapPresets ) ||
+             command.toString() == QString::fromUtf8( Protocol::Events::McpGetAnimationKeyFrame ) ||
+             command.toString() == QString::fromUtf8( Protocol::Events::McpDeleteAnimationKeyFrame ) ||
+             command.toString() == QString::fromUtf8( Protocol::Events::McpDeleteAnimationAllKeyFrames ) ||
+             command.toString() == QString::fromUtf8( Protocol::Events::McpPlayAnimation ) ||
+             command.toString() == QString::fromUtf8( Protocol::Events::McpGetChatLog ) ||
+             command.toString() == QString::fromUtf8( Protocol::Events::McpAddShareView ) ||
+             command.toString() == QString::fromUtf8( Protocol::Events::McpGetShareList ) ||
              command.toString() == QString::fromUtf8( Protocol::Events::McpDisconnect ) )
     {
         const auto arguments = request.value( QString::fromUtf8( Protocol::Key::McpArguments ) );
@@ -26,7 +33,8 @@ QJsonObject MCPProtocol::parse( const QByteArray& line, QString& code, QString& 
         { code = "invalid_arguments"; message = command.toString() + " does not accept arguments"; }
     }
     else if( command.toString() == QString::fromUtf8( Protocol::Events::McpConnect ) ||
-             command.toString() == QString::fromUtf8( Protocol::Events::Initialize ) )
+             command.toString() == QString::fromUtf8( Protocol::Events::Initialize ) ||
+             command.toString() == QString::fromUtf8( Protocol::Events::McpSetGlyphParameter ) )
     {
         const auto arguments = request.value( QString::fromUtf8( Protocol::Key::McpArguments ) );
         if( !arguments.isUndefined() && !arguments.isObject() )
