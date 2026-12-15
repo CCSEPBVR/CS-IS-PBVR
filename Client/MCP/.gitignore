@@ -1,0 +1,6 @@
+.venv/
+__pycache__/
+ctrl/*
+!ctrl/.gitkeep
+/remote_mcp.windows.json
+/generated/

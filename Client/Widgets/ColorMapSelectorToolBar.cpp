@@ -22,6 +22,24 @@ ColorMapSelectorToolBar::ColorMapSelectorToolBar( kvs::qt::jaea::Screen* screen,
 
 ColorMapSelectorToolBar::~ColorMapSelectorToolBar() {}
 
+// 選択中の項目の表示名と 0 始まりのインデックスを返す。未選択なら空を返す。
+std::optional<ColorMapSelectorToolBar::Selection> ColorMapSelectorToolBar::currentSelection() const
+{
+    const int index = m_color_function_combo_box->currentIndex();
+    if( index < 0 ) { return std::nullopt; }
+
+    return Selection{ m_color_function_combo_box->currentText(), index };
+}
+
+// 指定された 0 始まりのインデックスを選択し、反映後の選択を返す。範囲外なら空を返す。
+std::optional<ColorMapSelectorToolBar::Selection> ColorMapSelectorToolBar::selectIndex( int index )
+{
+    if( index < 0 || index >= m_color_function_combo_box->count() ) { return std::nullopt; }
+
+    m_color_function_combo_box->setCurrentIndex( index );
+    return currentSelection();
+}
+
 void ColorMapSelectorToolBar::setMode( Mode mode )
 {
     if( m_mode == mode ) { return; }

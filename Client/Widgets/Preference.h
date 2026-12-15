@@ -79,6 +79,13 @@ public:
     void setTimeStepLabel( kvs::Label* time_step_label ) { m_time_step_label = time_step_label; }
     kvs::Label* timeStepLabel() const                    { return m_time_step_label; }
 
+    bool setColorMapBarSetting( bool display, const QString& caption, OrientationType orientation );
+    void setOrientationAxisSetting( bool display, AxisType axis, BoxType box );
+    void setBackgroundColorSetting( const QColor& color );
+    bool setResolutionSetting( int width, int height );
+    void setLabelSetting( bool showFps, bool showTimeStep );
+    void setFontColorSetting( const QColor& color );
+
 public slots:
     void onScreenInitialized();
     void onDataRequestCompleted( const int requestTimeStep );

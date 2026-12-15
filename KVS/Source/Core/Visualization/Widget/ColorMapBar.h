@@ -63,6 +63,8 @@ public:
     virtual void screenResized() { if ( m_screen_resized ) m_screen_resized(); }
 
     const std::string& caption() const { return m_caption; }
+    // 描画に使用する凡例バーの向きを返す。
+    OrientationType orientation() const { return m_orientation; }
     double minValue() const { return m_min_value; }
     double maxValue() const { return m_max_value; }
 

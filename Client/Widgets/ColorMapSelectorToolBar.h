@@ -7,6 +7,8 @@
 #include <QComboBox>
 #include <QPushButton>
 
+#include <optional>
+
 #include <kvs/ColorMapBar>
 #include "Screen.h"
 
@@ -23,8 +25,17 @@ public:
         EnsembleTransferFunction
     };
 
+    struct Selection
+    {
+        QString label;
+        int index;
+    };
+
     explicit ColorMapSelectorToolBar( kvs::qt::jaea::Screen* screen, QWidget *parent = nullptr );
     ~ColorMapSelectorToolBar();
+
+    std::optional<Selection> currentSelection() const;
+    std::optional<Selection> selectIndex( int index );
 
     // ColorMapBar
     void setColorMapBar( kvs::ColorMapBar* color_map_bar ) { m_color_map_bar = color_map_bar; }

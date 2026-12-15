@@ -2,6 +2,7 @@
 #define VOLUMETRANSFORM_H
 
 #include <QDockWidget>
+#include <optional>
 
 #include <kvs/RotationMatrix33>
 #include "Screen.h" // <kvs/qt/Screen>
@@ -16,8 +17,16 @@ class VolumeTransform : public QDockWidget
     Q_OBJECT
 
 public:
+    struct Settings
+    {
+        kvs::Vec3d translation;
+        double scale;
+        kvs::Vec3d rotation;
+    };
+
     explicit VolumeTransform( kvs::qt::jaea::Screen* screen, QWidget *parent = nullptr );
     ~VolumeTransform();
+    std::optional<Settings> applySettings( const Settings& settings );
 
 signals:
     void updateTranslation();

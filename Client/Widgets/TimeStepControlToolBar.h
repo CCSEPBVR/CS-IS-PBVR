@@ -10,6 +10,9 @@
 #include <QSpinBox>
 #include <QTimer>
 
+#include <optional>
+#include <utility>
+
 #include "WebSocketPair.h"
 
 #include "../../Shared/JsonKeys.h"
@@ -22,9 +25,19 @@ public:
     explicit TimeStepControlToolBar( WebSocketPair* websockets, QWidget *parent = nullptr );
     ~TimeStepControlToolBar();
     void reset();
+    int appliedTimeStep() const { return m_applied_time_step; }
+    bool requestSingleTimeStep( int timeStep, const QString& requestId = {} );
+    // データ要求の処理中で、単発のタイムステップ操作を開始できない場合に true を返す。
+    bool isDataRequestPending() const { return m_is_merging; }
+
+    enum class Parameter { Min, Max, StepInterval };
+    enum class ApplyResult { Changed, Unchanged, InvalidValue, RangeUnavailable, Disabled };
+
+    ApplyResult applyParameter( Parameter parameter, int value );
 
 signals:
     void requestDataAt( const int requestTimeStep );
+    void requestGlyphDataAt( int requestTimeStep, const QString& requestId );
     void dataRequestCompleted( const int requestTimeStep );
 
 public slots:
@@ -35,6 +48,8 @@ public slots:
 
     void onUpdateTotalTimeStepRange( const int min, const int max, const bool isSingleObject );
     void onDataRequestCompleted( const int requestTimeStep );
+    void onAllDataRemoved();
+    void onDataRequestDiscarded();
 
     void onFirst();
     void onPrevious();
@@ -70,11 +85,13 @@ private:
     WebSocketPair* m_web_sockets = nullptr;
 
     bool m_is_operator           = true;
+    std::optional<std::pair<int, int>> m_total_time_step_range;
 
     QTimer m_timer;
     bool m_is_reverse_mode  = false;
     bool m_is_last_mode     = false;
     bool m_is_merging       = false;
+    int m_applied_time_step = -1; // last completed request, never the Next input
 
     void decrementTimeStep();
     void incrementTimeStep();

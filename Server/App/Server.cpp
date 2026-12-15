@@ -1,4 +1,6 @@
 #include "Server.h"
+#include "../../Shared/GlyphRefreshWire.h"
+#include <cstdint>
 
 #include "../../Shared/TransferFunction.h"
 #include "../Utils/ObjectInfoUtils.h"
@@ -8,9 +10,12 @@
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
+#include <optional>
 #include <algorithm>
 #include <regex>
 #include <cmath>
+#include <limits>
+#include <iterator>
 
 #ifndef CPU_VER
 #include "mpi.h"
@@ -31,6 +36,48 @@
 
 namespace
 {
+// 初期化通知と Apply 応答に使用する Glyph 設定の全項目を作成する。
+nlohmann::json glyphSnapshot(const GlyphProperty& settings)
+{
+    nlohmann::json glyphParameter;
+
+    glyphParameter[Protocol::Key::Type] = settings.m_glyph_type;
+    glyphParameter[Protocol::Key::ScaleFactor] = settings.m_scale_factor;
+
+    glyphParameter[Protocol::Key::Direction1] = toVariableIndex(settings.m_direction_variable[0]);
+    glyphParameter[Protocol::Key::Direction2] = toVariableIndex(settings.m_direction_variable[1]);
+    glyphParameter[Protocol::Key::Direction3] = toVariableIndex(settings.m_direction_variable[2]);
+
+    glyphParameter[Protocol::Key::SizeMode] = settings.m_size_sampling_method;
+    {
+        nlohmann::json sizeVarArray = nlohmann::json::array();
+        for (const auto& var : settings.m_size_variable)
+        {
+            sizeVarArray.push_back(toVariableIndex(var));
+        }
+        glyphParameter[Protocol::Key::SizeVariables] = std::move(sizeVarArray);
+    }
+
+    glyphParameter[Protocol::Key::DistributionMode] = settings.m_distribution_mode;
+    glyphParameter[Protocol::Key::NumberOfSamplePoints] = settings.m_number_of_sampling_point;
+    glyphParameter[Protocol::Key::Seed] = settings.m_seed;
+    glyphParameter[Protocol::Key::Stride] = settings.m_stride;
+
+    glyphParameter[Protocol::Key::ColorMap] = settings.m_glyph_color_map_table;
+    glyphParameter[Protocol::Key::ColorDataMode] = settings.m_color_data_sampling_method;
+
+    {
+        nlohmann::json colorVarArray = nlohmann::json::array();
+        for (const auto& var : settings.m_color_data_variable)
+        {
+            colorVarArray.push_back(toVariableIndex(var));
+        }
+        glyphParameter[Protocol::Key::ColorDataVariables] = std::move(colorVarArray);
+    }
+
+    return glyphParameter;
+}
+
 std::string EnvValueOrUnset( const char* name )
 {
     const char* value = std::getenv( name );
@@ -679,6 +726,16 @@ void Server::onOpen(uWS::WebSocket<false, true, PerSocket>* ws, SocketType socke
                 nlohmann::json msg;
                 msg[Protocol::Key::Event] = Protocol::Events::ID;
                 msg[Protocol::Key::UserID] = client->userID;
+                std::vector<int> loggedInUserIDs;
+                msg[Protocol::Key::OperatorID] = nullptr;
+                for (const auto& [uuid, loggedIn] : m_clients)
+                {
+                    if (!loggedIn->text_ws) continue;
+                    loggedInUserIDs.push_back(loggedIn->userID);
+                    if (loggedIn->isOperator) msg[Protocol::Key::OperatorID] = loggedIn->userID;
+                }
+                std::sort(loggedInUserIDs.begin(), loggedInUserIDs.end());
+                msg[Protocol::Key::LoggedInUserIDs] = loggedInUserIDs;
                 ws->getUserData()->state->text_ws->send(msg.dump(), uWS::OpCode::TEXT);
             }
         }
@@ -736,10 +793,11 @@ void Server::onClose(uWS::WebSocket<false, true, PerSocket>* ws, int /*code*/, s
     auto userID = ps->state->userID;
     auto isOperator = ps->state->isOperator;
 
+    const bool leaving = ps->state->text_ws == ws;
     if (ps->state->binary_ws == ws) { ps->state->binary_ws = nullptr; }
-    if (ps->state->text_ws == ws) { ps->state->text_ws = nullptr; }
+    if (leaving) { ps->state->text_ws = nullptr; }
 
-    if (!ps->state->binary_ws && !ps->state->text_ws)
+    if (leaving)
     {
         if (isOperator)
         {
@@ -747,7 +805,7 @@ void Server::onClose(uWS::WebSocket<false, true, PerSocket>* ws, int /*code*/, s
             int minID = -1;
             for (auto& [otherUUID, client] : m_clients)
             {
-                if (client->userID == userID) continue;
+                if (!client->text_ws) continue;
                 if (minID == -1 || client->userID < minID)
                 {
                     minID = client->userID;
@@ -759,7 +817,16 @@ void Server::onClose(uWS::WebSocket<false, true, PerSocket>* ws, int /*code*/, s
             {
                 assignOperator(userID, newClient->userID);
             }
+            ps->state->isOperator = false;
         }
+        nlohmann::json msg;
+        msg[Protocol::Key::Event] = Protocol::Events::Left;
+        msg[Protocol::Key::UserID] = userID;
+        m_u_web_sockets.publish(k_text_topic, msg.dump(), uWS::OpCode::TEXT);
+    }
+
+    if (!ps->state->binary_ws && !ps->state->text_ws)
+    {
         m_clients.erase(uuid);
         std::cout << "[Server] Removed client UUID=" << uuid << std::endl;
 
@@ -767,50 +834,99 @@ void Server::onClose(uWS::WebSocket<false, true, PerSocket>* ws, int /*code*/, s
         {
             reset();
         }
-
-        nlohmann::json msg;
-        msg[Protocol::Key::Event] = Protocol::Events::Left;
-        msg[Protocol::Key::UserID] = userID;
-        m_u_web_sockets.publish(k_text_topic, msg.dump(), uWS::OpCode::TEXT);
     }
+}
+
+// 要求元へ処理失敗を返す。GUI など要求 ID のない送信には従来どおり応答しない。
+static void sendCommunicationError(uWS::WebSocket<false, true, PerSocket>* ws,
+                                   const nlohmann::json& request, const char* message)
+{
+    const auto id = request.find(Protocol::Key::RequestId);
+    if (id == request.end() || !id->is_string() || id->get_ref<const std::string&>().empty()) return;
+    const nlohmann::json response{
+        {Protocol::Key::Event, request.at(Protocol::Key::Event)},
+        {Protocol::Key::RequestId, *id},
+        {Protocol::Key::Status, false},
+        {Protocol::Key::Message, message}
+    };
+    ws->send(response.dump(), uWS::OpCode::TEXT);
+}
+
+// 状態更新を配信し、要求元には同じ更新を成功応答として一度だけ送る。
+void Server::publishCommunication(const nlohmann::json& message,
+                                  uWS::WebSocket<false, true, PerSocket>* sender,
+                                  const nlohmann::json& requestId)
+{
+    if (sender && requestId.is_string() && !requestId.get_ref<const std::string&>().empty())
+    {
+        auto response = message;
+        response[Protocol::Key::RequestId] = requestId;
+        response[Protocol::Key::Status] = true;
+        sender->send(response.dump(), uWS::OpCode::TEXT);
+        sender->publish(k_text_topic, message.dump(), uWS::OpCode::TEXT);
+        return;
+    }
+    m_u_web_sockets.publish(k_text_topic, message.dump(), uWS::OpCode::TEXT);
 }
 
 void Server::transferOperator(uWS::WebSocket<false, true, PerSocket>* ws, const nlohmann::json& received)
 {
     // std::cout << "[Server] transfer operator" << std::endl;
-    int userID = ws->getUserData()->state->userID;
-    bool isOperator = ws->getUserData()->state->isOperator;
+    const auto& state = ws->getUserData()->state;
+    if (state->text_ws != ws || !state->isOperator)
+        return sendCommunicationError(ws, received, "Only the current operator can transfer operator control.");
 
-    if (!isOperator) { return; }
+    const auto target = received.find(Protocol::Key::TargetID);
+    if (target == received.end() || !target->is_number_integer() ||
+        *target < 0 || *target > (std::numeric_limits<int>::max)())
+        return sendCommunicationError(ws, received, "Specify a valid target User ID.");
 
-    int targetID = received[Protocol::Key::TargetID];
-    assignOperator(userID, targetID);
+    const int targetID = target->get<int>();
+    if (targetID == state->userID)
+        return sendCommunicationError(ws, received, "You cannot transfer yourself.");
+    if (!assignOperator(state->userID, targetID, ws, received.value(std::string(Protocol::Key::RequestId), nlohmann::json{})))
+        sendCommunicationError(ws, received, "The target User ID is not logged in.");
 }
 
 void Server::chat(uWS::WebSocket<false, true, PerSocket>* ws, const nlohmann::json& received)
 {
     // std::cout << "[Server] chat" << std::endl;
-    std::string text = received[Protocol::Key::Text];
+    const auto& state = ws->getUserData()->state;
+    if (state->text_ws != ws) return;
+    const auto text = received.find(Protocol::Key::Text);
+    if (text == received.end() || !text->is_string() || text->get_ref<const std::string&>().empty())
+        return sendCommunicationError(ws, received, "Specify a nonempty chat message.");
 
     nlohmann::json msg;
     msg[Protocol::Key::Event] = Protocol::Events::Chat;
-    msg[Protocol::Key::UserID] = ws->getUserData()->state->userID;
-    msg[Protocol::Key::Text] = text;
+    msg[Protocol::Key::UserID] = state->userID;
+    msg[Protocol::Key::Text] = *text;
 
-    m_u_web_sockets.publish(k_text_topic, msg.dump(), uWS::OpCode::TEXT);
+    publishCommunication(msg, ws, received.value(std::string(Protocol::Key::RequestId), nlohmann::json{}));
 }
 
 void Server::shareView(uWS::WebSocket<false, true, PerSocket>* ws, const nlohmann::json& received)
 {
     // std::cout << "[Server] share view" << std::endl;
-    const auto& matrix = received[Protocol::Key::Matrix];
+    const auto& state = ws->getUserData()->state;
+    if (state->text_ws != ws) return;
+    const auto matrix = received.find(Protocol::Key::Matrix);
+    if (matrix == received.end() || !matrix->is_array() || matrix->size() != 4)
+        return sendCommunicationError(ws, received, "Specify a 4 by 4 view matrix.");
+    for (const auto& row : *matrix)
+    {
+        if (!row.is_array() || row.size() != 4 || !std::all_of(row.begin(), row.end(), [](const auto& value) {
+                return value.is_number() && std::abs(value.template get<double>()) <= (std::numeric_limits<float>::max)();
+            }))
+            return sendCommunicationError(ws, received, "Specify a 4 by 4 view matrix with finite float values.");
+    }
 
     nlohmann::json msg;
     msg[Protocol::Key::Event] = Protocol::Events::ShareView;
-    msg[Protocol::Key::UserID] = ws->getUserData()->state->userID;
-    msg[Protocol::Key::Matrix] = matrix;
+    msg[Protocol::Key::UserID] = state->userID;
+    msg[Protocol::Key::Matrix] = *matrix;
 
-    m_u_web_sockets.publish(k_text_topic, msg.dump(), uWS::OpCode::TEXT);
+    publishCommunication(msg, ws, received.value(std::string(Protocol::Key::RequestId), nlohmann::json{}));
 }
 
 void Server::sharePoint(uWS::WebSocket<false, true, PerSocket>* ws, const nlohmann::json& received)
@@ -852,11 +968,12 @@ void Server::initialize(uWS::WebSocket<false, true, PerSocket>* ws, const nlohma
 {
     // std::cout << "[Server] initialize" << std::endl;
 
-    int VizMode = received["VizMode"];    
-    SamplingType samplingType = static_cast<SamplingType>( received.at( "SamplingType" ).get<int>() );
+    int VizMode = received[Protocol::Key::VizMode];
+    SamplingType samplingType = static_cast<SamplingType>( received.at( Protocol::Key::SamplingType ).get<int>() );
 
     const std::string request_id =
         received.value( std::string( Protocol::Key::RequestId ), std::string() );
+    const bool displayInitializedObjects = received.value( std::string( Protocol::Key::IsDisplay ), false );
     const auto send_initialize_status = [&]( const char* status,
                                              const std::string& message,
                                              const char* required_file_type = "" )
@@ -895,7 +1012,8 @@ void Server::initialize(uWS::WebSocket<false, true, PerSocket>* ws, const nlohma
     std::vector<std::string> slacModeNativeFilePaths;
 
 #ifdef EXTEND_FILE_FORMAT
-    if ( volumeDataFileExtension == ".nc" || volumeDataFileExtension == ".ncdf" )
+    if ( pointObjectFormat == ObjectInfoExtractor::Format::ClientServerPointObject &&
+         ( volumeDataFileExtension == ".nc" || volumeDataFileExtension == ".ncdf" ) )
     {
         using kvs::ExtendedFileFormat::Netcdf;
         using kvs::ExtendedFileFormat::NetcdfFileInfo;
@@ -1039,12 +1157,33 @@ void Server::initialize(uWS::WebSocket<false, true, PerSocket>* ws, const nlohma
 #ifndef EXTEND_FILE_FORMAT
         if (volumeDataFileExtension != ".pfl" && volumeDataFileExtension != ".pfi")
         {
-            std::cout << "ERROR:Unsupported file format." << std::endl;
-            std::cout << "INFO:This server does not currently support this file format." << std::endl;
-            std::cout << "INFO:If you want to use VTK file format, please rebuild the application." << std::endl;
-            std::cout << "INFO:The build structions are available on the wiki." << std::endl;
-            std::cout << "URL:https://github.com/CCSEPBVR/CS-IS-PBVR/wiki" << std::endl;
-            // FIXME:ファイル拡張子が対応していないことをクライアントに伝える
+            std::string message = "The server does not support the volume input format.";
+            if ( volumeDataFileExtension == ".nc" || volumeDataFileExtension == ".ncdf" ||
+                 volumeDataFileExtension == ".vtm" || volumeDataFileExtension == ".vtu" ||
+                 volumeDataFileExtension == ".vti" || volumeDataFileExtension == ".pvtu" ||
+                 volumeDataFileExtension == ".inp" || volumeDataFileExtension == ".case" )
+            {
+                message = "This PBVR server was built with EXTEND_FILE_FORMAT disabled.\n"
+                          "Reading " + volumeDataFileExtension + " volume input requires extended file format support.\n"
+                          "Rebuild the PBVR server with EXTEND_FILE_FORMAT enabled.\n";
+#if defined(_WIN32)
+                message += "Build guide (Windows)\n"
+                           "  Japanese: https://github.com/CCSEPBVR/CS-IS-PBVR/wiki/BuildWindows_JP\n"
+                           "  English: https://github.com/CCSEPBVR/CS-IS-PBVR/wiki/BuildWindows_EN";
+#elif defined(__APPLE__)
+                message += "Build guide (macOS)\n"
+                           "  Japanese: https://github.com/CCSEPBVR/CS-IS-PBVR/wiki/BuildMac_JP\n"
+                           "  English: https://github.com/CCSEPBVR/CS-IS-PBVR/wiki/BuildMac_EN";
+#elif defined(__linux__)
+                message += "Build guide (Linux)\n"
+                           "  Japanese: https://github.com/CCSEPBVR/CS-IS-PBVR/wiki/BuildLinux_JP\n"
+                           "  English: https://github.com/CCSEPBVR/CS-IS-PBVR/wiki/BuildLinux_EN";
+#else
+                message += "Build guides: https://github.com/CCSEPBVR/CS-IS-PBVR/wiki";
+#endif
+            }
+            std::cout << "ERROR: " << message << std::endl;
+            send_initialize_status( "Unsupported", message );
             return;
         }
 #endif
@@ -1108,7 +1247,8 @@ void Server::initialize(uWS::WebSocket<false, true, PerSocket>* ws, const nlohma
         {
             std::cerr << "ERROR: The transfer function file doesn't exist.(rank:" << m_mpi_rank << ")" << std::endl;
             std::cerr << "INFO: transfer function file: " << transferFunctionNativeFilePath << "(rank:" << m_mpi_rank << ")" << std::endl;
-            isFileLoadSuccess = false;
+            send_initialize_status( "Error", "The transfer function file does not exist." );
+            return;
         }
 
         if ( isFileLoadSuccess )
@@ -1227,11 +1367,15 @@ void Server::initialize(uWS::WebSocket<false, true, PerSocket>* ws, const nlohma
     }
     else if (pointObjectFormat == ObjectInfoExtractor::Format::InsituServerPointObject)
     {
-        m_server_mode = ServerMode::IS;
-        m_pot_dataset_id.clear();
-        m_pot_observation = nullptr;
-        m_pot_samples = nlohmann::json::array();
-        m_pot_state = "idle";
+        if ( !transferFunctionNativeFilePath.empty() )
+        {
+            std::error_code error;
+            if ( !std::filesystem::is_regular_file( transferFunctionNativeFilePath, error ) )
+            {
+                send_initialize_status( "Error", "The IS transfer function file is not readable." );
+                return;
+            }
+        }
 
         ParticleMonitor particleMonitor;
         particleMonitor.check();
@@ -1248,32 +1392,66 @@ void Server::initialize(uWS::WebSocket<false, true, PerSocket>* ws, const nlohma
             counter++;
         }
 
-        if ( !SetDefaultParticleParameterIS(
-            *m_particle_property,
-            *m_multi_volume_property_list
-        ) )
+        MultiVolumePropertyList candidate_multi_volume_property_list;
+        ParticleProperty candidate_particle_property = *m_particle_property;
+        // 伝達関数の読み込みと書き出しが成功するまで、共有するカメラと合成器を変更しない。
+        vismodule::Camera candidate_camera;
+        candidate_camera.setWindowSize( m_particle_property->m_camera->windowWidth(),
+                                        m_particle_property->m_camera->windowHeight() );
+        TransferFunctionSynthesizer candidate_synthesizer( *m_particle_property->m_transfunc_synthesizer );
+        candidate_particle_property.m_camera = &candidate_camera;
+        candidate_particle_property.m_transfunc_synthesizer = &candidate_synthesizer;
+        if ( !SetDefaultParticleParameterIS( candidate_particle_property, candidate_multi_volume_property_list,
+                                            transferFunctionNativeFilePath ) )
         {
             std::cerr << "ERROR:Failed to initialize IS particle parameters." << std::endl;
+            send_initialize_status( "Error", "Failed to load the IS transfer function file." );
             return;
         }
 
         switch( samplingType )
         {
         case SamplingType::Uniform:
-            m_particle_property->m_sampling_method = 'u';
+            candidate_particle_property.m_sampling_method = 'u';
             break;
         case SamplingType::Metropolis:
-            m_particle_property->m_sampling_method = 'm';
+            candidate_particle_property.m_sampling_method = 'm';
             break;
         case SamplingType::Rejection:
-            m_particle_property->m_sampling_method = 'r';
+            candidate_particle_property.m_sampling_method = 'r';
             break;
         default:
             break;
         }
 
-        ParameterFileWriter ppw;
-        ppw.writeTF2Json(*m_particle_property);
+        try
+        {
+            ParameterFileWriter ppw;
+            ppw.writeTF2Json( candidate_particle_property );
+        }
+        catch ( const std::exception& error )
+        {
+            send_initialize_status( "Error", error.what() );
+            return;
+        }
+
+        candidate_particle_property.m_camera = m_particle_property->m_camera;
+        candidate_particle_property.m_transfunc_synthesizer = m_particle_property->m_transfunc_synthesizer;
+        candidate_particle_property.m_camera->setWindowSize( candidate_camera.windowWidth(),
+                                                            candidate_camera.windowHeight() );
+        auto* synthesizer = candidate_particle_property.m_transfunc_synthesizer;
+        synthesizer->setColorFunction( candidate_synthesizer.colorFunction() );
+        synthesizer->setOpacityFunction( candidate_synthesizer.opacityFunction() );
+        synthesizer->setColorVariable( candidate_synthesizer.colorVariable() );
+        synthesizer->setOpacityVariable( candidate_synthesizer.opacityVariable() );
+
+        std::swap( *m_multi_volume_property_list, candidate_multi_volume_property_list );
+        *m_particle_property = candidate_particle_property;
+        m_server_mode = ServerMode::IS;
+        m_pot_dataset_id.clear();
+        m_pot_observation = nullptr;
+        m_pot_samples = nlohmann::json::array();
+        m_pot_state = "idle";
 
         InitialStepIS(
             m_multi_volume_property_list->m_total_start_steps,
@@ -1294,12 +1472,13 @@ void Server::initialize(uWS::WebSocket<false, true, PerSocket>* ws, const nlohma
     }
 
     // 初期化に必要な読込が完了してから操作権とServer状態を確定する。
-    ws->getUserData()->state->isOperator = true;
+    const auto& operatorState = ws->getUserData()->state;
+    for (auto& [uuid, client] : m_clients) client->isOperator = (client == operatorState);
     std::cout << "[Server] User[" << ws->getUserData()->state->userID
               << "] operator :" << ws->getUserData()->state->isOperator << std::endl;
     nlohmann::json operatorMsg;
     operatorMsg[Protocol::Key::Event] = Protocol::Events::Operator;
-    operatorMsg["VizMode"] = VizMode;
+    operatorMsg[Protocol::Key::VizMode] = VizMode;
     operatorMsg[Protocol::Key::UserID] = ws->getUserData()->state->userID;
     operatorMsg[Protocol::Key::IsOperator] = ws->getUserData()->state->isOperator;
     m_u_web_sockets.publish( k_text_topic, operatorMsg.dump(), uWS::OpCode::TEXT );
@@ -1323,7 +1502,7 @@ void Server::initialize(uWS::WebSocket<false, true, PerSocket>* ws, const nlohma
         // 全オブジェクト共通
         objectInfo.uuid = pointObjectUUID;
         objectInfo.tmpIsDisplay = true;
-        objectInfo.isDisplay = false;
+        objectInfo.isDisplay = displayInitializedObjects;
         objectInfo.tmpIsKeepInitial = false;
         objectInfo.isKeepInitial = false;
         objectInfo.tmpIsKeepFinal = false;
@@ -1356,12 +1535,12 @@ void Server::initialize(uWS::WebSocket<false, true, PerSocket>* ws, const nlohma
         objectInfo.elementType = m_multi_volume_property_list->m_list[0].m_elem_type;
         objectInfo.fileType = m_multi_volume_property_list->m_list[0].m_file_type;
         objectInfo.stepNumber = m_multi_volume_property_list->m_total_number_steps;
-        objectInfo.tmpCoordinateX = "";
-        objectInfo.coordinateX = "";
-        objectInfo.tmpCoordinateY = "";
-        objectInfo.coordinateY = "";
-        objectInfo.tmpCoordinateZ = "";
-        objectInfo.coordinateZ = "";
+        if (m_server_mode == ServerMode::CS)
+        {
+            objectInfo.tmpCoordinateX = objectInfo.coordinateX = m_particle_property->m_x_synthesis;
+            objectInfo.tmpCoordinateY = objectInfo.coordinateY = m_particle_property->m_y_synthesis;
+            objectInfo.tmpCoordinateZ = objectInfo.coordinateZ = m_particle_property->m_z_synthesis;
+        }
         objectInfo.isExport = false;
 
         // テスクチャ無しポリゴン(.stlのみ) // FIXME:KVSMLPolygonObjectは不透明度のみ操作できるようにしたほうがいいかもしれません。
@@ -1436,7 +1615,7 @@ void Server::initialize(uWS::WebSocket<false, true, PerSocket>* ws, const nlohma
                 // 全オブジェクト共通
                 objectInfoGlyph.uuid = glyphObjectUUID;
                 objectInfoGlyph.tmpIsDisplay = true;
-                objectInfoGlyph.isDisplay = false;
+                objectInfoGlyph.isDisplay = displayInitializedObjects;
                 objectInfoGlyph.tmpIsKeepInitial = false;
                 objectInfoGlyph.isKeepInitial = false;
                 objectInfoGlyph.tmpIsKeepFinal = false;
@@ -1632,43 +1811,9 @@ void Server::initialize(uWS::WebSocket<false, true, PerSocket>* ws, const nlohma
     // NOTE:成分数3以上の場合グリフのデフォルトパラメータを送信
     if (m_multi_volume_property_list->m_total_number_ingredients >= 3)
     {
-        nlohmann::json glyphParameter;
-
-        glyphParameter[Protocol::Key::Type] = m_glyph_property->m_glyph_type;
-        glyphParameter[Protocol::Key::ScaleFactor] = m_glyph_property->m_scale_factor;
-
-        glyphParameter[Protocol::Key::Direction1] = toVariableIndex(m_glyph_property->m_direction_variable[0]);
-        glyphParameter[Protocol::Key::Direction2] = toVariableIndex(m_glyph_property->m_direction_variable[1]);
-        glyphParameter[Protocol::Key::Direction3] = toVariableIndex(m_glyph_property->m_direction_variable[2]);
-
-        glyphParameter[Protocol::Key::SizeMode] = m_glyph_property->m_size_sampling_method;
-        {
-            nlohmann::json sizeVarArray = nlohmann::json::array();
-            for (const auto& var : m_glyph_property->m_size_variable)
-            {
-                sizeVarArray.push_back(toVariableIndex(var));
-            }
-            glyphParameter[Protocol::Key::SizeVariables] = std::move(sizeVarArray);
-        }
-
-        glyphParameter[Protocol::Key::DistributionMode] = m_glyph_property->m_distribution_mode;
-        glyphParameter[Protocol::Key::NumberOfSamplePoints] = m_glyph_property->m_number_of_sampling_point;
-        glyphParameter[Protocol::Key::Seed] = m_glyph_property->m_seed;
-        glyphParameter[Protocol::Key::Stride] = m_glyph_property->m_stride;
-
-        glyphParameter[Protocol::Key::ColorMap] = m_glyph_property->m_glyph_color_map_table;
-        glyphParameter[Protocol::Key::ColorDataMode] = m_glyph_property->m_color_data_sampling_method;
-
-        {
-            nlohmann::json colorVarArray = nlohmann::json::array();
-            for (const auto& var : m_glyph_property->m_color_data_variable)
-            {
-                colorVarArray.push_back(toVariableIndex(var));
-            }
-            glyphParameter[Protocol::Key::ColorDataVariables] = std::move(colorVarArray);
-        }
-
-        msg[Protocol::Key::GlyphParameter] = std::move(glyphParameter);
+        msg[Protocol::Key::GlyphParameter] = glyphSnapshot(*m_glyph_property);
+        if (m_server_mode == ServerMode::CS)
+            msg[Protocol::Key::GlyphRefreshProtocolVersion] = Protocol::GlyphRefresh::Version;
     }
 
     // PlotOverLine
@@ -1737,6 +1882,43 @@ void Server::initialize(uWS::WebSocket<false, true, PerSocket>* ws, const nlohma
 void Server::requestDataAt(uWS::WebSocket<false, true, PerSocket>* ws, const nlohmann::json& received)
 {
     // std::cout << "[Server] request data at" << std::endl;
+    const auto requestId = received.find(Protocol::Key::RequestId);
+    const bool glyphRefresh = requestId != received.end();
+    const auto requester = glyphRefresh ? ws->getUserData()->state : nullptr;
+    using Socket = uWS::WebSocket<false, true, PerSocket>;
+    const auto sendRefreshError = [](Socket* socket, const std::string& id, const char* message)
+    {
+        const nlohmann::json response{
+            {Protocol::Key::Event, Protocol::Events::RequestDataAt},
+            {Protocol::Key::RequestId, id}, {Protocol::Key::Status, false}, {Protocol::Key::Message, message}
+        };
+        socket->send(response.dump(), uWS::OpCode::TEXT);
+    };
+    std::string refreshId;
+    if (glyphRefresh)
+    {
+        if (!requestId->is_string()) return;
+        refreshId = requestId->get<std::string>();
+        if (!Protocol::GlyphRefresh::isRequestId(refreshId)) return;
+        if (!requester || requester->text_ws != ws) return;
+        if (!requester->binary_ws || !requester->isOperator || m_server_mode != ServerMode::CS)
+            return sendRefreshError(ws, refreshId, "Glyph refresh requires a connected CS operator.");
+        const auto step = received.find(Protocol::Key::TimeStep);
+        if (step == received.end() || !step->is_number_integer() ||
+            step->get<double>() < 0 || step->get<double>() > (std::numeric_limits<int>::max)())
+            return sendRefreshError(ws, refreshId, "Invalid Glyph refresh time step.");
+        for (const auto key : {Protocol::Key::ResultMinObjectCoords, Protocol::Key::ResultMaxObjectCoords})
+        {
+            const auto coords = received.find(key);
+            if (coords == received.end() || !coords->is_array() || coords->size() != 3 ||
+                !std::all_of(coords->begin(), coords->end(), [](const nlohmann::json& value) {
+                    return value.is_number() &&
+                           std::abs(value.get<double>()) <= (std::numeric_limits<float>::max)();
+                }))
+                return sendRefreshError(ws, refreshId, "Invalid Glyph refresh coordinates.");
+        }
+    }
+    const auto requesterBinary = requester ? requester->binary_ws : nullptr;
     const int& timeStep = received[Protocol::Key::TimeStep];
 
     const auto& minJson = received.at(Protocol::Key::ResultMinObjectCoords);
@@ -1753,16 +1935,35 @@ void Server::requestDataAt(uWS::WebSocket<false, true, PerSocket>* ws, const nlo
               << std::endl;
 
     Worker worker(timeStep, m_objects, minObjectCoords, maxObjectCoords, m_server_mode, m_particle_property, m_glyph_property, m_pol_property, m_multi_volume_property_list, statistic);
-    worker.setDoneCallBack([this, ws, timeStep, is_ensemble_request]() {
+    worker.setDoneCallBack([this, ws, timeStep, is_ensemble_request, requester, requesterBinary, refreshId, sendRefreshError]() {
         std::vector<char> buffer = pack(timeStep);
         std::cout << "[Server][RequestDataAt] packed bytes=" << buffer.size()
                   << ", timestep=" << timeStep << std::endl;
 
         // バイナリ送信
-        m_u_web_sockets.getLoop()->defer([buffer, this]() {
+        m_u_web_sockets.getLoop()->defer([buffer = std::move(buffer), this, ws, requester, requesterBinary, refreshId, sendRefreshError]() {
+            const std::string_view body(buffer.data(), buffer.size());
+            if (requester)
+            {
+                // 要求元への ID 付きデータと、他クライアントへの従来形式を分ける。
+                if (requester->text_ws != ws || requester->binary_ws != requesterBinary) return;
+                using namespace Protocol::GlyphRefresh;
+                std::string frame;
+                frame.reserve(HeaderSize + body.size());
+                frame.append(Magic);
+                frame.push_back(static_cast<char>(Version));
+                frame.append(refreshId);
+                const auto length = static_cast<std::uint64_t>(body.size());
+                for (std::size_t i = LengthSize; i > 0; --i)
+                    frame.push_back(static_cast<char>((length >> ((i - 1) * 8)) & 0xff));
+                frame.append(body);
+                requesterBinary->publish(k_binary_topic, body, uWS::OpCode::BINARY);
+                if (ws->send(frame, uWS::OpCode::BINARY) == Socket::DROPPED && requester->text_ws == ws)
+                    sendRefreshError(ws, refreshId, "Could not send the Glyph refresh data.");
+                return;
+            }
             std::cout << "[Server][Binary] publish UUID + PointObjects bytes=" << buffer.size() << std::endl;
-            const bool published =
-                m_u_web_sockets.publish(k_binary_topic, std::string_view(buffer.data(), buffer.size()), uWS::OpCode::BINARY);
+            const bool published = m_u_web_sockets.publish(k_binary_topic, body, uWS::OpCode::BINARY);
             std::cout << "[Server][Binary] publish result=" << published << std::endl;
         });
 
@@ -1836,6 +2037,7 @@ void Server::requestDataAt(uWS::WebSocket<false, true, PerSocket>* ws, const nlo
                 }
 
                 nlohmann::json plotOverLineParameter;
+                plotOverLineParameter[Protocol::Key::TimeStep] = timeStep;
                 plotOverLineParameter[Protocol::Key::ValueOnLine] = valuesOnLine;
                 plotOverLineParameter[Protocol::Key::XAxis] = xAxis;
                 plotOverLineParameter[Protocol::Key::Mask] = maskU8;
@@ -2068,72 +2270,129 @@ void Server::receiveTimeStepControlParameter(uWS::WebSocket<false, true, PerSock
 void Server::receiveGlyphParameter(uWS::WebSocket<false, true, PerSocket>* ws, const nlohmann::json& received)
 {
     // std::cout << "[Server] glyph parameter" << std::endl;
+    using namespace Protocol::Key;
+    const auto applyId = received.find(ApplyId);
+    const bool correlated = applyId != received.end();
+    if (correlated && (!applyId->is_string() || applyId->get_ref<const std::string&>().empty())) return;
+    const auto sendError = [&](const char* message)
+    {
+        const nlohmann::json response{
+            {Event, Protocol::Events::GlyphParameter}, {ApplyId, *applyId}, {Status, false}, {Message, message}
+        };
+        ws->send(response.dump(), uWS::OpCode::TEXT);
+    };
+    const auto validInteger = [](const nlohmann::json& value, int min, int max)
+    {
+        return value.is_number_integer() && value.get<double>() >= min && value.get<double>() <= max;
+    };
+
+    // ApplyId 付きの要求は一時コピーに反映し、検証と IS ファイルの更新後に確定する。
+    auto candidate = correlated ? *m_glyph_property : GlyphProperty{};
+    auto& settings = correlated ? candidate : *m_glyph_property;
+    const int count = correlated ? m_multi_volume_property_list->m_total_number_ingredients : 0;
+    if (correlated)
+    {
+        if (!ws->getUserData()->state->isOperator) return sendError("Glyph settings require operator permission.");
+        if (count < 3) return sendError("Glyph settings require an initialized dataset with at least three variables.");
+        for (auto it = received.begin(); it != received.end(); ++it)
+        {
+            const auto& key = it.key();
+            const auto& value = it.value();
+            if (key == Event || key == ApplyId) continue;
+            bool valid = false;
+            if (key == Protocol::Key::Type || key == DistributionMode) valid = validInteger(value, 0, 2);
+            else if (key == SizeMode || key == ColorDataMode) valid = validInteger(value, 0, 1);
+            else if (key == Direction1 || key == Direction2 || key == Direction3)
+                valid = validInteger(value, 0, count - 1);
+            else if (key == NumberOfSamplePoints) valid = validInteger(value, 1, 10000000);
+            else if (key == Seed) valid = validInteger(value, 0, 9999999);
+            else if (key == Stride) valid = validInteger(value, 1, 99);
+            else if (key == ScaleFactor && value.is_number())
+            {
+                const auto scale = value.get<double>();
+                const auto cents = scale * 100;
+                valid = std::isfinite(scale) && scale >= 0 && scale <= 99.99 &&
+                    std::abs(cents - std::round(cents)) <= 1e-10;
+            }
+            else if (key == SizeVariables || key == ColorDataVariables)
+            {
+                valid = value.is_array() && !value.empty() && value.size() <= static_cast<size_t>(count) &&
+                    std::all_of(value.begin(), value.end(), [&](const auto& index) { return validInteger(index, 0, count - 1); });
+            }
+            else if (key == ColorMap)
+            {
+                valid = value.is_array() && !value.empty() && value.size() % 3 == 0 &&
+                    std::all_of(value.begin(), value.end(), [&](const auto& channel) { return validInteger(channel, 0, 255); });
+            }
+            if (!valid) return sendError("Invalid Glyph setting in Apply request.");
+        }
+    }
     if (received.contains(Protocol::Key::Type))
     {
         const int glyphTypeInt = received.at(Protocol::Key::Type).get<int>();
         const GlyphType glyphType = ConvertIntToGlyphType(glyphTypeInt);
-        m_glyph_property->m_glyph_type = glyphType;
+        settings.m_glyph_type = glyphType;
     }
 
     if (received.contains(Protocol::Key::ScaleFactor))
     {
-        m_glyph_property->m_scale_factor = received.at(Protocol::Key::ScaleFactor).get<double>();
+        settings.m_scale_factor = received.at(Protocol::Key::ScaleFactor).get<double>();
     }
 
     if (received.contains(Protocol::Key::Direction1))
     {
         const int dir = received.at(Protocol::Key::Direction1).get<int>();
-        m_glyph_property->m_direction_variable[0] = "q" + std::to_string(dir + 1);
+        settings.m_direction_variable[0] = "q" + std::to_string(dir + 1);
     }
 
     if (received.contains(Protocol::Key::Direction2))
     {
         const int dir = received.at(Protocol::Key::Direction2).get<int>();
-        m_glyph_property->m_direction_variable[1] = "q" + std::to_string(dir + 1);
+        settings.m_direction_variable[1] = "q" + std::to_string(dir + 1);
     }
 
     if (received.contains(Protocol::Key::Direction3))
     {
         const int dir = received.at(Protocol::Key::Direction3).get<int>();
-        m_glyph_property->m_direction_variable[2] = "q" + std::to_string(dir + 1);
+        settings.m_direction_variable[2] = "q" + std::to_string(dir + 1);
     }
 
     if (received.contains(Protocol::Key::SizeMode))
     {
         const int sizeModeInt = received.at(Protocol::Key::SizeMode).get<int>();
         const DataDefines sizeMode = ConvertIntToDataDefines(sizeModeInt);
-        m_glyph_property->m_size_sampling_method = sizeMode;
+        settings.m_size_sampling_method = sizeMode;
     }
     if (received.contains(Protocol::Key::SizeVariables))
     {
-        m_glyph_property->m_size_variable.clear();
+        settings.m_size_variable.clear();
 
         const auto& arr = received.at(Protocol::Key::SizeVariables);
-        m_glyph_property->m_size_variable.resize(arr.size());
+        settings.m_size_variable.resize(arr.size());
 
         for (size_t i = 0; i < arr.size(); ++i)
         {
             const int raw = arr.at(i).get<int>();
-            m_glyph_property->m_size_variable[i] = "q" + std::to_string(raw + 1);
+            settings.m_size_variable[i] = "q" + std::to_string(raw + 1);
         }
     }
     if (received.contains(Protocol::Key::DistributionMode))
     {
         const int distributionModeInt = received.at(Protocol::Key::DistributionMode).get<int>();
         const GlyphMode distributionMode = ConvertIntToGlyphMode(distributionModeInt);
-        m_glyph_property->m_distribution_mode = distributionMode;
+        settings.m_distribution_mode = distributionMode;
     }
     if (received.contains(Protocol::Key::NumberOfSamplePoints))
     {
-        m_glyph_property->m_number_of_sampling_point = received.at(Protocol::Key::NumberOfSamplePoints).get<int>();
+        settings.m_number_of_sampling_point = received.at(Protocol::Key::NumberOfSamplePoints).get<int>();
     }
     if (received.contains(Protocol::Key::Seed))
     {
-        m_glyph_property->m_seed = received.at(Protocol::Key::Seed).get<int>();
+        settings.m_seed = received.at(Protocol::Key::Seed).get<int>();
     }
     if (received.contains(Protocol::Key::Stride))
     {
-        m_glyph_property->m_stride = received.at(Protocol::Key::Stride).get<int>();
+        settings.m_stride = received.at(Protocol::Key::Stride).get<int>();
     }
     if (received.contains(Protocol::Key::ColorMap))
     {
@@ -2150,26 +2409,85 @@ void Server::receiveGlyphParameter(uWS::WebSocket<false, true, PerSocket>* ws, c
             glyphColorMapTable.push_back(colorMap.at(i + 1).get<int32_t>());
             glyphColorMapTable.push_back(colorMap.at(i + 2).get<int32_t>());
         }
-        m_glyph_property->m_glyph_color_map_table = std::move(glyphColorMapTable);
+        settings.m_glyph_color_map_table = std::move(glyphColorMapTable);
     }
     if (received.contains(Protocol::Key::ColorDataMode))
     {
         const int colorDataModeInt = received.at(Protocol::Key::ColorDataMode).get<int>();
         const DataDefines colorDataMode = ConvertIntToDataDefines(colorDataModeInt);
-        m_glyph_property->m_color_data_sampling_method = colorDataMode;
+        settings.m_color_data_sampling_method = colorDataMode;
     }
     if (received.contains(Protocol::Key::ColorDataVariables))
     {
-        m_glyph_property->m_color_data_variable.clear();
+        settings.m_color_data_variable.clear();
 
         const auto& arr = received.at(Protocol::Key::ColorDataVariables);
-        m_glyph_property->m_color_data_variable.resize(arr.size());
+        settings.m_color_data_variable.resize(arr.size());
 
         for (size_t i = 0; i < arr.size(); ++i)
         {
             const int raw = arr.at(i).get<int>();
-            m_glyph_property->m_color_data_variable[i] = "q" + std::to_string(raw + 1);
+            settings.m_color_data_variable[i] = "q" + std::to_string(raw + 1);
         }
+    }
+
+    nlohmann::json response;
+    if (correlated)
+    {
+        const auto validVariable = [&](const std::string& name)
+        {
+            try
+            {
+                const auto index = toVariableIndex(name);
+                return index < count && name == "q" + std::to_string(index + 1);
+            }
+            catch (const std::invalid_argument&)
+            {
+                return false;
+            }
+        };
+        const auto validVariables = [&](const auto& variables)
+        {
+            return !variables.empty() && variables.size() <= static_cast<size_t>(count) &&
+                std::all_of(variables.begin(), variables.end(), validVariable);
+        };
+        const auto& dirs = settings.m_direction_variable;
+        if (!std::all_of(std::begin(dirs), std::end(dirs), validVariable) ||
+            dirs[0] == dirs[1] || dirs[0] == dirs[2] || dirs[1] == dirs[2])
+            return sendError("Glyph directions must be three distinct dataset variables.");
+        if (settings.m_size_sampling_method == DataDefines::VariableArray
+                ? !validVariables(settings.m_size_variable) : received.contains(SizeVariables))
+            return sendError("Size Variable Array requires valid dataset variables.");
+        if (settings.m_color_data_sampling_method == DataDefines::VariableArray
+                ? !validVariables(settings.m_color_data_variable) : received.contains(ColorDataVariables))
+            return sendError("Color Variable Array requires valid dataset variables.");
+        const bool uniform = settings.m_distribution_mode == GlyphMode::UniformDistribution;
+        const bool everyNth = settings.m_distribution_mode == GlyphMode::EveryNthPoints;
+        if (uniform ? (!(settings.m_number_of_sampling_point >= 1 && settings.m_number_of_sampling_point <= 10000000) ||
+                       settings.m_seed < 0 || settings.m_seed > 9999999)
+                    : (received.contains(NumberOfSamplePoints) || received.contains(Seed)))
+            return sendError("Sample count and seed must be valid and are only used in Uniform mode.");
+        if (everyNth ? (settings.m_stride < 1 || settings.m_stride > 99) : received.contains(Stride))
+            return sendError("Stride must be between 1 and 99 and is only used in Every Nth Point mode.");
+
+        try
+        {
+            response = {
+                {Event, Protocol::Events::GlyphParameter}, {ApplyId, *applyId}, {Status, true},
+                {Protocol::Key::GlyphParameter, glyphSnapshot(settings)}
+            };
+            if (m_server_mode == ServerMode::IS)
+            {
+                ParameterFileWriter ppw;
+                ppw.getGlyphParameter(settings);
+                ppw.writeGlyphParameterFile();
+            }
+        }
+        catch (const std::exception& error)
+        {
+            return sendError(error.what());
+        }
+        *m_glyph_property = std::move(candidate);
     }
 
     if (m_server_mode == ServerMode::CS)
@@ -2180,7 +2498,7 @@ void Server::receiveGlyphParameter(uWS::WebSocket<false, true, PerSocket>* ws, c
             SendGlyphPropertySignal(*m_glyph_property);
         }
     }
-    else // m_server_mode == ServerMode::IS
+    else if (!correlated) // m_server_mode == ServerMode::IS
     {
         // グリフパラメータをパラメータファイルに書き込む
         ParameterFileWriter ppw;
@@ -2188,11 +2506,207 @@ void Server::receiveGlyphParameter(uWS::WebSocket<false, true, PerSocket>* ws, c
         ppw.writeGlyphParameterFile();
     }
 
-    ws->publish(k_text_topic, received.dump(), uWS::OpCode::TEXT);
+    if (correlated)
+    {
+        auto broadcast = received;
+        broadcast.erase(std::string(ApplyId));
+        ws->publish(k_text_topic, broadcast.dump(), uWS::OpCode::TEXT);
+        ws->send(response.dump(), uWS::OpCode::TEXT);
+    }
+    else
+    {
+        ws->publish(k_text_topic, received.dump(), uWS::OpCode::TEXT);
+    }
+}
+
+// 対象オブジェクトの座標式、粒子数上限、ポリゴンの色または不透明度を更新し、要求 ID と適用値を要求元へ返す。
+void Server::receiveObjectInfoUpdateRequest(uWS::WebSocket<false, true, PerSocket>* ws, const nlohmann::json& received)
+{
+    const auto& requestId = received[Protocol::Key::RequestId];
+    if (!requestId.is_string() || requestId.get_ref<const std::string&>().empty()) return;
+
+    nlohmann::json response{
+        {Protocol::Key::Event, Protocol::Events::ObjectInfoParameter},
+        {Protocol::Key::RequestId, requestId},
+        {Protocol::Key::Status, false}
+    };
+    const auto sendError = [&](const char* message)
+    {
+        response[Protocol::Key::Message] = message;
+        ws->send(response.dump(), uWS::OpCode::TEXT);
+    };
+
+    if (!ws->getUserData()->state->isOperator)
+        return sendError("ObjectEditor controls are disabled for this client.");
+
+    const auto patches = received.find(Protocol::Key::Objects);
+    if (patches == received.end() || !patches->is_array() || patches->size() != 1 || !(*patches)[0].is_object())
+        return sendError("Specify exactly one object setting update.");
+
+    const auto& patch = (*patches)[0];
+    const auto uuid = patch.find(Protocol::Key::UUID);
+    const auto color = patch.find(Protocol::Key::PolygonColor);
+    const auto opacity = patch.find(Protocol::Key::PolygonOpacity);
+    const auto particleLimit = patch.find(Protocol::Key::ParticleLimit);
+    const auto coordinateX = patch.find(Protocol::Key::CoordinateX);
+    const auto coordinateY = patch.find(Protocol::Key::CoordinateY);
+    const auto coordinateZ = patch.find(Protocol::Key::CoordinateZ);
+    const bool updateCoordinates = coordinateX != patch.end() || coordinateY != patch.end() || coordinateZ != patch.end();
+    if (updateCoordinates)
+    {
+        const auto validCoordinate = [&](nlohmann::json::const_iterator coordinate)
+        {
+            return coordinate != patch.end() && coordinate->is_string() &&
+                coordinate->get_ref<const std::string&>().find('\0') == std::string::npos;
+        };
+        if (uuid == patch.end() || !uuid->is_string())
+            return sendError("Specify an ObjectEditor UUID.");
+        if (patch.size() != 4 || !validCoordinate(coordinateX) || !validCoordinate(coordinateY) || !validCoordinate(coordinateZ))
+            return sendError("Specify three coordinate expressions as strings without null characters.");
+        if (m_server_mode != ServerMode::CS)
+            return sendError("Object coordinates can only be set in CS mode.");
+    }
+    else if (patch.size() != 2 || uuid == patch.end() || !uuid->is_string() ||
+        (color == patch.end() && opacity == patch.end() && particleLimit == patch.end()))
+        return sendError("Specify an ObjectEditor UUID and a particle limit, polygon color, or polygon opacity.");
+
+    const bool updateOpacity = opacity != patch.end();
+    const bool updateParticleLimit = particleLimit != patch.end();
+    double normalizedOpacity = 0.0;
+    if (updateParticleLimit)
+    {
+        constexpr int minimum = 1000;
+        constexpr int maximum = 900000000;
+        if (!particleLimit->is_number_integer() ||
+            particleLimit->get<double>() < minimum || particleLimit->get<double>() > maximum)
+            return sendError("Specify an integer particle limit from 1000 to 900000000.");
+    }
+    else if (updateOpacity)
+    {
+        if (!opacity->is_number())
+            return sendError("Specify an opacity from 0 to 1 in increments of 0.01.");
+        const double requested = opacity->get<double>();
+        normalizedOpacity = std::round(requested * 100.0) / 100.0;
+        if (!std::isfinite(requested) || requested < 0.0 || requested > 1.0 ||
+            std::abs(requested - normalizedOpacity) > 1e-9)
+            return sendError("Specify an opacity from 0 to 1 in increments of 0.01.");
+    }
+    else if (!updateCoordinates)
+    {
+        if (!color->is_array() || color->size() != 3)
+            return sendError("Specify three RGB integers from 0 to 255.");
+        for (const auto& component : *color)
+        {
+            if (!component.is_number_integer() || component.get<double>() < 0 || component.get<double>() > 255)
+                return sendError("Specify RGB integers from 0 to 255.");
+        }
+    }
+
+    const auto& objectUuid = uuid->get_ref<const std::string&>();
+    auto target = std::find_if(m_objects->begin(), m_objects->end(),
+        [&](const ObjectInfoExtractor::ObjectInfo& info) { return info.uuid == objectUuid; });
+    if (target == m_objects->end())
+        return sendError("No server object matches the specified UUID.");
+
+    if (updateCoordinates || updateParticleLimit)
+    {
+        if (!ObjectInfoExtractor::isServerPointObject(target->format) ||
+            (updateCoordinates && target->format != ObjectInfoExtractor::ClientServerPointObject))
+            return sendError(updateCoordinates ? "Object coordinates can only be set for a CS Server Point Object." :
+                                                 "Particle limit can only be set for a Server Point Object.");
+        if (std::count_if(m_objects->begin(), m_objects->end(), [](const ObjectInfoExtractor::ObjectInfo& info) {
+                return ObjectInfoExtractor::isServerPointObject(info.format);
+            }) != 1)
+            return sendError("The server has multiple Server Point Objects.");
+    }
+
+    if (updateCoordinates)
+    {
+        const auto& x = coordinateX->get_ref<const std::string&>();
+        const auto& y = coordinateY->get_ref<const std::string&>();
+        const auto& z = coordinateZ->get_ref<const std::string&>();
+        const bool particleCoordinatesChanged = m_particle_property->m_x_synthesis != x ||
+            m_particle_property->m_y_synthesis != y || m_particle_property->m_z_synthesis != z;
+        if (particleCoordinatesChanged)
+        {
+            ParticleProperty candidate = *m_particle_property;
+            candidate.m_x_synthesis = x;
+            candidate.m_y_synthesis = y;
+            candidate.m_z_synthesis = z;
+            if (m_mpi_size > 1) SendParticlePropertySignal(candidate);
+            m_particle_property->m_x_synthesis.swap(candidate.m_x_synthesis);
+            m_particle_property->m_y_synthesis.swap(candidate.m_y_synthesis);
+            m_particle_property->m_z_synthesis.swap(candidate.m_z_synthesis);
+        }
+        if (particleCoordinatesChanged || target->coordinateX != x || target->coordinateY != y || target->coordinateZ != z)
+            target->needSameTimeStepReplace = true;
+        target->tmpCoordinateX = target->coordinateX = x;
+        target->tmpCoordinateY = target->coordinateY = y;
+        target->tmpCoordinateZ = target->coordinateZ = z;
+        response[Protocol::Key::CoordinateX] = target->coordinateX;
+        response[Protocol::Key::CoordinateY] = target->coordinateY;
+        response[Protocol::Key::CoordinateZ] = target->coordinateZ;
+    }
+    else if (updateParticleLimit)
+    {
+        const int setting = particleLimit->get<int>();
+        if (target->particleLimit != setting || m_particle_property->m_particle_limit != setting)
+        {
+            try
+            {
+                ParticleProperty candidate = *m_particle_property;
+                candidate.m_particle_limit = setting;
+                refreshObjectParticleParameters(candidate);
+                m_particle_property->m_particle_limit = candidate.m_particle_limit;
+                m_particle_property->m_sampling_step = candidate.m_sampling_step;
+                m_particle_property->m_subpixel_level = candidate.m_subpixel_level;
+            }
+            catch (const std::exception& error)
+            {
+                return sendError(error.what());
+            }
+            target->needSameTimeStepReplace = true;
+        }
+        target->particleLimit = target->tmpParticleLimit = m_particle_property->m_particle_limit;
+        response[Protocol::Key::ParticleLimit] = target->particleLimit;
+    }
+    else
+    {
+        if (target->format != ObjectInfoExtractor::PolygonObjectKVSML &&
+            target->format != ObjectInfoExtractor::PolygonObjectSTL)
+            return sendError(updateOpacity ? "Object opacity can only be set for STL and KVSML polygon objects." :
+                                            "Object color can only be set for STL and KVSML polygon objects.");
+
+        if (updateOpacity)
+        {
+            target->polygonOpacity = target->tmpPolygonOpacity = static_cast<float>(normalizedOpacity);
+            response[Protocol::Key::PolygonOpacity] = std::round(target->polygonOpacity * 100.0) / 100.0;
+        }
+        else
+        {
+            target->polygonColor = kvs::RGBColor((*color)[0].get<int>(), (*color)[1].get<int>(), (*color)[2].get<int>());
+            target->tmpPolygonColor = target->polygonColor;
+            response[Protocol::Key::PolygonColor] = {target->polygonColor.r(), target->polygonColor.g(), target->polygonColor.b()};
+        }
+        target->needSameTimeStepReplace = true;
+    }
+
+    response[Protocol::Key::Status] = true;
+    response[Protocol::Key::UUID] = target->uuid;
+    ws->send(response.dump(), uWS::OpCode::TEXT);
+
+    const nlohmann::json update{
+        {Protocol::Key::Event, Protocol::Events::ObjectInfoParameter},
+        {Protocol::Key::Objects, *patches}
+    };
+    ws->publish(k_text_topic, update.dump(), uWS::OpCode::TEXT);
 }
 
 void Server::receiveObjectInfoParameter(uWS::WebSocket<false, true, PerSocket>* ws, const nlohmann::json& received)
 {
+    if (received.contains(Protocol::Key::RequestId))
+        return receiveObjectInfoUpdateRequest(ws, received);
+
     // std::cout << "[Server] object info parameter" << std::endl;
     if (received.contains(Protocol::Key::ResultMinObjectCoords) &&
         received[Protocol::Key::ResultMinObjectCoords].is_array() &&
@@ -2293,26 +2807,32 @@ void Server::receiveObjectInfoParameter(uWS::WebSocket<false, true, PerSocket>* 
         }
     }
 
+    refreshObjectParticleParameters(*m_particle_property);
+
+    ws->publish( k_text_topic, received.dump(), uWS::OpCode::TEXT );
+}
+
+// オブジェクト設定の変更後、CS の粒子生成パラメータを再計算するか、IS のパラメータ JSON を保存する。
+void Server::refreshObjectParticleParameters(ParticleProperty& particleProperty)
+{
     if (m_server_mode == ServerMode::CS)
     {
         // Workerに粒子パラメータを送信する
         if (m_mpi_size > 1)
         {
-            SendParticlePropertySignal(*m_particle_property);
+            SendParticlePropertySignal(particleProperty);
         }
 
         // 粒子パラメータの再計算
-        m_particle_property->m_sampling_step = CalculateSamplingStep(*m_multi_volume_property_list) / m_particle_property->m_extra_opacity_factor;
-        m_particle_property->m_subpixel_level = CalculateSubpixelLevel(*m_particle_property, *m_multi_volume_property_list, *m_particle_property->m_camera);
+        particleProperty.m_sampling_step = CalculateSamplingStep(*m_multi_volume_property_list) / particleProperty.m_extra_opacity_factor;
+        particleProperty.m_subpixel_level = CalculateSubpixelLevel(particleProperty, *m_multi_volume_property_list, *particleProperty.m_camera);
     }
     else // m_server_mode == ServerMode::IS
     {
         // パラメータJSONに粒子パラメータを書き込む
         ParameterFileWriter ppw;
-        ppw.writeTF2Json(*m_particle_property);
+        ppw.writeTF2Json(particleProperty);
     }
-
-    ws->publish( k_text_topic, received.dump(), uWS::OpCode::TEXT );
 }
 
 void Server::receiveServerSideSameTimeStepReplace( uWS::WebSocket<false, true, PerSocket>* ws, const nlohmann::json& received )
@@ -2344,18 +2864,36 @@ void Server::receiveServerSideSameTimeStepReplace( uWS::WebSocket<false, true, P
 void Server::receivePlotOverLineParameter(uWS::WebSocket<false, true, PerSocket>* ws, const nlohmann::json& received)
 {
     // std::cout << "[Server] plot over line parameter" << std::endl;
+    const auto applyId = received.find(Protocol::Key::ApplyId);
+    const bool correlated = applyId != received.end();
+    if (correlated && (!applyId->is_string() || applyId->get_ref<const std::string&>().empty())) return;
+    // MCP の Apply 失敗は要求元だけに通知する。
+    const auto sendError = [&](const char* message)
+    {
+        const nlohmann::json response{
+            {Protocol::Key::Event, Protocol::Events::PlotOverLineParameter},
+            {Protocol::Key::ApplyId, *applyId},
+            {Protocol::Key::Status, false},
+            {Protocol::Key::Message, message}
+        };
+        ws->send(response.dump(), uWS::OpCode::TEXT);
+    };
+    if (correlated && !ws->getUserData()->state->isOperator)
+        return sendError("Plot Over Line controls are disabled for this client.");
+
+    auto settings = *m_pol_property;
     if (received.contains(Protocol::Key::Enable))
     {
-        m_pol_property->m_plot_flag = received.at(Protocol::Key::Enable).get<bool>();
+        settings.m_plot_flag = received.at(Protocol::Key::Enable).get<bool>();
     }
     if (received.contains(Protocol::Key::Resolution))
     {
-        m_pol_property->m_sampling_size = received.at(Protocol::Key::Resolution).get<int>();
+        settings.m_sampling_size = received.at(Protocol::Key::Resolution).get<int>();
     }
     if (received.contains(Protocol::Key::Target))
     {
         const int target = received.at(Protocol::Key::Target).get<int>();
-        m_pol_property->m_plot_variable = "q" + std::to_string(target + 1);
+        settings.m_plot_variable = "q" + std::to_string(target + 1);
     }
     if (received.contains(Protocol::Key::StartCoords))
     {
@@ -2369,9 +2907,9 @@ void Server::receivePlotOverLineParameter(uWS::WebSocket<false, true, PerSocket>
             std::cout << "StartCoords         : "
                 << x << ", " << y << ", " << z << std::endl;
 
-            m_pol_property->m_start_point[0] = x;
-            m_pol_property->m_start_point[1] = y;
-            m_pol_property->m_start_point[2] = z;
+            settings.m_start_point[0] = x;
+            settings.m_start_point[1] = y;
+            settings.m_start_point[2] = z;
         }
     }
     if (received.contains(Protocol::Key::EndCoords))
@@ -2386,9 +2924,9 @@ void Server::receivePlotOverLineParameter(uWS::WebSocket<false, true, PerSocket>
             std::cout << "EndCoords           : "
                 << x << ", " << y << ", " << z << std::endl;
 
-            m_pol_property->m_end_point[0] = x;
-            m_pol_property->m_end_point[1] = y;
-            m_pol_property->m_end_point[2] = z;
+            settings.m_end_point[0] = x;
+            settings.m_end_point[1] = y;
+            settings.m_end_point[2] = z;
         }
     }
 
@@ -2397,72 +2935,126 @@ void Server::receivePlotOverLineParameter(uWS::WebSocket<false, true, PerSocket>
         // WorkerにPOLパラメータを送信する
         if (m_mpi_size > 1)
         {
-            SendPlotOverLinePropertySignal(*m_pol_property);
+            SendPlotOverLinePropertySignal(settings);
         }
     }
     else // m_server_mode == ServerMode::IS
     {
         // パラメータファイルにPOLパラメータを書き込む
-        ParameterFileWriter ppw;
-        ppw.getPlotOverLineParameter(*m_pol_property);
-        ppw.writePlotOverLineParameterFile();
+        try
+        {
+            ParameterFileWriter ppw;
+            ppw.getPlotOverLineParameter(settings);
+            ppw.writePlotOverLineParameterFile();
+        }
+        catch (const std::exception&)
+        {
+            if (!correlated) throw;
+            return sendError("Failed to write the Plot Over Line parameter file.");
+        }
     }
 
-    ws->publish( k_text_topic, received.dump(), uWS::OpCode::TEXT );
+    *m_pol_property = settings;
+    if (!correlated)
+    {
+        ws->publish( k_text_topic, received.dump(), uWS::OpCode::TEXT );
+        return;
+    }
+
+    auto response = received;
+    if (received.contains(Protocol::Key::StartCoords)) response[Protocol::Key::StartCoords] = settings.m_start_point;
+    if (received.contains(Protocol::Key::EndCoords)) response[Protocol::Key::EndCoords] = settings.m_end_point;
+    response[Protocol::Key::Status] = true;
+    ws->send(response.dump(), uWS::OpCode::TEXT);
+    response.erase(std::string(Protocol::Key::ApplyId));
+    ws->publish(k_text_topic, response.dump(), uWS::OpCode::TEXT);
 }
 
 void Server::receivePlotOverTimeParameter(uWS::WebSocket<false, true, PerSocket>* ws, const nlohmann::json& received)
 {
     // std::cout << "[Server] plot over time parameter" << std::endl;
 
-    if ( m_server_mode == ServerMode::CS && received.contains(Protocol::Key::Coords) )
+    const auto applyId = received.find(Protocol::Key::ApplyId);
+    const bool correlated = applyId != received.end();
+    if ( correlated && (!applyId->is_string() || applyId->get_ref<const std::string&>().empty()) ) return;
+    // Apply に失敗した場合は要求元だけに理由を返す。
+    const auto sendError = [&](const char* message)
     {
-        const auto& coords = received.at(Protocol::Key::Coords);
-        if ( !coords.is_array() || coords.size() != 3 ) return;
-        for ( const auto& value : coords )
-            if ( !value.is_number() || !std::isfinite(value.get<float>()) ) return;
-    }
+        if ( !correlated ) return;
+        const nlohmann::json response{
+            {Protocol::Key::Event, Protocol::Events::PlotOverTimeParameter},
+            {Protocol::Key::ApplyId, *applyId},
+            {Protocol::Key::Status, false},
+            {Protocol::Key::Message, message}
+        };
+        ws->send(response.dump(), uWS::OpCode::TEXT);
+    };
+    if ( correlated && !ws->getUserData()->state->isOperator )
+        return sendError("Plot Over Time controls are disabled for this client.");
 
+    auto settings = *m_pot_property;
     if (received.contains(Protocol::Key::Enable))
     {
-        m_pot_property->m_plot_flag = received.at(Protocol::Key::Enable).get<bool>();
+        const auto& enable = received.at(Protocol::Key::Enable);
+        if ( !enable.is_boolean() ) return sendError("Plot Over Time Enable must be a boolean.");
+        settings.m_plot_flag = enable.get<bool>();
     }
 
     if (received.contains(Protocol::Key::Coords))
     {
         const auto& coords = received.at(Protocol::Key::Coords);
-        if (coords.size() == 3)
+        if ( !coords.is_array() || coords.size() != 3 )
+            return sendError("Plot Over Time Coords must contain three numbers.");
+        for ( int i = 0; i < 3; ++i )
         {
-            const double x = coords.at(0).get<double>();
-            const double y = coords.at(1).get<double>();
-            const double z = coords.at(2).get<double>();
-
-            std::cout << "Plot Over Time Coords : " << x << ", " << y << ", " << z << std::endl;
-
-            m_pot_property->m_target_point[0] = x;
-            m_pot_property->m_target_point[1] = y;
-            m_pot_property->m_target_point[2] = z;
+            if ( !coords[i].is_number() ) return sendError("Plot Over Time Coords must contain three numbers.");
+            const double value = coords[i].get<double>();
+            if ( !std::isfinite(value) || std::abs(value) > std::numeric_limits<float>::max() )
+                return sendError("Plot Over Time coordinates must be finite and representable as floats.");
+            settings.m_target_point[i] = static_cast<float>(value);
         }
     }
 
     if (m_server_mode == ServerMode::IS)
     {
-        // パラメータファイルにPOLパラメータを書き込む
-        ParameterFileWriter ppw;
-        ppw.getPlotOverTimeParameter(*m_pot_property);
-        ppw.writePlotOverTimeParameterFile();
+        // パラメータファイルにPOTパラメータを書き込む
+        try
+        {
+            ParameterFileWriter ppw;
+            ppw.getPlotOverTimeParameter(settings);
+            ppw.writePlotOverTimeParameterFile();
+        }
+        catch (const std::exception& error)
+        {
+            std::cerr << "Failed to write Plot Over Time parameters: " << error.what() << std::endl;
+            return sendError("Failed to write the Plot Over Time parameter file.");
+        }
     }
+    *m_pot_property = settings;
 
+    if (received.contains(Protocol::Key::Coords))
+        std::cout << "Plot Over Time Coords : " << settings.m_target_point[0] << ", "
+                  << settings.m_target_point[1] << ", " << settings.m_target_point[2] << std::endl;
+
+    nlohmann::json response;
     if ( m_server_mode == ServerMode::CS )
     {
         // Apply only stores settings. Comparing with the actual cached observation
         // (not the presence of Coords) decides reuse on the next time update.
-        auto snapshot = potSnapshot();
-        if ( received.contains(Protocol::Key::ApplyId) )
-            snapshot[Protocol::Key::ApplyId] = received.at(Protocol::Key::ApplyId);
-        sendPOTMessage( snapshot );
+        response = potSnapshot();
     }
-    else ws->publish( k_text_topic, received.dump(), uWS::OpCode::TEXT );
+    else
+    {
+        response[Protocol::Key::Event] = Protocol::Events::PlotOverTimeParameter;
+        response[Protocol::Key::Enable] = settings.m_plot_flag;
+        response[Protocol::Key::Coords] = settings.m_target_point;
+    }
+
+    response[Protocol::Key::Status] = true;
+    if ( m_server_mode == ServerMode::IS ) ws->publish( k_text_topic, response.dump(), uWS::OpCode::TEXT );
+    if ( correlated ) response[Protocol::Key::ApplyId] = *applyId;
+    if ( m_server_mode == ServerMode::CS ) sendPOTMessage( response );
+    else if ( correlated ) ws->send( response.dump(), uWS::OpCode::TEXT );
 }
 
 void Server::receiveTransferFunctionParameter(uWS::WebSocket<false, true, PerSocket>* ws, const nlohmann::json& received)
@@ -2878,14 +3470,102 @@ void Server::selectedFile(uWS::WebSocket<false, true, PerSocket>* ws, const nloh
     std::string file = received[Protocol::Key::File];
     std::string uuid = received[Protocol::Key::UUID];
 
-    ObjectInfoExtractor oie(file);
-    if (auto objectInfoOpt = oie.extractFromLocalFile())
+    const auto requestIdField = received.find(Protocol::Key::RequestId);
+    const std::string requestId = requestIdField != received.end() && requestIdField->is_string()
+        ? requestIdField->get<std::string>() : std::string{};
+    const bool fromMcp = !requestId.empty();
+    const auto sendLoadError = [&](const char* message)
     {
-        objectInfoOpt->uuid = uuid;
-        m_objects->push_back(*objectInfoOpt);
+        nlohmann::json response;
+        response[Protocol::Key::Event] = Protocol::Events::SelectedFile;
+        response[Protocol::Key::RequestId] = requestId;
+        response[Protocol::Key::Status] = false;
+        response[Protocol::Key::Message] = message;
+        ws->send(response.dump(), uWS::OpCode::TEXT);
+    };
+
+    if (fromMcp && !ws->getUserData()->state->isOperator)
+    {
+        sendLoadError("ObjectEditor controls are disabled for this client.");
+        return;
+    }
+
+    std::optional<ObjectInfoExtractor::ObjectInfo> objectInfoOpt;
+    if (fromMcp)
+    {
+        try
+        {
+            std::filesystem::path path(file);
+            if (!path.is_absolute())
+            {
+                sendLoadError("Specify an absolute path on the PBVR server.");
+                return;
+            }
+            if (!std::filesystem::is_regular_file(path))
+            {
+                sendLoadError("The specified object path is not a regular file on the PBVR server.");
+                return;
+            }
+            // 登録情報と描画時に使うパスをサーバの区切り文字に統一する。
+            ObjectInfoExtractor oie(path.make_preferred().string());
+            objectInfoOpt = oie.extractFromLocalFile(true);
+        }
+        catch (const std::exception&)
+        {
+            sendLoadError("Failed to read the object file or its time series on the PBVR server.");
+            return;
+        }
+        if (!objectInfoOpt)
+        {
+            sendLoadError("Failed to read the object file or its time series on the PBVR server.");
+            return;
+        }
+    }
+    else
+    {
+        ObjectInfoExtractor oie(file);
+        objectInfoOpt = oie.extractFromLocalFile();
+    }
+
+    if (objectInfoOpt)
+    {
+        bool alreadyRegistered = false;
+        if (fromMcp)
+        {
+            const auto existing = std::find_if(m_objects->begin(), m_objects->end(),
+                [&](const ObjectInfoExtractor::ObjectInfo& info)
+                {
+                    std::error_code error;
+                    return info.name == objectInfoOpt->name && info.extension == objectInfoOpt->extension &&
+                           info.format == objectInfoOpt->format &&
+                           std::filesystem::equivalent(info.directory, objectInfoOpt->directory, error);
+                });
+            if (existing != m_objects->end())
+            {
+                objectInfoOpt = *existing;
+                // 既存行を受け取るクライアントには、適用済みの値を編集欄の初期値として返す。
+                objectInfoOpt->tmpIsDisplay = existing->isDisplay;
+                objectInfoOpt->tmpIsKeepInitial = existing->isKeepInitial;
+                objectInfoOpt->tmpIsKeepFinal = existing->isKeepFinal;
+                objectInfoOpt->tmpIsFocus = existing->isFocus;
+                objectInfoOpt->tmpParticleLimit = existing->particleLimit;
+                objectInfoOpt->tmpCoordinateX = existing->coordinateX;
+                objectInfoOpt->tmpCoordinateY = existing->coordinateY;
+                objectInfoOpt->tmpCoordinateZ = existing->coordinateZ;
+                objectInfoOpt->tmpPolygonColor = existing->polygonColor;
+                objectInfoOpt->polygonOpacity = objectInfoOpt->tmpPolygonOpacity = existing->polygonOpacity;
+                alreadyRegistered = true;
+            }
+        }
+        if (!alreadyRegistered)
+        {
+            objectInfoOpt->uuid = uuid;
+            m_objects->push_back(*objectInfoOpt);
+        }
 
         nlohmann::json msg;
         msg[Protocol::Key::Event] = Protocol::Events::SelectedFile;
+        if (fromMcp) msg[Protocol::Key::RequestId] = requestId;
         // 全オブジェクト共通
         msg[Protocol::Key::UUID] = objectInfoOpt->uuid;
         msg[Protocol::Key::TmpIsDisplay] = objectInfoOpt->tmpIsDisplay;
@@ -2935,16 +3615,36 @@ void Server::selectedFile(uWS::WebSocket<false, true, PerSocket>* ws, const nloh
         msg[Protocol::Key::TmpPolygonOpacity] = objectInfoOpt->tmpPolygonOpacity;
         msg[Protocol::Key::PolygonOpacity] = objectInfoOpt->polygonOpacity;
 
-        m_u_web_sockets.publish(k_text_topic, msg.dump(), uWS::OpCode::TEXT);
+        if (alreadyRegistered) ws->send(msg.dump(), uWS::OpCode::TEXT);
+        else m_u_web_sockets.publish(k_text_topic, msg.dump(), uWS::OpCode::TEXT);
     }
 }
 
+// UUID の登録を削除して購読中の PBVR クライアントに通知し、要求 ID がある場合は要求元の PBVR クライアントへ結果を返す。
 void Server::receiveObjectDelete(uWS::WebSocket<false, true, PerSocket>* ws, const nlohmann::json& received)
 {
     // std::cout << "[Server] object delete" << std::endl;
-    if (!received.contains(Protocol::Key::UUID) || !received[Protocol::Key::UUID].is_string()) return;
+    const auto requestId = received.find(Protocol::Key::RequestId);
+    const bool correlated = requestId != received.end();
+    if (correlated && (!requestId->is_string() || requestId->get_ref<const std::string&>().empty())) return;
 
-    const std::string uuid = received[Protocol::Key::UUID].get<std::string>();
+    const auto target = received.find(Protocol::Key::UUID);
+    const std::string uuid = target != received.end() && target->is_string() ? target->get<std::string>() : std::string{};
+    const auto sendError = [&](const char* message)
+    {
+        if (!correlated) return;
+        const nlohmann::json response{
+            {Protocol::Key::Event, Protocol::Events::ObjectDelete},
+            {Protocol::Key::RequestId, *requestId},
+            {Protocol::Key::UUID, uuid},
+            {Protocol::Key::Status, false},
+            {Protocol::Key::Message, message}
+        };
+        ws->send(response.dump(), uWS::OpCode::TEXT);
+    };
+    if (uuid.empty()) return sendError("Specify an ObjectEditor UUID.");
+    if (correlated && !ws->getUserData()->state->isOperator)
+        return sendError("ObjectEditor controls are disabled for this client.");
 
     // --- authoritative delete ---
     auto it = std::find_if(m_objects->begin(), m_objects->end(),
@@ -2953,7 +3653,22 @@ void Server::receiveObjectDelete(uWS::WebSocket<false, true, PerSocket>* ws, con
         return info.uuid == uuid;
     });
 
-    if (it == m_objects->end()) return;
+    if (it == m_objects->end()) return sendError("No server object has the specified UUID.");
+
+    auto focus = m_objects->end();
+    const auto focusUuid = received.find(Protocol::Key::FocusUUID);
+    if (correlated && focusUuid != received.end())
+    {
+        if (!focusUuid->is_string() || focusUuid->get_ref<const std::string&>().empty())
+            return sendError("Specify a nonempty replacement Focus UUID.");
+        focus = std::find_if(m_objects->begin(), m_objects->end(),
+            [&](const ObjectInfoExtractor::ObjectInfo& info)
+        {
+            return info.uuid == focusUuid->get_ref<const std::string&>();
+        });
+        if (focus == m_objects->end() || focus == it)
+            return sendError("The replacement Focus object is no longer available.");
+    }
 
     if ( it->format == ObjectInfoExtractor::Format::ClientServerPointObject && it->uuid == m_pot_dataset_id )
     {
@@ -2965,17 +3680,35 @@ void Server::receiveObjectDelete(uWS::WebSocket<false, true, PerSocket>* ws, con
         sendPOTMessage(potSnapshot());
     }
     
-    ServerObjectUtils::DestroyObject( *it );
-    m_objects->erase(it);
-
     nlohmann::json msg;
     msg[Protocol::Key::Event] = Protocol::Events::ObjectDelete;
     msg[Protocol::Key::UUID] = uuid;
+    if (focus != m_objects->end())
+    {
+        focus->isFocus = true;
+        focus->tmpIsFocus = true;
+        msg[Protocol::Key::FocusUUID] = focus->uuid;
+    }
+    ServerObjectUtils::DestroyObject( *it );
+    m_objects->erase(it);
 
-    ws->publish(k_text_topic, msg.dump(), uWS::OpCode::TEXT);
+    if (!correlated)
+    {
+        ws->publish(k_text_topic, msg.dump(), uWS::OpCode::TEXT);
+        return;
+    }
+
+    msg[Protocol::Key::Deleted] = true;
+    auto response = msg;
+    response[Protocol::Key::RequestId] = *requestId;
+    response[Protocol::Key::Status] = true;
+    ws->send(response.dump(), uWS::OpCode::TEXT);
+    // 要求元でも応答が期限切れだった場合に削除通知を反映できるようにする。
+    m_u_web_sockets.publish(k_text_topic, msg.dump(), uWS::OpCode::TEXT);
 }
 
-void Server::assignOperator(int oldOperatorID, int newOperatorID)
+bool Server::assignOperator(int oldOperatorID, int newOperatorID,
+                            uWS::WebSocket<false, true, PerSocket>* sender, const nlohmann::json& requestId)
 {
     std::shared_ptr<ClientState> oldClient = nullptr;
     std::shared_ptr<ClientState> newClient = nullptr;
@@ -2986,7 +3719,7 @@ void Server::assignOperator(int oldOperatorID, int newOperatorID)
         {
             oldClient = client;
         }
-        else if (client->userID == newOperatorID)
+        else if (client->userID == newOperatorID && client->text_ws)
         {
             newClient = client;
         }
@@ -2995,7 +3728,7 @@ void Server::assignOperator(int oldOperatorID, int newOperatorID)
     if (!oldClient || !newClient)
     {
         std::cout << "[Server] Operator transfer failed: " << "oldOperatorID=" << oldOperatorID << ", newOperatorID=" << newOperatorID << " not found." << std::endl;
-        return;
+        return false;
     }
 
     newClient->isOperator = true;
@@ -3005,7 +3738,8 @@ void Server::assignOperator(int oldOperatorID, int newOperatorID)
     msg[Protocol::Key::Event] = Protocol::Events::TransferOperator;
     msg[Protocol::Key::OldOperatorID] = oldClient->userID;
     msg[Protocol::Key::NewOperatorID] = newClient->userID;
-    m_u_web_sockets.publish(k_text_topic, msg.dump(), uWS::OpCode::TEXT);
+    publishCommunication(msg, sender, requestId);
+    return true;
 }
 
 std::vector<char> Server::pack(const int timeStep)
@@ -3749,8 +4483,6 @@ void Server::sendPOTMessage( const nlohmann::json& message )
         auto* socket = entry.second->text_ws;
         if ( !socket ) continue;
         auto& state = *entry.second;
-        if ( message.contains(Protocol::Key::ApplyId) )
-            state.pot_apply_id = message.at(Protocol::Key::ApplyId).get<std::string>();
         socket->cork([socket, &payload, &state]() {
             if ( socket->send( payload, uWS::OpCode::TEXT ) == uWS::WebSocket<false, true, PerSocket>::DROPPED )
                 state.pot_snapshot_pending = true;
@@ -3767,7 +4499,6 @@ void Server::flushPOTSnapshot( uWS::WebSocket<false, true, PerSocket>* ws )
     // A slow peer recovers from the one retained result after its socket drains.
     // No second computation or unbounded per-peer result queue is created.
     auto message = potSnapshot();
-    if ( !state->pot_apply_id.empty() ) message[Protocol::Key::ApplyId] = state->pot_apply_id;
     if ( ws->send(message.dump(), uWS::OpCode::TEXT) == uWS::WebSocket<false, true, PerSocket>::DROPPED )
         state->pot_snapshot_pending = true;
 }

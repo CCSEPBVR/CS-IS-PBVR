@@ -23,7 +23,7 @@ TotalParticlesToolBar::~TotalParticlesToolBar() {}
 void TotalParticlesToolBar::onUpdateTotalParticles()
 {
     const int size = m_screen->scene()->IDManager()->size();
-    int totalParticles = 0;
+    qulonglong totalParticles = 0;
 
     for( int index = 0; index < size; ++index )
     {
@@ -46,5 +46,18 @@ void TotalParticlesToolBar::onUpdateTotalParticles()
         totalParticles += pointObject->numberOfVertices();
     }
 
+    setTotalParticles( totalParticles );
+}
+
+// 全データ削除や切断時に、保持値と表示を初期状態に戻す。
+void TotalParticlesToolBar::reset()
+{
+    setTotalParticles( 0 );
+}
+
+// 粒子数を保持し、同じ値をツールバーに反映する。
+void TotalParticlesToolBar::setTotalParticles( qulonglong totalParticles )
+{
+    m_total_particles = totalParticles;
     m_total_particles_display->setText( totalParticles != 0 ? QString::number( totalParticles ) : k_no_point_objects_text );
 }
