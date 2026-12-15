@@ -1,7 +1,6 @@
 #include "ParameterFileWriter.h"
 
 #include <cstdio>
-#include <filesystem>
 #include <fstream>
 #include <ostream>
 #include <stdexcept>
@@ -305,7 +304,10 @@ void ParameterFileWriter::writePlotOverTimeParameterFile()
         throw std::runtime_error( "Cannot write temporary json file: " + tmp_json_file_path );
     }
 
-    std::filesystem::rename( tmp_json_file_path, m_pot_parameter_path );
+    if ( std::rename( tmp_json_file_path.c_str(), m_pot_parameter_path.c_str() ) != 0 )
+    {
+        throw std::runtime_error( "Cannot rename temporary json file: " + tmp_json_file_path + " -> " + m_pot_parameter_path );
+    }
 }
 
 const NameListFile& ParameterFileWriter::getNameListFile() const

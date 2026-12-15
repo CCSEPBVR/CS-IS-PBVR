@@ -1,6 +1,5 @@
 #include "PlotOverLineEditor.h"
 #include "ui_PlotOverLineEditor.h"
-#include <cmath>
 
 PlotOverLineEditor::PlotOverLineEditor( kvs::qt::jaea::Screen* screen, WebSocketPair* websockets, QWidget *parent )
     : QDockWidget( parent )
@@ -12,12 +11,6 @@ PlotOverLineEditor::PlotOverLineEditor( kvs::qt::jaea::Screen* screen, WebSocket
 {
     ui->setupUi( this );
     ui->customPlotArea->addWidget( m_q_custom_plot );
-    m_apply_timer.setSingleShot( true );
-    m_apply_timer.setInterval( 110000 );
-    connect( &m_apply_timer, &QTimer::timeout, this, [this]() {
-        m_server_settings_confirmed = false;
-        finishApply( "plot_over_line_apply_timeout", "Timed out waiting for the Plot Over Line Apply response." );
-    } );
 
     const kvs::Xform initializeXform = kvs::Xform( kvs::Mat4(
         1, 0, 0, 0,
@@ -99,13 +92,9 @@ PlotOverLineEditor::~PlotOverLineEditor()
 
 void PlotOverLineEditor::reset()
 {
-    m_server_settings_confirmed = false;
     m_has_last_snap_shot = false;
-    if( !m_pending_request.isEmpty() )
-        finishApply( "plot_over_line_apply_failed", "The server connection was reset during Apply." );
-    else
-        onOperatorStateUpdate( m_is_operator );
 
+    ui->plotOverLineGroupBox     ->setEnabled( false );
     ui->startCoordsXDoubleSpinBox->setValue( 0.0 );
     ui->startCoordsYDoubleSpinBox->setValue( 0.0 );
     ui->startCoordsZDoubleSpinBox->setValue( 0.0 );
@@ -118,11 +107,23 @@ void PlotOverLineEditor::onOperatorStateUpdate( const bool operatorState )
 {
     m_is_operator = operatorState;
 
-    const bool enabled = m_is_operator && m_web_sockets->isConnected() &&
-                         m_has_last_snap_shot && m_pending_request.isEmpty();
-    ui->plotOverLineGroupBox->setEnabled( enabled );
-    ui->createLinePushButton->setEnabled( enabled );
-    ui->applyPushButton->setEnabled( enabled );
+    ui->plotOverLineGroupBox          ->setEnabled( m_is_operator );
+    ui->resolutionSpinBox             ->setEnabled( m_is_operator );
+    ui->targetComboBox                ->setEnabled( m_is_operator );
+
+    ui->startTranslationXDoubleSpinBox->setEnabled( m_is_operator );
+    ui->startTranslationYDoubleSpinBox->setEnabled( m_is_operator );
+    ui->startTranslationZDoubleSpinBox->setEnabled( m_is_operator );
+    ui->startCoordsXDoubleSpinBox     ->setEnabled( m_is_operator );
+    ui->startCoordsYDoubleSpinBox     ->setEnabled( m_is_operator );
+    ui->startCoordsZDoubleSpinBox     ->setEnabled( m_is_operator );
+
+    ui->endTranslationXDoubleSpinBox  ->setEnabled( m_is_operator );
+    ui->endTranslationYDoubleSpinBox  ->setEnabled( m_is_operator );
+    ui->endTranslationZDoubleSpinBox  ->setEnabled( m_is_operator );
+    ui->endCoordsXDoubleSpinBox       ->setEnabled( m_is_operator );
+    ui->endCoordsYDoubleSpinBox       ->setEnabled( m_is_operator );
+    ui->endCoordsZDoubleSpinBox       ->setEnabled( m_is_operator );
 }
 
 void PlotOverLineEditor::onUpdateNumberOfVector( const int numberOfVector )
@@ -134,19 +135,8 @@ void PlotOverLineEditor::onUpdateNumberOfVector( const int numberOfVector )
         m_variable_list << variableName;
     }
 
-    const int target = ui->targetComboBox->currentIndex();
     ui->targetComboBox->clear();
     ui->targetComboBox->addItems( m_variable_list );
-    if( m_has_last_snap_shot && numberOfVector > 0 )
-    {
-        // 初期設定が物理量リストより先に届いた場合も、受信した選択を復元する。
-        if( m_last_snap_shot.target < 0 || m_last_snap_shot.target >= numberOfVector )
-        {
-            m_server_settings_confirmed = false;
-            m_last_snap_shot.target = 0;
-        }
-        ui->targetComboBox->setCurrentIndex( target >= 0 && target < numberOfVector ? target : m_last_snap_shot.target );
-    }
 }
 
 // NOTE:フォーカス対象のオブジェクトが変更された場合に呼び出される。
@@ -172,148 +162,13 @@ void PlotOverLineEditor::onUpdateTranslation()
     onEndCoordsValueChanged();
 }
 
-// GUI の未適用変更の有無を返す。比較するスナップショットがなければ無効な QVariant を返す。
-QVariant PlotOverLineEditor::hasUnappliedChanges() const
+void PlotOverLineEditor::onReceivePlotOverLineParameter( const QJsonObject& payload )
 {
-    if( !m_has_last_snap_shot ) return QVariant{};
-    return !settingsDiff( captureUiSnapshot() ).isEmpty();
-}
-
-// Editor の現在の設定と両端の表示座標を返す。
-QVariantMap PlotOverLineEditor::settings() const
-{
-    const auto snapshot = captureUiSnapshot();
-    const auto variable = ui->targetComboBox->currentText();
-    const auto coords = QString::fromUtf8( Protocol::Key::McpPlotCoords );
-    const auto translation = QString::fromUtf8( Protocol::Key::McpPlotTranslation );
-    return {
-        { QString::fromUtf8( Protocol::Key::McpPlotEnabled ), snapshot.enable },
-        { QString::fromUtf8( Protocol::Key::McpPlotResolution ), snapshot.resolution },
-        { QString::fromUtf8( Protocol::Key::McpPlotVariable ), variable.isEmpty() ? QVariant() : QVariant( variable ) },
-        { QString::fromUtf8( Protocol::Key::McpPlotStartPoint ), QVariantMap{
-            { coords, QVariantList{ snapshot.start[0], snapshot.start[1], snapshot.start[2] } },
-            { translation, QVariantList{ ui->startTranslationXDoubleSpinBox->value(),
-                                         ui->startTranslationYDoubleSpinBox->value(),
-                                         ui->startTranslationZDoubleSpinBox->value() } }
-        } },
-        { QString::fromUtf8( Protocol::Key::McpPlotEndPoint ), QVariantMap{
-            { coords, QVariantList{ snapshot.end[0], snapshot.end[1], snapshot.end[2] } },
-            { translation, QVariantList{ ui->endTranslationXDoubleSpinBox->value(),
-                                         ui->endTranslationYDoubleSpinBox->value(),
-                                         ui->endTranslationZDoubleSpinBox->value() } }
-        } }
-    };
-}
-
-// グラフ更新時の全点を返す。未描画時は現在のステップと空配列を返す。
-QVariantMap PlotOverLineEditor::plotResult( int currentStep ) const
-{
-    const bool hasResult = m_q_custom_plot->graphCount() > 0 && !m_q_custom_plot->graph( 0 )->data()->isEmpty();
-    return {
-        { QString::fromUtf8( Protocol::Key::McpPlotHasResult ), hasResult },
-        { QString::fromUtf8( Protocol::Key::McpPlotTimeStep ), hasResult ? m_plot_time_step : QVariant( currentStep ) },
-        { QString::fromUtf8( Protocol::Key::McpPlotXAxis ), hasResult ? m_plot_x_axis : QVariantList{} },
-        { QString::fromUtf8( Protocol::Key::McpPlotValueOnLine ), hasResult ? m_plot_values : QVariantList{} }
-    };
-}
-
-// 検証済みの設定を GUI の入力範囲と精度に合わせて Apply し、送信失敗時は理由を返す。
-QString PlotOverLineEditor::applyPoints( const QString& requestId, const QJsonObject& arguments )
-{
-    if( !m_web_sockets->isConnected() || !m_has_last_snap_shot )
-        return "Initialize the PBVR server connection before applying Plot Over Line settings.";
-    if( !m_server_settings_confirmed )
-        return "Plot Over Line settings are not confirmed. Check the server settings and coordinate ranges, then reconnect and initialize the PBVR server.";
-    if( !m_is_operator ) return "Plot Over Line controls are disabled for this client.";
-    if( !m_pending_request.isEmpty() ) return "A Plot Over Line Apply is already pending.";
-
-    if( !settingsDiff( captureUiSnapshot() ).isEmpty() )
-        return "Plot Over Line has unapplied changes. Apply the current settings before using this tool.";
-
-    auto requested = m_last_snap_shot;
-    requested.enable = arguments.value( QString::fromUtf8( Protocol::Key::Enable ) ).toBool();
-    const auto resolution = arguments.value( QString::fromUtf8( Protocol::Key::Resolution ) );
-    if( !resolution.isUndefined() )
-        requested.resolution = qBound( ui->resolutionSpinBox->minimum(), resolution.toInt(), ui->resolutionSpinBox->maximum() );
-
-    // 表示中の入力欄を変更せず、指定された座標だけを同じ範囲と精度に補正する。
-    const auto point = [&]( const QString& key, double coords[3], std::initializer_list<QDoubleSpinBox*> boxes ) {
-        const auto values = arguments.value( key ).toArray();
-        if( values.isEmpty() ) return;
-        QDoubleSpinBox input;
-        input.blockSignals( true );
-        int i = 0;
-        for( const auto* box : boxes )
-        {
-            input.setDecimals( box->decimals() );
-            input.setRange( box->minimum(), box->maximum() );
-            input.setValue( values.at( i ).toDouble() );
-            coords[i++] = input.value();
-        }
-    };
-    point( QString::fromUtf8( Protocol::Key::StartCoords ), requested.start,
-           { ui->startCoordsXDoubleSpinBox, ui->startCoordsYDoubleSpinBox, ui->startCoordsZDoubleSpinBox } );
-    point( QString::fromUtf8( Protocol::Key::EndCoords ), requested.end,
-           { ui->endCoordsXDoubleSpinBox, ui->endCoordsYDoubleSpinBox, ui->endCoordsZDoubleSpinBox } );
-
-    const auto diff = settingsDiff( requested );
-    if( diff.isEmpty() )
-    {
-        emit mcpApplyFinished( requestId, settings(), {}, {} );
-        return {};
-    }
-    if( !sendSettingsDiff( diff, requestId ) )
-        return "Failed to send the Plot Over Line Apply request.";
-    m_pending_request = requestId;
-    onOperatorStateUpdate( m_is_operator );
-    m_apply_timer.start();
-    emit plotOverLineParameterUpdate();
-    return {};
-}
-
-// 保留中の要求を完了し、成功時だけ反映後の設定を返す。
-void PlotOverLineEditor::finishApply( const QString& code, const QString& message )
-{
-    const auto requestId = m_pending_request;
-    m_pending_request.clear();
-    m_apply_timer.stop();
-    onOperatorStateUpdate( m_is_operator );
-    emit mcpApplyFinished( requestId, code.isEmpty() ? settings() : QVariantMap{}, code, message );
-}
-
-void PlotOverLineEditor::onReceivePlotOverLineParameter( const QJsonObject& payload, bool isInitialization )
-{
-    const auto applyId = payload.value( QString::fromUtf8( Protocol::Key::ApplyId ) ).toString();
-    if( !applyId.isEmpty() )
-    {
-        if( applyId != m_pending_request ) return;
-        if( !payload.value( QString::fromUtf8( Protocol::Key::Status ) ).toBool() )
-        {
-            finishApply( "plot_over_line_apply_failed", payload.value( QString::fromUtf8( Protocol::Key::Message ) ).toString() );
-            return;
-        }
-    }
-
     const auto kEnable      = QString::fromUtf8( Protocol::Key::Enable );
     const auto kResolution  = QString::fromUtf8( Protocol::Key::Resolution );
     const auto kTarget      = QString::fromUtf8( Protocol::Key::Target );
     const auto kStartCoords = QString::fromUtf8( Protocol::Key::StartCoords );
     const auto kEndCoords   = QString::fromUtf8( Protocol::Key::EndCoords );
-
-    if( isInitialization )
-    {
-        m_server_settings_confirmed = false;
-        const int target = payload.value( kTarget ).toInt( -1 );
-        if( !payload.value( kEnable ).isBool() || payload.value( kResolution ).toInt( -1 ) < 0 || target < 0 ) return;
-
-        for( const auto& key : { kStartCoords, kEndCoords } )
-        {
-            const auto coords = payload.value( key ).toArray();
-            if( coords.size() != 3 ) return;
-            for( const auto& coord : coords )
-                if( !coord.isDouble() || !std::isfinite( coord.toDouble() ) ) return;
-        }
-    }
 
     const auto kValue = QString::fromUtf8( Protocol::Key::ValueOnLine );
     const auto kXAxis = QString::fromUtf8( Protocol::Key::XAxis );
@@ -373,7 +228,6 @@ void PlotOverLineEditor::onReceivePlotOverLineParameter( const QJsonObject& payl
         const QJsonArray xAxisArr  = payload.value( kXAxis ).toArray();
         const QJsonArray maskArr   = payload.value( kMask ).toArray();
 
-        if( valuesArr.size() != xAxisArr.size() || maskArr.size() != xAxisArr.size() ) return;
         std::vector<float> valuesOnLine;
         valuesOnLine.reserve( valuesArr.size() );
         for( const auto& v : valuesArr )
@@ -395,53 +249,21 @@ void PlotOverLineEditor::onReceivePlotOverLineParameter( const QJsonObject& payl
             mask.push_back( m.toInt() != 0 );
         }
 
-        setPlotData( xAxis, mask, valuesOnLine, payload.value( QString::fromUtf8( Protocol::Key::TimeStep ) ).toVariant() );
+        setPlotData( xAxis, mask, valuesOnLine );
+    }
+
+    if( uiParameterUpdated )
+    {
+        m_last_snap_shot     = captureUiSnapshot();
+        m_has_last_snap_shot = true;
     }
 
     onCreateLine();
-    if( uiParameterUpdated && ( isInitialization || m_has_last_snap_shot ) )
-    {
-        // 部分更新では受信していない項目の編集中の値を適用済みにしない。
-        const auto now = captureUiSnapshot();
-        if( payload.contains( kEnable ) ) m_last_snap_shot.enable = now.enable;
-        if( payload.contains( kResolution ) ) m_last_snap_shot.resolution = now.resolution;
-        if( payload.contains( kTarget ) )
-            m_last_snap_shot.target = ui->targetComboBox->count() ? now.target : payload.value( kTarget ).toInt();
-        for( int i = 0; i < 3; ++i )
-        {
-            if( payload.contains( kStartCoords ) ) m_last_snap_shot.start[i] = now.start[i];
-            if( payload.contains( kEndCoords ) ) m_last_snap_shot.end[i] = now.end[i];
-        }
-        m_has_last_snap_shot = true;
-        if( isInitialization )
-        {
-            // 初期座標と各入力欄を照合し、小数桁の丸めを許容して範囲内かどうかを返す。
-            const auto inRange = []( const QJsonArray& coords, std::initializer_list<QDoubleSpinBox*> boxes ) {
-                int i = 0;
-                for( const auto* box : boxes )
-                {
-                    const double value = coords.at( i++ ).toDouble();
-                    if( value < box->minimum() || value > box->maximum() ) return false;
-                }
-                return true;
-            };
-
-            // 分割数や物理量が GUI に反映できない場合は MCP の比較基準にしない。
-            m_server_settings_confirmed = now.resolution == payload.value( kResolution ).toInt() &&
-                                          m_last_snap_shot.target == payload.value( kTarget ).toInt() &&
-                                          inRange( payload.value( kStartCoords ).toArray(),
-                                                   { ui->startCoordsXDoubleSpinBox, ui->startCoordsYDoubleSpinBox, ui->startCoordsZDoubleSpinBox } ) &&
-                                          inRange( payload.value( kEndCoords ).toArray(),
-                                                   { ui->endCoordsXDoubleSpinBox, ui->endCoordsYDoubleSpinBox, ui->endCoordsZDoubleSpinBox } );
-        }
-        if( applyId.isEmpty() ) onOperatorStateUpdate( m_is_operator );
-    }
-    if( !applyId.isEmpty() ) finishApply( {}, {} );
 }
 
 void PlotOverLineEditor::onDrawVRPlotOverLine( kvs::Real32 coordArray[ 2 * 3 ] )
 {
-    if( !m_web_sockets->isConnected() || !m_pending_request.isEmpty() ) return;
+    if( !m_web_sockets->isConnected() ) return;
 
     ui->startCoordsXDoubleSpinBox->setValue( coordArray[0] );
     ui->startCoordsYDoubleSpinBox->setValue( coordArray[1] );
@@ -454,7 +276,7 @@ void PlotOverLineEditor::onDrawVRPlotOverLine( kvs::Real32 coordArray[ 2 * 3 ] )
 
 void PlotOverLineEditor::onToggleShowHideVRPlotOverLine()
 {
-    if( !m_web_sockets->isConnected() || !m_pending_request.isEmpty() ) return;
+    if( !m_web_sockets->isConnected() ) return;
     ui->plotOverLineGroupBox->setChecked( !ui->plotOverLineGroupBox->isChecked() );
     onApply();
 }
@@ -486,8 +308,7 @@ PlotOverLineEditor::PlotOverLineUiSnapshot PlotOverLineEditor::captureUiSnapshot
     PlotOverLineUiSnapshot s;
     s.enable     = ui->plotOverLineGroupBox->isChecked();
     s.resolution = ui->resolutionSpinBox->value();
-    s.target     = m_has_last_snap_shot && ui->targetComboBox->count() == 0
-                       ? m_last_snap_shot.target : ui->targetComboBox->currentIndex();
+    s.target     = ui->targetComboBox->currentIndex();
 
     s.start[0] = ui->startCoordsXDoubleSpinBox->value();
     s.start[1] = ui->startCoordsYDoubleSpinBox->value();
@@ -535,7 +356,7 @@ void PlotOverLineEditor::updateTranslationSpinBox( kvs::PointObject* point,
     if( point != nullptr )
     {
         kvs::Xform currentObjectManagerXform = m_screen->scene()->objectManager()->xform(); // NOTE:ObjectManagerのxformを取得
-        float scalingFactor = 1 / ( currentObjectManagerXform.inverse() * point->xform() ).scaling().x();
+        float scalingFactor = 1 / ( currentObjectManagerXform.inverse() * m_screen->scene()->object( m_screen->scene()->numberOfObjects() - 1 )->xform() ).scaling().x();
 
         float finalX = ( xTranslationSpinBox->value() * scalingFactor ) +
                        ( (
@@ -675,12 +496,12 @@ void PlotOverLineEditor::updateCoordsSpinBox( kvs::PointObject* point,
     }
 }
 
-void PlotOverLineEditor::setPlotData( std::vector<float> xAxis, std::vector<bool> mask, std::vector<float> values, const QVariant& timeStep )
+void PlotOverLineEditor::setPlotData( std::vector<float> xAxis, std::vector<bool> mask, std::vector<float> values )
 {
     // メインスレッドで実行する必要がある場合
     if( QApplication::instance()->thread() != QThread::currentThread() )
     {
-        QMetaObject::invokeMethod( this, [=]() { setPlotData(xAxis, mask, values, timeStep); }, Qt::QueuedConnection );
+        QMetaObject::invokeMethod( this, [=]() { setPlotData(xAxis, mask, values); }, Qt::QueuedConnection );
         return;
     }
 
@@ -724,16 +545,6 @@ void PlotOverLineEditor::setPlotData( std::vector<float> xAxis, std::vector<bool
         {
             y[i] = std::numeric_limits<double>::quiet_NaN();
         }
-    }
-
-    // グラフ側の並べ替え前の順序を維持し、マスク外と非有限値は JSON の null にする。
-    m_plot_time_step = timeStep;
-    m_plot_x_axis.clear();
-    m_plot_values.clear();
-    for( qsizetype i = 0; i < x.size(); ++i )
-    {
-        m_plot_x_axis.append( std::isfinite( x[i] ) ? QVariant( x[i] ) : QVariant() );
-        m_plot_values.append( std::isfinite( y[i] ) ? QVariant( y[i] ) : QVariant() );
     }
 
     // グラフにデータを追加
@@ -877,7 +688,7 @@ void PlotOverLineEditor::onCreateLine()
 
 void PlotOverLineEditor::onApply()
 {
-    if( !m_web_sockets->isConnected() || !m_pending_request.isEmpty() ) return;
+    if( !m_web_sockets->isConnected() ) return;
 
     onCreateLine();
 
@@ -888,26 +699,14 @@ void PlotOverLineEditor::onApply()
         return;
     }
 
-    const auto now = captureUiSnapshot();
-    const auto diff = settingsDiff( now );
-    if( diff.isEmpty() ) return;
-
-    sendSettingsDiff( diff );
-    emit plotOverLineParameterUpdate();
-
-    m_last_snap_shot = now;
-    m_has_last_snap_shot = true;
-}
-
-// 指定した設定と適用済みスナップショットの差分を返す。
-QJsonObject PlotOverLineEditor::settingsDiff( const PlotOverLineUiSnapshot& now ) const
-{
+    const auto kEvent       = QString::fromUtf8( Protocol::Key::Event );
     const auto kEnable      = QString::fromUtf8( Protocol::Key::Enable );
     const auto kResolution  = QString::fromUtf8( Protocol::Key::Resolution );
     const auto kTarget      = QString::fromUtf8( Protocol::Key::Target );
     const auto kStartCoords = QString::fromUtf8( Protocol::Key::StartCoords );
     const auto kEndCoords   = QString::fromUtf8( Protocol::Key::EndCoords );
 
+    const PlotOverLineUiSnapshot now = captureUiSnapshot();
     QJsonObject diff;
 
     // Enable
@@ -942,16 +741,19 @@ QJsonObject PlotOverLineEditor::settingsDiff( const PlotOverLineUiSnapshot& now 
         diff.insert( kEndCoords, a );
     }
 
-    return diff;
-}
+    if( diff.isEmpty() ) return;
 
-// 設定差分にイベント名と MCP 要求時の ID を付け、送信に成功したかを返す。
-bool PlotOverLineEditor::sendSettingsDiff( QJsonObject plotOverLineParameter, const QString& requestId )
-{
-    plotOverLineParameter.insert( QString::fromUtf8( Protocol::Key::Event ), QString::fromUtf8( Protocol::Events::PlotOverLineParameter ) );
-    if( !requestId.isEmpty() )
-        plotOverLineParameter.insert( QString::fromUtf8( Protocol::Key::ApplyId ), requestId );
+    QJsonObject plotOverLineParameter;
+    plotOverLineParameter.insert( kEvent, QString::fromUtf8( Protocol::Events::PlotOverLineParameter ) );
+
+    for( auto it = diff.begin(); it != diff.end(); ++it )
+        plotOverLineParameter.insert( it.key(), it.value() );
+
+    m_web_sockets->text()->sendTextMessage( QJsonDocument( plotOverLineParameter ).toJson( QJsonDocument::Compact ) );
+    emit plotOverLineParameterUpdate();
+
+    m_last_snap_shot = now;
+    m_has_last_snap_shot = true;
 
     // qDebug().noquote() << "[PlotOverLineEditor::onApply] diff(pretty):\n" << QJsonDocument( plotOverLineParameter ).toJson( QJsonDocument::Indented );
-    return m_web_sockets->text()->sendTextMessage( QJsonDocument( plotOverLineParameter ).toJson( QJsonDocument::Compact ) ) > 0;
 }

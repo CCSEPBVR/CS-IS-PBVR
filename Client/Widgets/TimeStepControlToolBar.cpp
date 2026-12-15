@@ -2,8 +2,6 @@
 
 #include <QSignalBlocker>
 
-#include <limits>
-
 TimeStepControlToolBar::TimeStepControlToolBar( WebSocketPair* websockets, QWidget* parent )
     : QToolBar( parent )
     , m_web_sockets( websockets )
@@ -85,41 +83,10 @@ TimeStepControlToolBar::TimeStepControlToolBar( WebSocketPair* websockets, QWidg
 
 TimeStepControlToolBar::~TimeStepControlToolBar() {}
 
-// 指定された設定欄に値を適用し、変更の有無または適用できない理由を返す。
-TimeStepControlToolBar::ApplyResult TimeStepControlToolBar::applyParameter( Parameter parameter, int value )
-{
-    QSpinBox* spinBox = m_update_interval_spin_box;
-    if( parameter != Parameter::StepInterval )
-    {
-        if( !m_total_time_step_range ) return ApplyResult::RangeUnavailable;
-        if( value < m_total_time_step_range->first || value > m_total_time_step_range->second )
-            return ApplyResult::InvalidValue;
-
-        if( parameter == Parameter::Min )
-        {
-            if( value > m_max_limit_time_step_spin_box->value() ) return ApplyResult::InvalidValue;
-            spinBox = m_min_limit_time_step_spin_box;
-        }
-        else
-        {
-            if( value < m_min_limit_time_step_spin_box->value() ) return ApplyResult::InvalidValue;
-            spinBox = m_max_limit_time_step_spin_box;
-        }
-    }
-
-    if( value < spinBox->minimum() || value > spinBox->maximum() ) return ApplyResult::InvalidValue;
-    if( !spinBox->isEnabled() ) return ApplyResult::Disabled;
-
-    const int previousValue = spinBox->value();
-    spinBox->setValue( value );
-    return spinBox->value() != previousValue ? ApplyResult::Changed : ApplyResult::Unchanged;
-}
-
 void TimeStepControlToolBar::reset()
 {
-    onAllDataRemoved();
-
     // 切断された要求の完了通知は届かないため、待機状態もここで破棄する。
+    m_timer.stop();
     m_is_merging = false;
     m_is_reverse_mode = false;
     m_is_last_mode = false;
@@ -128,23 +95,9 @@ void TimeStepControlToolBar::reset()
     const QSignalBlocker next_blocker( m_next_time_step_spin_box );
     const QSignalBlocker min_blocker( m_min_limit_time_step_spin_box );
     const QSignalBlocker max_blocker( m_max_limit_time_step_spin_box );
-    m_next_time_step_spin_box->setWrapping( false );
-    onUpdateTotalTimeStepRange( std::numeric_limits<int>::max(), std::numeric_limits<int>::min(), false );
-}
-
-void TimeStepControlToolBar::onAllDataRemoved()
-{
-    // Do not auto-load a subsequently registered dataset via a running timer.
-    // Keep the in-flight gate until ObjectEditor has drained the old request.
-    m_timer.stop();
-    m_total_time_step_range.reset();
-    m_applied_time_step = -1;
     m_current_time_step_line_edit->clear();
-}
-
-void TimeStepControlToolBar::onDataRequestDiscarded()
-{
-    m_is_merging = false;
+    m_next_time_step_spin_box->setWrapping( false );
+    onUpdateTotalTimeStepRange( 0, 0, false );
 }
 
 void TimeStepControlToolBar::onOperatorStateUpdate( const bool operatorState )
@@ -170,8 +123,6 @@ void TimeStepControlToolBar::onReceiveTimeStepControlParameter( const QJsonObjec
 
 void TimeStepControlToolBar::onUpdateTotalTimeStepRange( int min, int max, const bool isSingleObject )
 {
-    if( min <= max ) m_total_time_step_range.emplace( min, max );
-    else m_total_time_step_range.reset();
     if( min == std::numeric_limits<int>::max() && max == std::numeric_limits<int>::min() )
     {
         min = 0;
@@ -195,7 +146,6 @@ void TimeStepControlToolBar::onUpdateTotalTimeStepRange( int min, int max, const
 
 void TimeStepControlToolBar::onDataRequestCompleted( const int requestTimeStep )
 {
-    m_applied_time_step = requestTimeStep;
     m_current_time_step_line_edit->setText( QString::number( requestTimeStep ) );
     m_is_merging = false;
     emit dataRequestCompleted( requestTimeStep );
@@ -205,7 +155,7 @@ void TimeStepControlToolBar::onFirst()
 {
     if( m_is_merging ) return; // NOTE:データ要求中は何もしない
 
-    m_next_time_step_spin_box->setValue( m_min_limit_time_step_spin_box->value() );
+    m_next_time_step_spin_box->setValue( m_min_limit_time_step_spin_box->minimum() );
     m_is_merging = true;
     emit requestDataAt( m_next_time_step_spin_box->value() );
 }
@@ -272,7 +222,7 @@ void TimeStepControlToolBar::onLast()
 {
     if( m_is_merging ) return; // NOTE:データ要求中は何もしない
 
-    m_next_time_step_spin_box->setValue( m_max_limit_time_step_spin_box->value() );
+    m_next_time_step_spin_box->setValue( m_max_limit_time_step_spin_box->maximum() );
     m_is_merging = true;
     emit requestDataAt( m_next_time_step_spin_box->value() );
 }
@@ -293,17 +243,10 @@ void TimeStepControlToolBar::onKeepLast( bool isChecked )
 
 void TimeStepControlToolBar::onJump()
 {
-    requestSingleTimeStep( m_next_time_step_spin_box->value() );
-}
+    if( m_is_merging ) return;
 
-// 指定ステップのデータを、次ステップの入力欄を変更せずに要求する。
-bool TimeStepControlToolBar::requestSingleTimeStep( int timeStep, const QString& requestId )
-{
-    if( m_is_merging ) return false;
     m_is_merging = true;
-    if( requestId.isEmpty() ) emit requestDataAt( timeStep );
-    else emit requestGlyphDataAt( timeStep, requestId );
-    return true;
+    emit requestDataAt( m_next_time_step_spin_box->value() );
 }
 
 void TimeStepControlToolBar::onLoop( bool isChecked )

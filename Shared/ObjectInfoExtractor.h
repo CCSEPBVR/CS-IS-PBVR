@@ -12,7 +12,6 @@
 
 #include <kvs/PointImporter>
 #include <kvs/PolygonImporter>
-#include <kvs/Stl>
 #ifdef ASSIMP
 #include "TexturedPolygonImporter.h"
 #endif
@@ -42,12 +41,6 @@ public:
 
         LineObjectKVSML         = 11,   // Line Object(.kvsml)
     };
-
-    // CS または IS のサーバポイントオブジェクト形式かを返す。
-    static bool isServerPointObject( Format format )
-    {
-        return format == ClientServerPointObject || format == InsituServerPointObject;
-    }
 
     struct ObjectInfo
     {           
@@ -117,8 +110,7 @@ public:
     {
     }
 
-    // requireLocalImport が true の場合は、選択した時刻と初期時刻をローカルで読み込める場合だけ情報を返す。
-    std::optional<ObjectInfo> extractFromLocalFile( bool requireLocalImport = false )
+    std::optional<ObjectInfo> extractFromLocalFile()
     {
         std::filesystem::path pathObject( m_local_file_path );
 
@@ -137,19 +129,8 @@ public:
         objectInfo.extension = pathObject.extension().string();
         objectInfo.directory = pathObject.parent_path().string();
         objectInfo.format    = extractFormat();
-        objectInfo.timeStep  = extractTimeStep( requireLocalImport );
-        if( requireLocalImport )
-        {
-            if( objectInfo.timeStep.first == -1 ) return std::nullopt;
-            const int selectedStep = std::stoi( baseName.substr( underscorePos + 1 ) );
-            if( selectedStep != objectInfo.timeStep.first )
-            {
-                auto selectedInfo = objectInfo;
-                selectedInfo.timeStep.first = selectedStep;
-                if( !extractMinMaxCoords( selectedInfo, true ) ) return std::nullopt;
-            }
-        }
-        if( !extractMinMaxCoords( objectInfo, requireLocalImport ) && requireLocalImport ) return std::nullopt;
+        objectInfo.timeStep  = extractTimeStep();
+        extractMinMaxCoords( objectInfo );
 
         // std::cout << "Name                  :" << objectInfo.name      << std::endl;
         // std::cout << "Directory             :" << objectInfo.directory << std::endl;
@@ -259,7 +240,7 @@ private:
         return Format::Unknown;
     }
 
-    std::pair<int,int> extractTimeStep( bool requireLocalImport )
+    std::pair<int,int> extractTimeStep()
     {
         std::filesystem::path pathObject( m_local_file_path );
         std::string baseName = pathObject.stem().string();  // 拡張子除去
@@ -275,8 +256,7 @@ private:
         // std::cout << "Prefix detected: " << prefix << std::endl;
 
         // 正規表現: prefix_ + 5桁数字
-        const std::regex regex( requireLocalImport ? R"(^([^_]+)_(\d{5})$)" : "^" + prefix + "_(\\d{5})\\..*$" );
-        if( requireLocalImport && !std::regex_match( baseName, regex ) ) return { -1, -1 };
+        std::regex regex( "^" + prefix + "_(\\d{5})\\..*$" );
 
         int minTimeStep = std::numeric_limits<int>::max();
         int maxTimeStep = std::numeric_limits<int>::min();
@@ -289,12 +269,11 @@ private:
             {
                 if( !entry.is_regular_file() ) continue;
 
-                if( requireLocalImport && entry.path().extension() != pathObject.extension() ) continue;
-                std::string fileName = requireLocalImport ? entry.path().stem().string() : entry.path().filename().string();
+                std::string fileName = entry.path().filename().string();
                 std::smatch match;
-                if( std::regex_match( fileName, match, regex ) && ( !requireLocalImport || match[1].str() == prefix ) )
+                if( std::regex_match( fileName, match, regex ) )
                 {
-                    int value = std::stoi( match[requireLocalImport ? 2 : 1].str() );
+                    int value = std::stoi( match[1].str() );
                     // std::cout << "Found valid 5-digit timestep: " << value << " in file: " << fileName << std::endl;
 
                     minTimeStep = std::min( minTimeStep, value );
@@ -315,7 +294,7 @@ private:
         }
     }
 
-    bool extractMinMaxCoords( ObjectInfo& info, bool requireLocalImport )
+    void extractMinMaxCoords( ObjectInfo& info )
     {
 // HACK: Windows環境では\\にしないとkvsml形式のデータが上手くインポートされない。
 #ifdef _WIN32
@@ -340,7 +319,7 @@ private:
         case ClientServerPointObject:
         case InsituServerPointObject:
         case ServerGlyphObject:
-            return false; // 生成不可の場合は早期リターン
+            return; // 生成不可の場合は早期リターン
 
         case PointObjectKVSML:
         case PointObjectLAS:
@@ -349,19 +328,8 @@ private:
             break;
 
         case PolygonObjectKVSML:
-            object = std::make_unique<kvs::PolygonImporter>( fullPath );
-            break;
         case PolygonObjectSTL:
-            if( requireLocalImport )
-            {
-                // STL の変換成功時は PolygonImporter の成功フラグが設定されないため、ファイルの読み込み結果を確認する。
-                const kvs::Stl stl( fullPath );
-                if( stl.isSuccess() ) object = std::make_unique<kvs::PolygonImporter>( &stl );
-            }
-            else
-            {
-                object = std::make_unique<kvs::PolygonImporter>( fullPath );
-            }
+            object = std::make_unique<kvs::PolygonImporter>( fullPath );
             break;
 #ifdef ASSIMP
         case PolygonObject3DS:
@@ -374,22 +342,19 @@ private:
             break;
 
         default:
-            return false; // 未対応フォーマットは何もしない
+            return; // 未対応フォーマットは何もしない
         }
 
-        const bool checkImporter = requireLocalImport && info.format != PolygonObjectSTL;
-        const auto* importer = checkImporter ? dynamic_cast<const kvs::ImporterBase*>( object.get() ) : nullptr;
-        if( !object || ( checkImporter && ( !importer || !importer->isSuccess() ) ) )
+        if( !object )
         {
             std::cerr << "Failed to load object: " << fullPath << std::endl;
-            return false;
+            return;
         }
 
         info.minObjectCoord     = object->minObjectCoord();
         info.maxObjectCoord     = object->maxObjectCoord();
         info.minExternalCoord   = object->minExternalCoord();
         info.maxExternalCoord   = object->maxExternalCoord();
-        return true;
     }
 };
 

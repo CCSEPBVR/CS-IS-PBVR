@@ -16,7 +16,6 @@ public:
     ~PlayBackControlToolBar();
     void reset();
     QPushButton* jumpButton() const { return m_jump_push_button; }
-    QPushButton* buttonForControl( const QString& name ) const;
 
 signals:
     void first();

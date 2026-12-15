@@ -2,7 +2,6 @@
 #define POINTSIZECONTROL_H
 
 #include <QDockWidget>
-#include <optional>
 
 #include <kvs/IDManager>
 #include <kvs/ParticleBasedRenderer>
@@ -23,8 +22,6 @@ class PointSizeControl : public QDockWidget
 public:
     explicit PointSizeControl( kvs::qt::jaea::Screen* screen, QWidget *parent = nullptr );
     ~PointSizeControl();
-
-    std::optional<double> applyPointSize( double pointSize );
 
 public slots:
     void onLoadParameter( const QString& filePath ); // KPI

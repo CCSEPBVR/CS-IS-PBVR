@@ -1,9 +1,6 @@
 #include "OpacityMapEditor.h"
 #include "ui_OpacityMapEditor.h"
 
-#include <algorithm>
-#include <cmath>
-
 OpacityMapEditor::OpacityMapEditor(QWidget *parent)
     : QDialog(parent)
     , ui(new Ui::OpacityMapEditor)
@@ -88,16 +85,14 @@ void OpacityMapEditor::onTabChanged( int index )
     }
 }
 
-// Expression タブと同じ手順で式を評価し、256 点の不透明度マップを返す。
-// 式が誤っている場合（Syntax）と、値を計算できない点がある場合（Undefined）は空のリストを返し、error に理由を入れる。
-QVector<float> OpacityMapEditor::opacityMapFromExpression( const QString& expression, ExpressionError* error )
+void OpacityMapEditor::onExpressionChanged()
 {
     std::string opacityFunctionExpression;
 
 #ifdef Q_OS_WIN
-    opacityFunctionExpression = expression.toLocal8Bit().constData();
+    opacityFunctionExpression = ui->opacityLineEdit->text().toLocal8Bit().constData();
 #else
-    opacityFunctionExpression = expression.toStdString();
+    opacityFunctionExpression = ui->opacityLineEdit->text().toStdString();
 #endif
 
     const float min_value = 0.0;
@@ -114,46 +109,25 @@ QVector<float> OpacityMapEditor::opacityMapFromExpression( const QString& expres
     FuncParser::FunctionParser opacityFunctionParse( opacityFunctionExpression, opacityFunctionExpression.size() + 1 );
     FuncParser::FunctionParser::Error errorOpacity = opacityFunctionParse.express( opacityFunction, variables );
 
-    if( errorOpacity != FuncParser::FunctionParser::ERR_NONE )
+    ui->opacityLineEdit->setStyleSheet( errorOpacity != FuncParser::FunctionParser::ERR_NONE ? "background-color: red;" : "" );
+
+    if( errorOpacity == FuncParser::FunctionParser::ERR_NONE )
     {
-        if( error ) *error = ExpressionError::Syntax;
-        return {};
-    }
+        QVector<float> opacityMap;
 
-    QVector<float> opacityMap;
-
-    const float stride = ( max_value - min_value ) / ( 256 - 1 );
-    float x = min_value;
-    for ( std::size_t i = 0; i < 256; ++i, x += stride )
-    {
-        float opacity;
-
-        variable_x = x;
-        opacity = opacityFunction.eval();
-        // sqrt や log に負の数を渡した場合や 0/0 のように、値を計算できない点がある式は受け付けない。
-        if( std::isnan( opacity ) )
+        const float stride = ( max_value - min_value ) / ( 256 - 1 );
+        float x = min_value;
+        for ( std::size_t i = 0; i < 256; ++i, x += stride )
         {
-            if( error ) *error = ExpressionError::Undefined;
-            return {};
+            float opacity;
+
+            variable_x = x;
+            opacity = opacityFunction.eval();
+            opacity = ( opacity > 1.0 ) ? 1.0 : ( opacity < 0 ) ? 0 : opacity;
+
+            opacityMap.append( opacity );
         }
-        opacity = ( opacity > 1.0 ) ? 1.0 : ( opacity < 0 ) ? 0 : opacity;
 
-        opacityMap.append( opacity );
-    }
-
-    if( error ) *error = ExpressionError::NoError;
-    return opacityMap;
-}
-
-void OpacityMapEditor::onExpressionChanged()
-{
-    ExpressionError error = ExpressionError::NoError;
-    const QVector<float> opacityMap = opacityMapFromExpression( ui->opacityLineEdit->text(), &error );
-
-    ui->opacityLineEdit->setStyleSheet( error != ExpressionError::NoError ? "background-color: red;" : "" );
-
-    if( error == ExpressionError::NoError )
-    {
         ui->opacityMapPalette->setOpacities( opacityMap );
         ui->opacityMapPalette->update();
     }
@@ -165,12 +139,52 @@ void OpacityMapEditor::onNumberOfControlPointsChanged( int value )
     onControlPointChanged();
 }
 
-// Control Points タブと同じ手順で、制御点（x と不透明度の組）から 256 点の不透明度マップを作って返す。
-// x の昇順に並べて線形補間し、最初の点より左と最後の点より右は端の点の値にして、結果を 0〜1 に丸める。制御点がない場合は全点 0 を返す。
-QVector<float> OpacityMapEditor::opacityMapFromControlPoints( QVector<QPair<float, float>> controlPoints )
+void OpacityMapEditor::onControlPointChanged()
 {
     const float max_value = 1.0f;
     const float min_value = 0.0f;
+
+    QVector<QPair<float, float>> controlPoints;
+    bool valid_row;
+
+    const int row_count = ui->controlPointsTableWidget->rowCount();
+
+    for (int row = 0; row < row_count; ++row)
+    {
+        valid_row = true;
+        float x = 0.0f;
+        float alpha = 0.0f;
+
+        for (int col = 0; col < 2; ++col)
+        {
+            QTableWidgetItem* item = ui->controlPointsTableWidget->item(row, col);
+            if (!item)
+            {
+                valid_row = false;
+                continue;
+            }
+
+            bool ok = false;
+            float value = item->text().toFloat(&ok);
+
+            if (!ok)
+            {
+                valid_row = false;
+            }
+
+            // フォアグラウンド色を適切に更新（ダークモード対応）
+            // QColor fg_color = ok ? (m_is_dark_mode ? Qt::white : Qt::black) : Qt::red;
+            // item->setForeground(fg_color);
+
+            if (col == 0) x = value;
+            if (col == 1) alpha = value;
+        }
+
+        if (valid_row)
+        {
+            controlPoints.append({x, alpha});
+        }
+    }
 
     // 256分割で線形補間による不透明度マップを生成
     QVector<float> opacityMap(256, 0.0f);
@@ -183,7 +197,9 @@ QVector<float> OpacityMapEditor::opacityMapFromControlPoints( QVector<QPair<floa
 
     if (controlPoints.isEmpty())
     {
-        return opacityMap;
+        ui->opacityMapPalette->setOpacities(opacityMap);
+        ui->opacityMapPalette->update();
+        return;
     }
 
     const float stride = (max_value - min_value) / (256 - 1);
@@ -223,55 +239,6 @@ QVector<float> OpacityMapEditor::opacityMapFromControlPoints( QVector<QPair<floa
         opacityMap[i] = std::clamp(alpha, 0.0f, 1.0f);
     }
 
-    return opacityMap;
-}
-
-void OpacityMapEditor::onControlPointChanged()
-{
-    QVector<QPair<float, float>> controlPoints;
-    bool valid_row;
-
-    const int row_count = ui->controlPointsTableWidget->rowCount();
-
-    for (int row = 0; row < row_count; ++row)
-    {
-        valid_row = true;
-        float x = 0.0f;
-        float alpha = 0.0f;
-
-        for (int col = 0; col < 2; ++col)
-        {
-            QTableWidgetItem* item = ui->controlPointsTableWidget->item(row, col);
-            if (!item)
-            {
-                valid_row = false;
-                continue;
-            }
-
-            bool ok = false;
-            float value = item->text().toFloat(&ok);
-
-            // nan や inf は数値として読めても不透明度マップを計算できないので、数値でない入力と同じく無効な行として扱う。
-            if (!ok || !std::isfinite(value))
-            {
-                valid_row = false;
-            }
-
-            // フォアグラウンド色を適切に更新（ダークモード対応）
-            // QColor fg_color = ok ? (m_is_dark_mode ? Qt::white : Qt::black) : Qt::red;
-            // item->setForeground(fg_color);
-
-            if (col == 0) x = value;
-            if (col == 1) alpha = value;
-        }
-
-        if (valid_row)
-        {
-            controlPoints.append({x, alpha});
-        }
-    }
-
-    const QVector<float> opacityMap = opacityMapFromControlPoints( controlPoints );
     ui->opacityMapPalette->setOpacities(opacityMap);
     ui->opacityMapPalette->update();
 }

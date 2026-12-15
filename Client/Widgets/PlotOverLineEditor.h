@@ -2,7 +2,6 @@
 #define PLOTOVERLINEEDITOR_H
 
 #include <QDockWidget>
-#include <QTimer>
 
 #include "Screen.h"
 #include <kvs/PointObject>
@@ -30,16 +29,11 @@ public:
     explicit PlotOverLineEditor( kvs::qt::jaea::Screen* screen, WebSocketPair* websockets, QWidget *parent = nullptr );
     ~PlotOverLineEditor();
     void reset();
-    QVariantMap settings() const;
-    QVariant hasUnappliedChanges() const;
-    QVariantMap plotResult( int currentStep ) const;
-    QString applyPoints( const QString& requestId, const QJsonObject& arguments );
 
 signals:
     void updateStatusBarMessage( const QString& message );
     void sharePointFocus( const kvs::Vec3 resultMinObjectCoords, const kvs::Vec3 resultMaxObjectCoords );
     void plotOverLineParameterUpdate();
-    void mcpApplyFinished( const QString& requestId, const QVariantMap& result, const QString& code, const QString& message );
 
 public slots:
     void onOperatorStateUpdate( const bool operatorState ); // true: 権限有り, false: 権限無し
@@ -49,7 +43,7 @@ public slots:
     void onUpdateTranslation();
 
     // NOTE:テキストソケット用
-    void onReceivePlotOverLineParameter( const QJsonObject& payload, bool isInitialization );
+    void onReceivePlotOverLineParameter( const QJsonObject& payload );
     // void onReceivePlotOverLineParameter( const QJsonObject& payload );
 
     void onDrawVRPlotOverLine( kvs::Real32 coordArray[ 2 * 3 ] );
@@ -83,12 +77,6 @@ private:
     Ui::PlotOverLineEditor *ui;
 
     QCustomPlot* m_q_custom_plot    = nullptr;
-    QVariant m_plot_time_step;
-    QVariantList m_plot_x_axis;
-    QVariantList m_plot_values;
-    QString m_pending_request;
-    QTimer m_apply_timer;
-    void finishApply( const QString& code, const QString& message );
 
     kvs::qt::jaea::Screen* m_screen = nullptr;
 
@@ -121,11 +109,8 @@ private:
 
     PlotOverLineUiSnapshot m_last_snap_shot;
     bool m_has_last_snap_shot = false;
-    bool m_server_settings_confirmed = false; // MCP の差分判定に使用できる設定が確定しているか
 
     PlotOverLineUiSnapshot captureUiSnapshot() const;
-    QJsonObject settingsDiff( const PlotOverLineUiSnapshot& now ) const;
-    bool sendSettingsDiff( QJsonObject plotOverLineParameter, const QString& requestId = {} );
     static bool fuzzyEqual( double a, double b );
     static bool sameVec3( const double a[3], const double b[3] );
 
@@ -140,7 +125,7 @@ private:
                              QDoubleSpinBox* xCoordsSpinBox     , QDoubleSpinBox* yCoordsSpinBox     , QDoubleSpinBox* zCoordsSpinBox,
                              const kvs::Vec3& initialTranslation );
 
-    void setPlotData( std::vector<float> xAxis, std::vector<bool> mask, std::vector<float> values, const QVariant& timeStep );
+    void setPlotData( std::vector<float> xAxis, std::vector<bool> mask, std::vector<float> values );
 
 public slots:
     void onResetPlotView();
