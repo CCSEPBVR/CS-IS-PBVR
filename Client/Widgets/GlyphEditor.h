@@ -4,8 +4,6 @@
 #include <QDialog>
 #include <QSpinBox>
 #include <QGridLayout>
-#include <QJsonObject>
-#include <QVariant>
 
 #include "ColorMapEditor.h"
 
@@ -27,16 +25,10 @@ public:
     explicit GlyphEditor( WebSocketPair* websockets, QWidget *parent = nullptr );
     ~GlyphEditor();
     void reset();
-    QVariant appliedSettings() const;
-    QString prepareMCPApply( const QJsonObject& arguments, QJsonObject& diff, QString& message ) const;
-    bool beginMCPApply( const QJsonObject& diff );
-    void cancelMCPApply( bool uncertain );
 
 signals:
     void updateStatusBarMessage( const QString& message );
     void glyphParameterUpdate();
-    void glyphSettingsInvalidated();
-    void mcpGlyphApplyFinished( const QString& code, const QString& message );
 
 public slots:
     void onOperatorStateUpdate( const bool operatorState ); // true: 権限有り, false: 権限無し
@@ -44,7 +36,7 @@ public slots:
     void onUpdateNumberOfVector( const int numberOfVector );
 
     // NOTE:テキストソケット用
-    void onReceiveGlyphParameter( const QJsonObject& payload, bool isInitialization );
+    void onReceiveGlyphParameter( const QJsonObject& payload );
     // void onReceiveGlyphParameter( const QJsonObject& payload );
 
     void onLoadParameter( const QString& filePath ); // KPI
@@ -86,20 +78,6 @@ private:
     GlyphUiSnapshot m_last_snap_shot;
     bool m_has_last_snap_shot = false;
 
-    bool m_has_initial_settings = false;
-    bool m_apply_uncertain = false;
-    bool m_color_map_editing = false;
-    QString m_apply_id;
-    QJsonObject m_pending_settings;
-    QJsonObject m_expected_apply_settings;
-    QJsonObject m_wire_settings;
-
-    bool hasUnappliedChanges() const;
-    void invalidateSettings();
-    void applyUiPayload( const QJsonObject& payload );
-    void applyUiPayloadWithDirections( const QJsonObject& payload, bool updateModeUi = true );
-    bool sendApply( QJsonObject diff, const QString& applyId = {} );
-    static QJsonObject settingsDiff( const GlyphUiSnapshot& now, const GlyphUiSnapshot* previous = nullptr );
     GlyphUiSnapshot captureUiSnapshot() const;
     static QVector<int> captureVariableIndicesFromGrid( const QGridLayout* grid, int count );
     static bool fuzzyEqual( double a, double b );

@@ -25,8 +25,7 @@ void InitialStepCS(
 
 bool SetDefaultParticleParameterIS(
     ParticleProperty& particle_property,
-    MultiVolumePropertyList& mvpl,
-    const std::string& transfer_function_file_name
+    MultiVolumePropertyList& mvpl
 );
 
 void SetFallbackParticleParameterIS(

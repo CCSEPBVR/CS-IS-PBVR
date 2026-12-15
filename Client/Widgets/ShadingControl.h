@@ -23,22 +23,8 @@ class ShadingControl : public QDockWidget
     Q_OBJECT
 
 public:
-    enum class Type { Unshaded, Lambert, Phong, BlinnPhong };
-
-    struct Settings
-    {
-        Type type;
-        double ambient;
-        double diffuse;
-        double specular;
-        double shininess;
-    };
-
     explicit ShadingControl( kvs::qt::jaea::Screen*, QWidget *parent = nullptr );
     ~ShadingControl();
-
-    Settings settings() const;
-    bool applySettings( const Settings& settings );
 
 public slots:
     void onShading( kvs::RendererBase* rendererBase );
@@ -47,7 +33,6 @@ public slots:
 
 private:
     Ui::ShadingControl *ui;
-    QButtonGroup* m_type_buttons;
 
     kvs::qt::jaea::Screen* m_screen = nullptr;
 

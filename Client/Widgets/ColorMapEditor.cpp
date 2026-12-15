@@ -1,9 +1,6 @@
 #include "ColorMapEditor.h"
 #include "ui_ColorMapEditor.h"
 
-// Preset タブとプリセット名の取得で共用する、色マップ定義のリソースパス。
-static constexpr char k_default_color_map_path[] = ":/Resources/json/DefaultColorMap.json";
-
 ColorMapEditor::ColorMapEditor( QWidget *parent )
     : QDialog( parent )
     , ui( new Ui::ColorMapEditor )
@@ -27,41 +24,6 @@ void ColorMapEditor::setDefaultColorMap( const QVector<QColor>& colors )
 QVector<QColor> ColorMapEditor::getColorMap()
 {
     return ui->colorMapPalette->getColors();
-}
-
-// Preset タブに並ぶ色マップ名を表示順で返す。定義を読み込めない場合は空のリストを返す。
-QStringList ColorMapEditor::presetNames()
-{
-    QStringList names;
-    const QList<QPair<QString, QVector<QColor>>> colorList = loadDefaultColorMap( k_default_color_map_path );
-    for( const auto& preset : colorList )
-    {
-        names.append( preset.first );
-    }
-    return names;
-}
-
-// 指定した名前のプリセットの色を返す。該当する名前がない場合は空のリストを返す。
-QVector<QColor> ColorMapEditor::presetColors( const QString& name, bool* presetsAvailable )
-{
-    const QList<QPair<QString, QVector<QColor>>> colorList = loadDefaultColorMap( k_default_color_map_path );
-    if( presetsAvailable ) *presetsAvailable = !colorList.isEmpty();
-    for( const auto& preset : colorList )
-    {
-        if( preset.first == name ) return preset.second;
-    }
-    return {};
-}
-
-// 色配列に完全一致する最初のプリセット名を返す。
-QString ColorMapEditor::presetName( const QVector<QColor>& colors )
-{
-    const auto presets = loadDefaultColorMap( k_default_color_map_path );
-    for( const auto& preset : presets )
-    {
-        if( preset.second == colors ) return preset.first;
-    }
-    return {};
 }
 
 void ColorMapEditor::initialize()
@@ -103,7 +65,7 @@ void ColorMapEditor::initializePreset()
     ui->colorMapTableWidget->verticalHeader()->setVisible( false );   // 縦（行）のヘッダーを非表示
     ui->colorMapTableWidget->horizontalHeader()->setSectionResizeMode( QHeaderView::Stretch );
 
-    QList<QPair<QString, QVector<QColor>>> colorList = loadDefaultColorMap( k_default_color_map_path );
+    QList<QPair<QString, QVector<QColor>>> colorList = loadDefaultColorMap( ":/Resources/json/DefaultColorMap.json" );
     if( colorList.isEmpty() )
     {
         qWarning() << "No color maps loaded!";

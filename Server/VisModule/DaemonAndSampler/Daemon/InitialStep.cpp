@@ -643,8 +643,7 @@ void SetFallbackParticleParameterIS(
 
 bool SetDefaultParticleParameterIS(
     ParticleProperty& particle_property,
-    MultiVolumePropertyList& mvpl,
-    const std::string& transfer_function_file_name
+    MultiVolumePropertyList& mvpl
 )
 {
     const char* env_buf = std::getenv( "VIS_PARAM_DIR" );
@@ -713,9 +712,6 @@ bool SetDefaultParticleParameterIS(
     particle_property.m_extra_opacity_factor = 1;
 
     ParameterFileReader ppr;
-    if ( !transfer_function_file_name.empty() )
-        return ppr.readTransferFunctionFromJson( transfer_function_file_name.c_str(), particle_property );
-
     bool loaded = ppr.readTransferFunctionFromJson( json_path.c_str(), particle_property );
     if ( !loaded )
     {

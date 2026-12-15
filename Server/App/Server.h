@@ -43,6 +43,7 @@ struct ClientState
     int userID = -1;
     bool isOperator = false;
     bool pot_snapshot_pending = false;
+    std::string pot_apply_id;
     uWS::WebSocket<false, true, PerSocket>* binary_ws = nullptr;
     uWS::WebSocket<false, true, PerSocket>* text_ws = nullptr;
 };
@@ -116,8 +117,6 @@ private:
     void receiveTimeStepControlParameter(uWS::WebSocket<false, true, PerSocket>* ws, const nlohmann::json& received);
     void receiveGlyphParameter(uWS::WebSocket<false, true, PerSocket>* ws, const nlohmann::json& received);
     void receiveObjectInfoParameter(uWS::WebSocket<false, true, PerSocket>* ws, const nlohmann::json& received);
-    void receiveObjectInfoUpdateRequest(uWS::WebSocket<false, true, PerSocket>* ws, const nlohmann::json& received);
-    void refreshObjectParticleParameters(ParticleProperty& particleProperty);
     void receiveServerSideSameTimeStepReplace(uWS::WebSocket<false, true, PerSocket>* ws, const nlohmann::json& received);
     void receivePlotOverLineParameter(uWS::WebSocket<false, true, PerSocket>* ws, const nlohmann::json& received);
     void receivePlotOverTimeParameter(uWS::WebSocket<false, true, PerSocket>* ws, const nlohmann::json& received);
@@ -128,12 +127,7 @@ private:
     void selectedFile(uWS::WebSocket<false, true, PerSocket>* ws, const nlohmann::json& received);
     void receiveObjectDelete(uWS::WebSocket<false, true, PerSocket>* ws, const nlohmann::json& received);
 
-    bool assignOperator(int oldOperatorID, int newOperatorID,
-                        uWS::WebSocket<false, true, PerSocket>* sender = nullptr,
-                        const nlohmann::json& requestId = nullptr);
-    void publishCommunication(const nlohmann::json& message,
-                              uWS::WebSocket<false, true, PerSocket>* sender,
-                              const nlohmann::json& requestId);
+    void assignOperator(int oldOperatorID, int newOperatorID);
     std::vector<char> pack(const int timeStep);
     std::size_t calculateTotalSize() const;
     void LastStepMonitorLoop();
