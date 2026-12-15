@@ -31,8 +31,8 @@ UTF-8（BOMなし）JSON Linesで、LFまでが1レコードです。CRLFもJSON
 |---|---|
 | version | 数値1（Pythonは整数1を送信、PBVRは数値として1との一致を確認） |
 | request_id | 空でない文字列。PythonはUUID v4。照合にはこのIDだけを使う |
-| Command | 文字列。`GetState`、`GetPlotOverLineResult`、`SetPlotOverLinePoints`、`GetPlotOverTimeResult`、`SetPlotOverTimePoint`、`GetScreenshot`、`ListColorMapPresets`、`SetColorMapSelectorToolBar`、`SetColorMapPreset`、`SetOpacityMapExpression`、`SetOpacityMapControlPoints`、`SetTransferFunctionRange`、`SetTransferFunctionVariable`、`SetRepetitionLevel`、`SetPointSize`、`SetColorMapBar`、`SetOrientationAxis`、`SetBackGroundColor`、`SetResolution`、`SetLabel`、`SetFontColor`、`SetShading`、`SetVolumeTransform`、`OperatePlayBackControlToolBar`、`OperateTimeStepControlToolBar`、`LoadObject`、`DeleteObject`、`SetDisplay`、`SetKeepInitial`、`SetKeepFinal`、`SetFocus`、`SetObjectColor`、`SetObjectOpacity`、`SetParticleLimit`、`SetObjectCoordinate`、`SetObjectExport`、`Connect`、`Initialize`、`Disconnect`、`SetAnimationImageCapture`、`SetAnimationInterpolation`、`GetAnimationKeyFrame`、`DeleteAnimationKeyFrame`、`DeleteAnimationAllKeyFrames`、`PlayAnimation`、`SaveAnimationKeyFrames`、`LoadAnimationKeyFrames` のいずれか |
-| Arguments | `GetState`では省略可。`GetScreenshot`、`ListColorMapPresets`、`Disconnect`では省略するか空のオブジェクトを指定。`SetColorMapSelectorToolBar` では 0 始まりの整数 `Index` のみを指定。`SetRepetitionLevel`ではリピートレベルを含むオブジェクト（例 `{"RepetitionLevel":8}`）。`SetPointSize` では数値の `PointSize` のみを指定。`SetShading` では方式または係数を1項目以上指定。Preference の6コマンドでは下表の引数をすべて指定。`SetVolumeTransform` では `Translation`、`Scale`、`Rotation` をすべて指定。`OperatePlayBackControlToolBar`では `Button`、`OperateTimeStepControlToolBar`では `Parameter` と `Value`、`LoadObject`では `File`、`DeleteObject` では `UUID`、`SetDisplay`では `UUID` と `IsDisplay`、`SetKeepInitial`では `UUID` と `IsKeepInitial`、`SetKeepFinal`では `UUID` と `IsKeepFinal`、`SetFocus`では `UUID` と `IsFocus`、`SetObjectColor`では `UUID` と `PolygonColor`、`SetObjectOpacity`では `UUID` と `PolygonOpacity`、`SetColorMapPreset`では `Index` と `ColorMapPreset`、`SetOpacityMapExpression`では `Index` と `Expression`、`SetOpacityMapControlPoints`では `Index` と `ControlPoints`、`SetTransferFunctionRange`では `Index` と `ColorRangeMode` または `OpacityRangeMode`、`SetTransferFunctionVariable`では `Index` と `ColorVariable` または `OpacityVariable`、`SetParticleLimit`では `ParticleLimit` が必須。`SetObjectCoordinate` では文字列の `CoordinateX`、`CoordinateY`、`CoordinateZ` が必須。`SetObjectExport` では真偽値の `IsExport` が必須で、ON のときは文字列の `ExportDirectory` も必須。`Connect`と`Initialize`では省略可。指定方法は下記を参照 |
+| Command | 文字列。`GetState`、`SetGlyphParameter`、`GetPlotOverLineResult`、`SetPlotOverLinePoints`、`GetPlotOverTimeResult`、`SetPlotOverTimePoint`、`GetScreenshot`、`ListColorMapPresets`、`SetColorMapSelectorToolBar`、`SetColorMapPreset`、`SetOpacityMapExpression`、`SetOpacityMapControlPoints`、`SetTransferFunctionRange`、`SetTransferFunctionVariable`、`SetRepetitionLevel`、`SetPointSize`、`SetColorMapBar`、`SetOrientationAxis`、`SetBackGroundColor`、`SetResolution`、`SetLabel`、`SetFontColor`、`SetShading`、`SetVolumeTransform`、`OperatePlayBackControlToolBar`、`OperateTimeStepControlToolBar`、`LoadObject`、`DeleteObject`、`SetDisplay`、`SetKeepInitial`、`SetKeepFinal`、`SetFocus`、`SetObjectColor`、`SetObjectOpacity`、`SetParticleLimit`、`SetObjectCoordinate`、`SetObjectExport`、`Connect`、`Initialize`、`Disconnect`、`SetAnimationImageCapture`、`SetAnimationInterpolation`、`GetAnimationKeyFrame`、`DeleteAnimationKeyFrame`、`DeleteAnimationAllKeyFrames`、`PlayAnimation`、`SaveAnimationKeyFrames`、`LoadAnimationKeyFrames` のいずれか |
+| Arguments | `GetState`と`SetGlyphParameter`では省略可。`GetScreenshot`、`ListColorMapPresets`、`Disconnect`では省略するか空のオブジェクトを指定。`SetColorMapSelectorToolBar` では 0 始まりの整数 `Index` のみを指定。`SetRepetitionLevel`ではリピートレベルを含むオブジェクト（例 `{"RepetitionLevel":8}`）。`SetPointSize` では数値の `PointSize` のみを指定。`SetShading` では方式または係数を1項目以上指定。Preference の6コマンドでは下表の引数をすべて指定。`SetVolumeTransform` では `Translation`、`Scale`、`Rotation` をすべて指定。`OperatePlayBackControlToolBar`では `Button`、`OperateTimeStepControlToolBar`では `Parameter` と `Value`、`LoadObject`では `File`、`DeleteObject` では `UUID`、`SetDisplay`では `UUID` と `IsDisplay`、`SetKeepInitial`では `UUID` と `IsKeepInitial`、`SetKeepFinal`では `UUID` と `IsKeepFinal`、`SetFocus`では `UUID` と `IsFocus`、`SetObjectColor`では `UUID` と `PolygonColor`、`SetObjectOpacity`では `UUID` と `PolygonOpacity`、`SetColorMapPreset`では `Index` と `ColorMapPreset`、`SetOpacityMapExpression`では `Index` と `Expression`、`SetOpacityMapControlPoints`では `Index` と `ControlPoints`、`SetTransferFunctionRange`では `Index` と `ColorRangeMode` または `OpacityRangeMode`、`SetTransferFunctionVariable`では `Index` と `ColorVariable` または `OpacityVariable`、`SetParticleLimit`では `ParticleLimit` が必須。`SetObjectCoordinate` では文字列の `CoordinateX`、`CoordinateY`、`CoordinateZ` が必須。`SetObjectExport` では真偽値の `IsExport` が必須で、ON のときは文字列の `ExportDirectory` も必須。`Connect`と`Initialize`では省略可。指定方法は下記を参照 |
 | session_id | PBVRのMCPWorker生成ごとに一意なUUID文字列（通常PBVR起動1回に1つ） |
 | ok | boolean |
 | result / error | 成功時result object、失敗時error objectのいずれか |
@@ -75,6 +75,55 @@ duplicate_request、invalid_arguments、permission_deniedです。同一PBVRセ�
 ### その他のコマンド
 
 PythonのMCPツール`get_state`は`GetState`を送り、上記の**応答エンベロープ全体**をdictとして返します。
+
+### Glyph Editor
+
+`SetGlyphParameter` の `Arguments` は省略可能です。各引数はキーごと省略できます。明示的な `null` は `invalid_arguments` です。指定値と適用済みの保持値を合成し、変更後のモードで検証します。
+
+| ファイル通信キー | 型・範囲 |
+| --- | --- |
+| `Type` | `Arrow`、`Diamond`、`Sphere` |
+| `ScaleFactor` | 0～99.99 の有限数、小数点以下 2 桁まで |
+| `Direction1`、`Direction2`、`Direction3` | `q1`～`qN`。省略値も含めて 3 成分が互いに異なること |
+| `SizeMode`、`ColorDataMode` | `Constant`、`Variable Array` |
+| `SizeVariables`、`ColorDataVariables` | 対応するモードが `Variable Array` の場合に指定できる物理量名の配列。長さは 1～N、順序を維持し、重複可。配列長を Number of Variables に使用 |
+| `DistributionMode` | `Uniform`、`All Points`、`Every Nth Point` |
+| `NumberOfSamplePoints`、`Seed` | `Uniform` の場合のみ指定可能な整数。順に 1～10000000、0～9999999 |
+| `Stride` | `Every Nth Point` の場合のみ指定可能な 1～99 の整数 |
+| `ColorMapPreset` | `ListColorMapPresets` が返す名前と完全一致する文字列。Color Data Mode を問わず指定可能 |
+
+N は現在のデータセットの物理量数です。全 14 項目が任意です。`All Points` ではサンプル点数、シード、Stride を指定できません。
+
+```json
+{"version":1,"request_id":"7d0c2f0e-3b1a-4c58-9e6f-2a4b1c7d9e30","Command":"SetGlyphParameter","Arguments":{"Type":"Sphere","ScaleFactor":1.5,"SizeMode":"Variable Array","SizeVariables":["q1","q2"],"ColorMapPreset":"Viridis (matplotlib)"}}
+```
+
+成功時の `result` は設定差分の有無を示す `Changed`、更新したステップ番号または `null` を示す `TimeStep`、および `glyph` を含みます。Python 側では `Changed` と `TimeStep` を `changed` と `time_step` に変換します。
+
+```json
+{"Changed":true,"TimeStep":10,"glyph":{"type":"Sphere","scale_factor":1.5,"direction1":"q1","direction2":"q2","direction3":"q3","size_mode":"Variable Array","size_variables":["q1","q2"],"distribution_mode":"Uniform","number_of_sample_points":1000,"seed":1,"stride":3,"color_map":"Viridis (matplotlib)","color_map_rgb":null,"color_mode":"Constant","color_variables":["q1"],"has_unapplied_changes":false}}
+```
+
+`GetState` の `result.glyph` は同じ形式です。Client が最後に受信または Apply した値を返し、手動 Apply の値は Client のスナップショットに基づきます。`has_unapplied_changes` は GUI の編集中の値との差を示します。未接続、初期値未取得、物理量数が 3 未満など、取得できないときは `glyph:null` です。プリセットと完全一致する場合は `color_map` に名前を返し、それ以外は `color_map_rgb` にすべての RGB 整数三つ組を元の順序で返します。使わない方の項目は `null` です。
+
+変更時は差分だけを WebSocket で送り、同じ ApplyId を持つ Server 応答と適用値を確認します。CS では同一タイムステップの置換を通知し、今回の RequestId と一致する現在ステップのデータが適用されるまで待ちます。IS は Server が Glyph パラメータファイルを書き終えた時点で Apply を確認でき、タイムステップ更新は省略します。GPU 描画および IS のシミュレーション側のデータ生成は同期完了条件の対象外です。CS は既存の単発データ要求を使うため、Plot Over Line などの有効な更新処理も実行されます。変更なしの場合は通常、送信せず `Changed:false`、`TimeStep:null` を返します。CS で Apply に成功してデータ更新だけが失敗した場合は、差分なしの要求で現在ステップの更新を再試行できます。
+
+| エラー | 条件 |
+| --- | --- |
+| `invalid_arguments` | 未定義の引数、型、値、物理量、配列、モードの組み合わせが不正 |
+| `not_connected`、`permission_denied`、`glyph_unavailable` | 未接続、権限なし、または利用可能な初期設定がない |
+| `glyph_unapplied_changes` | Glyph Editor に未 Apply の編集がある |
+| `color_map_presets_unavailable` | プリセット定義を取得できない |
+| `glyph_apply_failed`、`glyph_apply_timeout` | GUI・送信・Server で失敗、または応答期限内に適用を確認できない |
+| `glyph_refresh_unsupported` | CS の更新が必要で、Server が RequestId 付き Glyph 更新に対応していない |
+| `button_disabled`、`data_request_in_progress`、`time_step_unavailable` | CS で単発更新不可、別のデータ要求中、または表示中のステップがない |
+| `server_disconnected`、`data_request_discarded`、`time_step_timeout`、`time_step_mismatch` | 処理中の切断、データの破棄、適用待ちの期限切れ、または要求ステップとの不一致 |
+
+Apply 応答の待機は 10 秒、CS のデータ適用の待機は 100 秒です。Apply 応答がタイムアウトした場合は Server の適用状態が不明です。再接続・再初期化して設定を確認してください。Apply 確認後の更新エラーでは適用済みの設定を維持します。更新のタイムアウト後は遅い応答を待たずに、空の引数で現在ステップの更新だけを新しい RequestId で再試行できます。期限切れの ID は、再試行中や通常再生中に届いても使用しません。通常の配信はこの更新の完了確認に使用しません。
+
+WebSocket では、対応 Server が CS の初期化通知に `GlyphRefreshProtocolVersion: 1` を付けます。CS の Glyph 更新は、置換通知の直後に `RequestDataAt` へ新しい小文字 UUID の `RequestId` を付けて送ります。要求元の `/text` への BINARY メッセージは `PBGF`（4バイト）、版（1バイト）、RequestId（ASCII 36バイト）、本体長（符号なし64ビット、ビッグエンディアン）、既存のバイナリ本体の順です。他クライアントへは既存の `/binary` 配信を使用します。失敗時は要求元に `Event: RequestDataAt`、`RequestId`、`Status: false`、`Message` を返します。
+
+
 PBVRからの失敗はok:false、Pythonの設定・I/O・不正応答・期限超過はMCPツールの例外として返ります。
 `result` の `user_id`、`logged_in_user_ids`、`operator_id` は Communication が認識している自分の ID、ログイン中の ID 一覧、操作権限者の ID です。ID は整数で、一覧は昇順です。未接続時は ID が `null`、一覧が `[]` になります。操作権限者がいないときは `operator_id` が `null` になります。
 MCPツール`set_repetition_level`は公開引数`repetition_level`を`Arguments.RepetitionLevel`に変換して`SetRepetitionLevel`を送ります。

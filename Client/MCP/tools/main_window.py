@@ -17,6 +17,9 @@ def register_tools(mcp: FastMCP, transport: FileTransport) -> None:
         LLM向け説明：現在の取得対象はカメラ、ビューポートの寸法、リピートレベル、適用済みタイムステップ、Total Particles、登録済みオブジェクトの情報など。
         result.current_time_step は適用済みのステップ。初回表示前は null で、オブジェクトの座標範囲も
         null の場合がある。CS で座標範囲が必要なら operate_play_back_control_tool_bar の jump で初回表示後に再取得する。
+        result.glyph は Client が最後に受信または Apply した Glyph 設定。手動 Apply は Client の適用済み値を基準とする。
+        has_unapplied_changes は GUI に未 Apply の編集があるかを示す。利用できない状態では result.glyph は null。
+        カラーマップがプリセットと完全一致する場合は color_map に名前、それ以外は color_map_rgb に全 RGB 値を返す。
         result.plot_over_line は GUI の現在の入力値（ON/OFF、Resolution、選択中の物理量、始点・終点）を返す。
         未適用の編集値も含むため、Server の適用済み設定や表示中のグラフを生成した設定と一致するとは限らない。
         result.plot_over_line.has_unapplied_changes は GUI の未適用変更の有無。比較対象がなければ null。

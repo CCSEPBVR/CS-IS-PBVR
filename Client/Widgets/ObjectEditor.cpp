@@ -302,6 +302,7 @@ void ObjectEditor::reset()
     finishMCPObjectCoordinate( { {}, "server_disconnected", "The server disconnected during the object coordinate update." } );
     if( !m_model ) { return; }
 
+    m_glyph_refresh_request_id.clear();
     m_pending_request_time_step = -1;
     ++m_request_serial; // Reject queued callbacks from the previous connection.
     invalidateDataRequests();
@@ -373,6 +374,57 @@ void ObjectEditor::onOperatorStateUpdate( const bool operatorState )
 }
 
 void ObjectEditor::onUnpack( const QByteArray& binary )
+{
+    if( m_glyph_refresh_request_id.isEmpty() ) unpackServerData( binary );
+}
+
+// 現在の Glyph 更新の応答だけを、共通の取り込み処理に渡す。
+void ObjectEditor::onGlyphRefreshData( const QString& requestId, const QByteArray& body )
+{
+    if( requestId.isEmpty() || requestId != m_glyph_refresh_request_id || !m_is_waiting_server_request ) return;
+    if( m_request_generation != m_data_generation || body.size() < static_cast<qsizetype>( sizeof(int) ) )
+        return failGlyphRefresh( requestId, "data_request_discarded", "The Glyph refresh data was discarded." );
+
+    int timeStep = -1;
+    std::memcpy( &timeStep, body.constData(), sizeof(timeStep) );
+    if( timeStep != m_pending_request_time_step )
+        return failGlyphRefresh( requestId, "time_step_mismatch", "The Glyph refresh response did not match the requested time step." );
+
+    unpackServerData( body );
+    if( requestId == m_glyph_refresh_request_id && m_is_waiting_server_request )
+        failGlyphRefresh( requestId, "data_request_discarded", "The Glyph refresh data was discarded." );
+}
+
+// Server または応答形式のエラーを、対応する更新要求に通知する。
+void ObjectEditor::onGlyphRefreshFailed( const QString& requestId, const QString& message )
+{
+    failGlyphRefresh( requestId, "data_request_discarded",
+                      message.isEmpty() ? QStringLiteral( "The server rejected the Glyph refresh." ) : message );
+}
+
+// 一致する更新を取り消し、遅れて完了したローカル読み込みも無効にする。
+void ObjectEditor::cancelGlyphRefresh( const QString& requestId )
+{
+    if( requestId.isEmpty() || requestId != m_glyph_refresh_request_id ) return;
+    m_glyph_refresh_request_id.clear();
+    ++m_request_serial;
+    m_pending_request_time_step = -1;
+    m_is_waiting_local_request = false;
+    m_is_waiting_server_request = false;
+    emit dataRequestDiscarded();
+}
+
+// 対応する更新だけを取り消し、呼び出し元へエラーを返す。
+void ObjectEditor::failGlyphRefresh( const QString& requestId, const QString& code, const QString& message )
+{
+    if( requestId.isEmpty() || requestId != m_glyph_refresh_request_id ) return;
+    const auto id = requestId;
+    cancelGlyphRefresh( id );
+    emit glyphRefreshFinished( id, -1, code, message );
+}
+
+// 照合済みのサーバデータを展開してシーンに適用する。
+void ObjectEditor::unpackServerData( const QByteArray& binary )
 {
     qDebug() << "[Client][ObjectEditor] onUnpack bytes =" << binary.size();
     if( binary.size() < static_cast<int>( sizeof(int) ) )
@@ -1255,7 +1307,13 @@ void ObjectEditor::onUpdateObjectLatestTimeStep( const QJsonObject& payload )
 
 void ObjectEditor::onGlyphParameterUpdate()
 {
-    sendNeedSameTimeStepReplacePatches(
+    requestGlyphSameTimeStepReplace();
+}
+
+// Glyph オブジェクトの同一ステップ再生成を要求し、送信結果を返す。
+bool ObjectEditor::requestGlyphSameTimeStepReplace()
+{
+    return sendNeedSameTimeStepReplacePatches(
         []( ObjectInfoExtractor::Format format )
         {
             return format == ObjectInfoExtractor::Format::ServerGlyphObject;
@@ -1274,14 +1332,43 @@ void ObjectEditor::onTransferFunctionUpdate()
 
 void ObjectEditor::onRequestDataAt( int requestTimeStep )
 {
-    // Keep an invalidated in-flight request until both halves have drained.
-    // The server binary protocol carries a step, not a request identifier.
-    if( m_pending_request_time_step >= 0 ) return;
+    onRequestDataAtWithId( requestTimeStep, {} );
+}
+
+// 通常のデータ要求と、照合 ID 付きの CS Glyph 更新を開始する。
+void ObjectEditor::onRequestDataAtWithId( int requestTimeStep, const QString& requestId )
+{
+    // Keep an invalidated in-flight legacy request until both halves have drained.
+    // The legacy server binary protocol carries a step, not a request identifier.
+    if( m_pending_request_time_step >= 0 )
+    {
+        if( !requestId.isEmpty() )
+            emit glyphRefreshFinished( requestId, -1, "data_request_in_progress", "Another time step data request is still in progress." );
+        return;
+    }
     if( m_model->rowCount() == 0 )
     {
         emit dataRequestDiscarded();
+        if( !requestId.isEmpty() )
+            emit glyphRefreshFinished( requestId, -1, "data_request_discarded", "The Glyph refresh dataset is unavailable." );
         return;
     }
+    if( !requestId.isEmpty() )
+    {
+        if( !m_web_sockets->isConnected() )
+        {
+            emit dataRequestDiscarded();
+            emit glyphRefreshFinished( requestId, -1, "server_disconnected", "The server disconnected during the Glyph refresh." );
+            return;
+        }
+        if( *m_viz_mode != Viz::Mode::LocalClientAndServer && *m_viz_mode != Viz::Mode::RemoteClientAndServer )
+        {
+            emit dataRequestDiscarded();
+            emit glyphRefreshFinished( requestId, -1, "data_request_discarded", "Glyph refresh requires CS mode." );
+            return;
+        }
+    }
+    m_glyph_refresh_request_id = requestId;
     m_pending_request_time_step = requestTimeStep;
     m_request_generation = m_data_generation;
     const auto requestSerial = ++m_request_serial;
@@ -1546,14 +1633,14 @@ void ObjectEditor::calculateTotalMinMaxTimeStep()
     emit updateTotalTimeStepRange( totalMin, totalMax, isSingleObject );
 }
 
-void ObjectEditor::sendNeedSameTimeStepReplacePatches( const std::function<bool( ObjectInfoExtractor::Format )>& isTargetFormat )
+bool ObjectEditor::sendNeedSameTimeStepReplacePatches( const std::function<bool( ObjectInfoExtractor::Format )>& isTargetFormat )
 {
     if( !( *m_viz_mode == Viz::Mode::LocalClientAndServer  ||
           *m_viz_mode == Viz::Mode::RemoteClientAndServer ||
           *m_viz_mode == Viz::Mode::RemoteInSitu ) ||
         !m_web_sockets->isConnected() )
     {
-        return;
+        return false;
     }
 
     QJsonArray patchArray;
@@ -1580,13 +1667,13 @@ void ObjectEditor::sendNeedSameTimeStepReplacePatches( const std::function<bool(
         patchArray.append( patch );
     }
 
-    if( patchArray.isEmpty() ) { return; }
+    if( patchArray.isEmpty() ) { return true; }
 
     QJsonObject msg;
     msg[ QString::fromUtf8( Protocol::Key::Event ) ]   = QString::fromUtf8( Protocol::Events::ServerSideSameTimeStepReplace );
     msg[ QString::fromUtf8( Protocol::Key::Objects ) ] = patchArray;
 
-    m_web_sockets->text()->sendTextMessage( QJsonDocument( msg ).toJson( QJsonDocument::Compact ) );
+    return m_web_sockets->text()->sendTextMessage( QJsonDocument( msg ).toJson( QJsonDocument::Compact ) ) > 0;
 }
 
 void ObjectEditor::updateVisibility( int requestTimeStep )
@@ -1837,11 +1924,15 @@ void ObjectEditor::requestServerDataAt( const int requestTimeStep )
     request[QString::fromUtf8( Protocol::Key::TimeStep )] = requestTimeStep;
     request[QString::fromUtf8( Protocol::Key::ResultMinObjectCoords )] = resultMinObjectCoords;
     request[QString::fromUtf8( Protocol::Key::ResultMaxObjectCoords )] = resultMaxObjectCoords;
+    if( !m_glyph_refresh_request_id.isEmpty() )
+        request[QString::fromUtf8( Protocol::Key::RequestId )] = m_glyph_refresh_request_id;
 
     qDebug() << "[Client][ObjectEditor] send RequestDataAt timestep =" << requestTimeStep
              << "text connected =" << m_web_sockets->text()->isValid()
              << "binary connected =" << m_web_sockets->binary()->isValid();
-    m_web_sockets->text()->sendTextMessage( QJsonDocument( request ).toJson( QJsonDocument::Compact ) );
+    const auto sent = m_web_sockets->text()->sendTextMessage( QJsonDocument( request ).toJson( QJsonDocument::Compact ) );
+    if( sent <= 0 && !m_glyph_refresh_request_id.isEmpty() )
+        failGlyphRefresh( m_glyph_refresh_request_id, "data_request_discarded", "Could not send the Glyph refresh request." );
 }
 
 void ObjectEditor::beginHybridDataRequest( const int requestTimeStep )
@@ -1946,11 +2037,20 @@ void ObjectEditor::finishDataRequest()
 {
     if( m_pending_request_time_step < 0 || m_is_waiting_local_request || m_is_waiting_server_request ) return;
     const int step = m_pending_request_time_step;
+    const auto requestId = m_glyph_refresh_request_id;
+    m_glyph_refresh_request_id.clear();
     m_pending_request_time_step = -1;
     if( m_request_generation == m_data_generation && m_model->rowCount() > 0 )
+    {
         emit dataRequestCompleted( step );
+        if( !requestId.isEmpty() ) emit glyphRefreshFinished( requestId, step, {}, {} );
+    }
     else
+    {
         emit dataRequestDiscarded();
+        if( !requestId.isEmpty() )
+            emit glyphRefreshFinished( requestId, -1, "data_request_discarded", "The Glyph refresh dataset changed." );
+    }
 }
 
 void ObjectEditor::dataRequestComplete(

@@ -26,6 +26,7 @@ public:
     ~TimeStepControlToolBar();
     void reset();
     int appliedTimeStep() const { return m_applied_time_step; }
+    bool requestSingleTimeStep( int timeStep, const QString& requestId = {} );
     // データ要求の処理中で、単発のタイムステップ操作を開始できない場合に true を返す。
     bool isDataRequestPending() const { return m_is_merging; }
 
@@ -36,6 +37,7 @@ public:
 
 signals:
     void requestDataAt( const int requestTimeStep );
+    void requestGlyphDataAt( int requestTimeStep, const QString& requestId );
     void dataRequestCompleted( const int requestTimeStep );
 
 public slots:

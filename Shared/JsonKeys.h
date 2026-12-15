@@ -238,6 +238,23 @@ inline constexpr std::string_view McpColorMapSelectedIndex  = "selected_index";
 inline constexpr std::string_view McpColorMapSelectorIndex  = "Index";
 
 // GlyphEditor
+inline constexpr std::string_view GlyphRefreshProtocolVersion = "GlyphRefreshProtocolVersion";
+inline constexpr std::string_view McpGlyph = "glyph";
+inline constexpr std::string_view McpGlyphType = "type";
+inline constexpr std::string_view McpGlyphScaleFactor = "scale_factor";
+inline constexpr std::string_view McpGlyphDirection1 = "direction1";
+inline constexpr std::string_view McpGlyphDirection2 = "direction2";
+inline constexpr std::string_view McpGlyphDirection3 = "direction3";
+inline constexpr std::string_view McpGlyphSizeMode = "size_mode";
+inline constexpr std::string_view McpGlyphSizeVariables = "size_variables";
+inline constexpr std::string_view McpGlyphDistributionMode = "distribution_mode";
+inline constexpr std::string_view McpGlyphNumberOfSamplePoints = "number_of_sample_points";
+inline constexpr std::string_view McpGlyphSeed = "seed";
+inline constexpr std::string_view McpGlyphStride = "stride";
+inline constexpr std::string_view McpGlyphColorMap = "color_map";
+inline constexpr std::string_view McpGlyphColorMapRgb = "color_map_rgb";
+inline constexpr std::string_view McpGlyphColorMode = "color_mode";
+inline constexpr std::string_view McpGlyphColorVariables = "color_variables";
 inline constexpr std::string_view Type                      = "Type"; // FIXME:リモートファイルダイアログと重複している。
 inline constexpr std::string_view ScaleFactor               = "ScaleFactor";
 inline constexpr std::string_view Direction1                = "Direction1";
@@ -332,6 +349,7 @@ inline constexpr std::string_view MaxLimit                  = "MaxLimit";
 
 namespace Events
 {
+inline constexpr std::string_view McpSetGlyphParameter          = "SetGlyphParameter";
 inline constexpr std::string_view McpGetState                   = "GetState";
 inline constexpr std::string_view McpGetPlotOverLineResult      = "GetPlotOverLineResult";
 inline constexpr std::string_view McpSetPlotOverLinePoints     = "SetPlotOverLinePoints";

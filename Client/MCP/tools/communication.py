@@ -144,12 +144,15 @@ def register_tools(mcp: FastMCP, transport: FileTransport) -> None:
     ) -> InitializeResult:
         """
         処理内容：接続済みの PBVR サーバで初回導通を行う。
-        LLM向け説明：先にサーバへ接続する。モード、サンプリング、ボリューム、伝達関数は明示した値を優先し、省略時は Communication 画面の設定を使う。
+        LLM向け説明：先にサーバへ接続する。モード、サンプリング、ボリュームは明示した値を優先し、省略時は Communication 画面の設定を使う。
         get_state の result.connection で initialized が true なら initialization で初期化時の指定を確認する。null の場合は指定内容が不明。
         タイムアウト後も initialization_pending が true の間は初期化要求が残っているため、重複して実行しない。
         mode を省略して画面が Local Viz または未選択なら CS（Remote Viz (Client & Server)）を使用する。sampling_type を省略して画面が未選択なら Uniform を使用する。
         volume_data_file_path を省略して画面も空欄の場合は、パスを指定するか画面で設定するようユーザーに案内する。IS は粒子をシミュレーション出力から取得し、ボリュームパスを登録情報に使う。
-        transfer_function_file_path を省略して画面も空欄なら、モードに応じた既定の伝達関数を使う。同じ接続で初回導通済みの場合はエラーを返す。
+        transfer_function_file_path は、ユーザーが伝達関数ファイルを指定した場合、または指定されたデータセットの定義に伝達関数ファイルが含まれる場合に指定する。
+        それ以外は引数を省略し、Communication 画面の Transfer Function File Path を空欄にして、モードに応じた既定の伝達関数を使う。
+        引数の省略時は画面の値が使われるため、前回のパスが残っている場合は初期化前に欄を空にする。
+        同じ接続で初回導通済みの場合はエラーを返す。
         ファイル形式拡張対応サーバの CS モードでは、CAM は volume_data_file_path に main.nc または main_*.nc、cam_connectivity_file_path に connectivity.nc を指定する。
         SLAC は volume_data_file_path に mesh.nc、slac_mode_file_pattern に mode.nc または mode_*.nc を指定する。* はファイル名の数字列に一致する。
         補助ファイルが必要というエラーが返った場合は、案内された引数を追加して同じ接続で再実行する。

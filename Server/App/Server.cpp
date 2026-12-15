@@ -1,4 +1,6 @@
 #include "Server.h"
+#include "../../Shared/GlyphRefreshWire.h"
+#include <cstdint>
 
 #include "../../Shared/TransferFunction.h"
 #include "../Utils/ObjectInfoUtils.h"
@@ -13,6 +15,7 @@
 #include <regex>
 #include <cmath>
 #include <limits>
+#include <iterator>
 
 #ifndef CPU_VER
 #include "mpi.h"
@@ -33,6 +36,48 @@
 
 namespace
 {
+// 初期化通知と Apply 応答に使用する Glyph 設定の全項目を作成する。
+nlohmann::json glyphSnapshot(const GlyphProperty& settings)
+{
+    nlohmann::json glyphParameter;
+
+    glyphParameter[Protocol::Key::Type] = settings.m_glyph_type;
+    glyphParameter[Protocol::Key::ScaleFactor] = settings.m_scale_factor;
+
+    glyphParameter[Protocol::Key::Direction1] = toVariableIndex(settings.m_direction_variable[0]);
+    glyphParameter[Protocol::Key::Direction2] = toVariableIndex(settings.m_direction_variable[1]);
+    glyphParameter[Protocol::Key::Direction3] = toVariableIndex(settings.m_direction_variable[2]);
+
+    glyphParameter[Protocol::Key::SizeMode] = settings.m_size_sampling_method;
+    {
+        nlohmann::json sizeVarArray = nlohmann::json::array();
+        for (const auto& var : settings.m_size_variable)
+        {
+            sizeVarArray.push_back(toVariableIndex(var));
+        }
+        glyphParameter[Protocol::Key::SizeVariables] = std::move(sizeVarArray);
+    }
+
+    glyphParameter[Protocol::Key::DistributionMode] = settings.m_distribution_mode;
+    glyphParameter[Protocol::Key::NumberOfSamplePoints] = settings.m_number_of_sampling_point;
+    glyphParameter[Protocol::Key::Seed] = settings.m_seed;
+    glyphParameter[Protocol::Key::Stride] = settings.m_stride;
+
+    glyphParameter[Protocol::Key::ColorMap] = settings.m_glyph_color_map_table;
+    glyphParameter[Protocol::Key::ColorDataMode] = settings.m_color_data_sampling_method;
+
+    {
+        nlohmann::json colorVarArray = nlohmann::json::array();
+        for (const auto& var : settings.m_color_data_variable)
+        {
+            colorVarArray.push_back(toVariableIndex(var));
+        }
+        glyphParameter[Protocol::Key::ColorDataVariables] = std::move(colorVarArray);
+    }
+
+    return glyphParameter;
+}
+
 std::string EnvValueOrUnset( const char* name )
 {
     const char* value = std::getenv( name );
@@ -1766,43 +1811,9 @@ void Server::initialize(uWS::WebSocket<false, true, PerSocket>* ws, const nlohma
     // NOTE:成分数3以上の場合グリフのデフォルトパラメータを送信
     if (m_multi_volume_property_list->m_total_number_ingredients >= 3)
     {
-        nlohmann::json glyphParameter;
-
-        glyphParameter[Protocol::Key::Type] = m_glyph_property->m_glyph_type;
-        glyphParameter[Protocol::Key::ScaleFactor] = m_glyph_property->m_scale_factor;
-
-        glyphParameter[Protocol::Key::Direction1] = toVariableIndex(m_glyph_property->m_direction_variable[0]);
-        glyphParameter[Protocol::Key::Direction2] = toVariableIndex(m_glyph_property->m_direction_variable[1]);
-        glyphParameter[Protocol::Key::Direction3] = toVariableIndex(m_glyph_property->m_direction_variable[2]);
-
-        glyphParameter[Protocol::Key::SizeMode] = m_glyph_property->m_size_sampling_method;
-        {
-            nlohmann::json sizeVarArray = nlohmann::json::array();
-            for (const auto& var : m_glyph_property->m_size_variable)
-            {
-                sizeVarArray.push_back(toVariableIndex(var));
-            }
-            glyphParameter[Protocol::Key::SizeVariables] = std::move(sizeVarArray);
-        }
-
-        glyphParameter[Protocol::Key::DistributionMode] = m_glyph_property->m_distribution_mode;
-        glyphParameter[Protocol::Key::NumberOfSamplePoints] = m_glyph_property->m_number_of_sampling_point;
-        glyphParameter[Protocol::Key::Seed] = m_glyph_property->m_seed;
-        glyphParameter[Protocol::Key::Stride] = m_glyph_property->m_stride;
-
-        glyphParameter[Protocol::Key::ColorMap] = m_glyph_property->m_glyph_color_map_table;
-        glyphParameter[Protocol::Key::ColorDataMode] = m_glyph_property->m_color_data_sampling_method;
-
-        {
-            nlohmann::json colorVarArray = nlohmann::json::array();
-            for (const auto& var : m_glyph_property->m_color_data_variable)
-            {
-                colorVarArray.push_back(toVariableIndex(var));
-            }
-            glyphParameter[Protocol::Key::ColorDataVariables] = std::move(colorVarArray);
-        }
-
-        msg[Protocol::Key::GlyphParameter] = std::move(glyphParameter);
+        msg[Protocol::Key::GlyphParameter] = glyphSnapshot(*m_glyph_property);
+        if (m_server_mode == ServerMode::CS)
+            msg[Protocol::Key::GlyphRefreshProtocolVersion] = Protocol::GlyphRefresh::Version;
     }
 
     // PlotOverLine
@@ -1871,6 +1882,43 @@ void Server::initialize(uWS::WebSocket<false, true, PerSocket>* ws, const nlohma
 void Server::requestDataAt(uWS::WebSocket<false, true, PerSocket>* ws, const nlohmann::json& received)
 {
     // std::cout << "[Server] request data at" << std::endl;
+    const auto requestId = received.find(Protocol::Key::RequestId);
+    const bool glyphRefresh = requestId != received.end();
+    const auto requester = glyphRefresh ? ws->getUserData()->state : nullptr;
+    using Socket = uWS::WebSocket<false, true, PerSocket>;
+    const auto sendRefreshError = [](Socket* socket, const std::string& id, const char* message)
+    {
+        const nlohmann::json response{
+            {Protocol::Key::Event, Protocol::Events::RequestDataAt},
+            {Protocol::Key::RequestId, id}, {Protocol::Key::Status, false}, {Protocol::Key::Message, message}
+        };
+        socket->send(response.dump(), uWS::OpCode::TEXT);
+    };
+    std::string refreshId;
+    if (glyphRefresh)
+    {
+        if (!requestId->is_string()) return;
+        refreshId = requestId->get<std::string>();
+        if (!Protocol::GlyphRefresh::isRequestId(refreshId)) return;
+        if (!requester || requester->text_ws != ws) return;
+        if (!requester->binary_ws || !requester->isOperator || m_server_mode != ServerMode::CS)
+            return sendRefreshError(ws, refreshId, "Glyph refresh requires a connected CS operator.");
+        const auto step = received.find(Protocol::Key::TimeStep);
+        if (step == received.end() || !step->is_number_integer() ||
+            step->get<double>() < 0 || step->get<double>() > (std::numeric_limits<int>::max)())
+            return sendRefreshError(ws, refreshId, "Invalid Glyph refresh time step.");
+        for (const auto key : {Protocol::Key::ResultMinObjectCoords, Protocol::Key::ResultMaxObjectCoords})
+        {
+            const auto coords = received.find(key);
+            if (coords == received.end() || !coords->is_array() || coords->size() != 3 ||
+                !std::all_of(coords->begin(), coords->end(), [](const nlohmann::json& value) {
+                    return value.is_number() &&
+                           std::abs(value.get<double>()) <= (std::numeric_limits<float>::max)();
+                }))
+                return sendRefreshError(ws, refreshId, "Invalid Glyph refresh coordinates.");
+        }
+    }
+    const auto requesterBinary = requester ? requester->binary_ws : nullptr;
     const int& timeStep = received[Protocol::Key::TimeStep];
 
     const auto& minJson = received.at(Protocol::Key::ResultMinObjectCoords);
@@ -1887,16 +1935,35 @@ void Server::requestDataAt(uWS::WebSocket<false, true, PerSocket>* ws, const nlo
               << std::endl;
 
     Worker worker(timeStep, m_objects, minObjectCoords, maxObjectCoords, m_server_mode, m_particle_property, m_glyph_property, m_pol_property, m_multi_volume_property_list, statistic);
-    worker.setDoneCallBack([this, ws, timeStep, is_ensemble_request]() {
+    worker.setDoneCallBack([this, ws, timeStep, is_ensemble_request, requester, requesterBinary, refreshId, sendRefreshError]() {
         std::vector<char> buffer = pack(timeStep);
         std::cout << "[Server][RequestDataAt] packed bytes=" << buffer.size()
                   << ", timestep=" << timeStep << std::endl;
 
         // バイナリ送信
-        m_u_web_sockets.getLoop()->defer([buffer, this]() {
+        m_u_web_sockets.getLoop()->defer([buffer = std::move(buffer), this, ws, requester, requesterBinary, refreshId, sendRefreshError]() {
+            const std::string_view body(buffer.data(), buffer.size());
+            if (requester)
+            {
+                // 要求元への ID 付きデータと、他クライアントへの従来形式を分ける。
+                if (requester->text_ws != ws || requester->binary_ws != requesterBinary) return;
+                using namespace Protocol::GlyphRefresh;
+                std::string frame;
+                frame.reserve(HeaderSize + body.size());
+                frame.append(Magic);
+                frame.push_back(static_cast<char>(Version));
+                frame.append(refreshId);
+                const auto length = static_cast<std::uint64_t>(body.size());
+                for (std::size_t i = LengthSize; i > 0; --i)
+                    frame.push_back(static_cast<char>((length >> ((i - 1) * 8)) & 0xff));
+                frame.append(body);
+                requesterBinary->publish(k_binary_topic, body, uWS::OpCode::BINARY);
+                if (ws->send(frame, uWS::OpCode::BINARY) == Socket::DROPPED && requester->text_ws == ws)
+                    sendRefreshError(ws, refreshId, "Could not send the Glyph refresh data.");
+                return;
+            }
             std::cout << "[Server][Binary] publish UUID + PointObjects bytes=" << buffer.size() << std::endl;
-            const bool published =
-                m_u_web_sockets.publish(k_binary_topic, std::string_view(buffer.data(), buffer.size()), uWS::OpCode::BINARY);
+            const bool published = m_u_web_sockets.publish(k_binary_topic, body, uWS::OpCode::BINARY);
             std::cout << "[Server][Binary] publish result=" << published << std::endl;
         });
 
@@ -2203,72 +2270,129 @@ void Server::receiveTimeStepControlParameter(uWS::WebSocket<false, true, PerSock
 void Server::receiveGlyphParameter(uWS::WebSocket<false, true, PerSocket>* ws, const nlohmann::json& received)
 {
     // std::cout << "[Server] glyph parameter" << std::endl;
+    using namespace Protocol::Key;
+    const auto applyId = received.find(ApplyId);
+    const bool correlated = applyId != received.end();
+    if (correlated && (!applyId->is_string() || applyId->get_ref<const std::string&>().empty())) return;
+    const auto sendError = [&](const char* message)
+    {
+        const nlohmann::json response{
+            {Event, Protocol::Events::GlyphParameter}, {ApplyId, *applyId}, {Status, false}, {Message, message}
+        };
+        ws->send(response.dump(), uWS::OpCode::TEXT);
+    };
+    const auto validInteger = [](const nlohmann::json& value, int min, int max)
+    {
+        return value.is_number_integer() && value.get<double>() >= min && value.get<double>() <= max;
+    };
+
+    // ApplyId 付きの要求は一時コピーに反映し、検証と IS ファイルの更新後に確定する。
+    auto candidate = correlated ? *m_glyph_property : GlyphProperty{};
+    auto& settings = correlated ? candidate : *m_glyph_property;
+    const int count = correlated ? m_multi_volume_property_list->m_total_number_ingredients : 0;
+    if (correlated)
+    {
+        if (!ws->getUserData()->state->isOperator) return sendError("Glyph settings require operator permission.");
+        if (count < 3) return sendError("Glyph settings require an initialized dataset with at least three variables.");
+        for (auto it = received.begin(); it != received.end(); ++it)
+        {
+            const auto& key = it.key();
+            const auto& value = it.value();
+            if (key == Event || key == ApplyId) continue;
+            bool valid = false;
+            if (key == Protocol::Key::Type || key == DistributionMode) valid = validInteger(value, 0, 2);
+            else if (key == SizeMode || key == ColorDataMode) valid = validInteger(value, 0, 1);
+            else if (key == Direction1 || key == Direction2 || key == Direction3)
+                valid = validInteger(value, 0, count - 1);
+            else if (key == NumberOfSamplePoints) valid = validInteger(value, 1, 10000000);
+            else if (key == Seed) valid = validInteger(value, 0, 9999999);
+            else if (key == Stride) valid = validInteger(value, 1, 99);
+            else if (key == ScaleFactor && value.is_number())
+            {
+                const auto scale = value.get<double>();
+                const auto cents = scale * 100;
+                valid = std::isfinite(scale) && scale >= 0 && scale <= 99.99 &&
+                    std::abs(cents - std::round(cents)) <= 1e-10;
+            }
+            else if (key == SizeVariables || key == ColorDataVariables)
+            {
+                valid = value.is_array() && !value.empty() && value.size() <= static_cast<size_t>(count) &&
+                    std::all_of(value.begin(), value.end(), [&](const auto& index) { return validInteger(index, 0, count - 1); });
+            }
+            else if (key == ColorMap)
+            {
+                valid = value.is_array() && !value.empty() && value.size() % 3 == 0 &&
+                    std::all_of(value.begin(), value.end(), [&](const auto& channel) { return validInteger(channel, 0, 255); });
+            }
+            if (!valid) return sendError("Invalid Glyph setting in Apply request.");
+        }
+    }
     if (received.contains(Protocol::Key::Type))
     {
         const int glyphTypeInt = received.at(Protocol::Key::Type).get<int>();
         const GlyphType glyphType = ConvertIntToGlyphType(glyphTypeInt);
-        m_glyph_property->m_glyph_type = glyphType;
+        settings.m_glyph_type = glyphType;
     }
 
     if (received.contains(Protocol::Key::ScaleFactor))
     {
-        m_glyph_property->m_scale_factor = received.at(Protocol::Key::ScaleFactor).get<double>();
+        settings.m_scale_factor = received.at(Protocol::Key::ScaleFactor).get<double>();
     }
 
     if (received.contains(Protocol::Key::Direction1))
     {
         const int dir = received.at(Protocol::Key::Direction1).get<int>();
-        m_glyph_property->m_direction_variable[0] = "q" + std::to_string(dir + 1);
+        settings.m_direction_variable[0] = "q" + std::to_string(dir + 1);
     }
 
     if (received.contains(Protocol::Key::Direction2))
     {
         const int dir = received.at(Protocol::Key::Direction2).get<int>();
-        m_glyph_property->m_direction_variable[1] = "q" + std::to_string(dir + 1);
+        settings.m_direction_variable[1] = "q" + std::to_string(dir + 1);
     }
 
     if (received.contains(Protocol::Key::Direction3))
     {
         const int dir = received.at(Protocol::Key::Direction3).get<int>();
-        m_glyph_property->m_direction_variable[2] = "q" + std::to_string(dir + 1);
+        settings.m_direction_variable[2] = "q" + std::to_string(dir + 1);
     }
 
     if (received.contains(Protocol::Key::SizeMode))
     {
         const int sizeModeInt = received.at(Protocol::Key::SizeMode).get<int>();
         const DataDefines sizeMode = ConvertIntToDataDefines(sizeModeInt);
-        m_glyph_property->m_size_sampling_method = sizeMode;
+        settings.m_size_sampling_method = sizeMode;
     }
     if (received.contains(Protocol::Key::SizeVariables))
     {
-        m_glyph_property->m_size_variable.clear();
+        settings.m_size_variable.clear();
 
         const auto& arr = received.at(Protocol::Key::SizeVariables);
-        m_glyph_property->m_size_variable.resize(arr.size());
+        settings.m_size_variable.resize(arr.size());
 
         for (size_t i = 0; i < arr.size(); ++i)
         {
             const int raw = arr.at(i).get<int>();
-            m_glyph_property->m_size_variable[i] = "q" + std::to_string(raw + 1);
+            settings.m_size_variable[i] = "q" + std::to_string(raw + 1);
         }
     }
     if (received.contains(Protocol::Key::DistributionMode))
     {
         const int distributionModeInt = received.at(Protocol::Key::DistributionMode).get<int>();
         const GlyphMode distributionMode = ConvertIntToGlyphMode(distributionModeInt);
-        m_glyph_property->m_distribution_mode = distributionMode;
+        settings.m_distribution_mode = distributionMode;
     }
     if (received.contains(Protocol::Key::NumberOfSamplePoints))
     {
-        m_glyph_property->m_number_of_sampling_point = received.at(Protocol::Key::NumberOfSamplePoints).get<int>();
+        settings.m_number_of_sampling_point = received.at(Protocol::Key::NumberOfSamplePoints).get<int>();
     }
     if (received.contains(Protocol::Key::Seed))
     {
-        m_glyph_property->m_seed = received.at(Protocol::Key::Seed).get<int>();
+        settings.m_seed = received.at(Protocol::Key::Seed).get<int>();
     }
     if (received.contains(Protocol::Key::Stride))
     {
-        m_glyph_property->m_stride = received.at(Protocol::Key::Stride).get<int>();
+        settings.m_stride = received.at(Protocol::Key::Stride).get<int>();
     }
     if (received.contains(Protocol::Key::ColorMap))
     {
@@ -2285,26 +2409,85 @@ void Server::receiveGlyphParameter(uWS::WebSocket<false, true, PerSocket>* ws, c
             glyphColorMapTable.push_back(colorMap.at(i + 1).get<int32_t>());
             glyphColorMapTable.push_back(colorMap.at(i + 2).get<int32_t>());
         }
-        m_glyph_property->m_glyph_color_map_table = std::move(glyphColorMapTable);
+        settings.m_glyph_color_map_table = std::move(glyphColorMapTable);
     }
     if (received.contains(Protocol::Key::ColorDataMode))
     {
         const int colorDataModeInt = received.at(Protocol::Key::ColorDataMode).get<int>();
         const DataDefines colorDataMode = ConvertIntToDataDefines(colorDataModeInt);
-        m_glyph_property->m_color_data_sampling_method = colorDataMode;
+        settings.m_color_data_sampling_method = colorDataMode;
     }
     if (received.contains(Protocol::Key::ColorDataVariables))
     {
-        m_glyph_property->m_color_data_variable.clear();
+        settings.m_color_data_variable.clear();
 
         const auto& arr = received.at(Protocol::Key::ColorDataVariables);
-        m_glyph_property->m_color_data_variable.resize(arr.size());
+        settings.m_color_data_variable.resize(arr.size());
 
         for (size_t i = 0; i < arr.size(); ++i)
         {
             const int raw = arr.at(i).get<int>();
-            m_glyph_property->m_color_data_variable[i] = "q" + std::to_string(raw + 1);
+            settings.m_color_data_variable[i] = "q" + std::to_string(raw + 1);
         }
+    }
+
+    nlohmann::json response;
+    if (correlated)
+    {
+        const auto validVariable = [&](const std::string& name)
+        {
+            try
+            {
+                const auto index = toVariableIndex(name);
+                return index < count && name == "q" + std::to_string(index + 1);
+            }
+            catch (const std::invalid_argument&)
+            {
+                return false;
+            }
+        };
+        const auto validVariables = [&](const auto& variables)
+        {
+            return !variables.empty() && variables.size() <= static_cast<size_t>(count) &&
+                std::all_of(variables.begin(), variables.end(), validVariable);
+        };
+        const auto& dirs = settings.m_direction_variable;
+        if (!std::all_of(std::begin(dirs), std::end(dirs), validVariable) ||
+            dirs[0] == dirs[1] || dirs[0] == dirs[2] || dirs[1] == dirs[2])
+            return sendError("Glyph directions must be three distinct dataset variables.");
+        if (settings.m_size_sampling_method == DataDefines::VariableArray
+                ? !validVariables(settings.m_size_variable) : received.contains(SizeVariables))
+            return sendError("Size Variable Array requires valid dataset variables.");
+        if (settings.m_color_data_sampling_method == DataDefines::VariableArray
+                ? !validVariables(settings.m_color_data_variable) : received.contains(ColorDataVariables))
+            return sendError("Color Variable Array requires valid dataset variables.");
+        const bool uniform = settings.m_distribution_mode == GlyphMode::UniformDistribution;
+        const bool everyNth = settings.m_distribution_mode == GlyphMode::EveryNthPoints;
+        if (uniform ? (!(settings.m_number_of_sampling_point >= 1 && settings.m_number_of_sampling_point <= 10000000) ||
+                       settings.m_seed < 0 || settings.m_seed > 9999999)
+                    : (received.contains(NumberOfSamplePoints) || received.contains(Seed)))
+            return sendError("Sample count and seed must be valid and are only used in Uniform mode.");
+        if (everyNth ? (settings.m_stride < 1 || settings.m_stride > 99) : received.contains(Stride))
+            return sendError("Stride must be between 1 and 99 and is only used in Every Nth Point mode.");
+
+        try
+        {
+            response = {
+                {Event, Protocol::Events::GlyphParameter}, {ApplyId, *applyId}, {Status, true},
+                {Protocol::Key::GlyphParameter, glyphSnapshot(settings)}
+            };
+            if (m_server_mode == ServerMode::IS)
+            {
+                ParameterFileWriter ppw;
+                ppw.getGlyphParameter(settings);
+                ppw.writeGlyphParameterFile();
+            }
+        }
+        catch (const std::exception& error)
+        {
+            return sendError(error.what());
+        }
+        *m_glyph_property = std::move(candidate);
     }
 
     if (m_server_mode == ServerMode::CS)
@@ -2315,7 +2498,7 @@ void Server::receiveGlyphParameter(uWS::WebSocket<false, true, PerSocket>* ws, c
             SendGlyphPropertySignal(*m_glyph_property);
         }
     }
-    else // m_server_mode == ServerMode::IS
+    else if (!correlated) // m_server_mode == ServerMode::IS
     {
         // グリフパラメータをパラメータファイルに書き込む
         ParameterFileWriter ppw;
@@ -2323,7 +2506,17 @@ void Server::receiveGlyphParameter(uWS::WebSocket<false, true, PerSocket>* ws, c
         ppw.writeGlyphParameterFile();
     }
 
-    ws->publish(k_text_topic, received.dump(), uWS::OpCode::TEXT);
+    if (correlated)
+    {
+        auto broadcast = received;
+        broadcast.erase(std::string(ApplyId));
+        ws->publish(k_text_topic, broadcast.dump(), uWS::OpCode::TEXT);
+        ws->send(response.dump(), uWS::OpCode::TEXT);
+    }
+    else
+    {
+        ws->publish(k_text_topic, received.dump(), uWS::OpCode::TEXT);
+    }
 }
 
 // 対象オブジェクトの座標式、粒子数上限、ポリゴンの色または不透明度を更新し、要求 ID と適用値を要求元へ返す。

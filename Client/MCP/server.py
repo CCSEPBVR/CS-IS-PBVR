@@ -11,6 +11,7 @@ from tools import (
     animation_control,
     color_map_selector_tool_bar,
     communication,
+    glyph_editor,
     main_window,
     object_editor,
     play_back_control_tool_bar,
@@ -33,15 +34,23 @@ class PBVRFastMCP(FastMCP):
         tools = await super().list_tools()
         for tool in tools:
             tool.inputSchema["additionalProperties"] = False
+            if tool.name == "set_glyph_parameter":
+                for field in tool.inputSchema.get("properties", {}).values():
+                    if field.get("default") is None:
+                        field.pop("default", None)
         return tools
 
     async def call_tool(self, name: str, arguments: dict[str, Any]) -> Sequence[ContentBlock] | dict[str, Any]:
-        """FastMCPの引数変換前に未定義引数を拒否し、正常時はツールの実行結果を返す。"""
+        """FastMCPの引数変換前に未定義引数とGlyph設定の明示的なnullを拒否する。"""
         tool = self._tool_manager.get_tool(name)
         if tool is not None:
             unexpected = arguments.keys() - tool.parameters.get("properties", {})
             if unexpected:
                 raise ToolError(f"Unexpected argument(s) for {name}: {', '.join(sorted(unexpected))}.")
+        if name == "set_glyph_parameter":
+            null_arguments = sorted(key for key, value in arguments.items() if value is None)
+            if null_arguments:
+                raise ToolError(f"invalid_arguments: Glyph arguments cannot be null: {', '.join(null_arguments)}.")
         return await super().call_tool(name, arguments)
 
 
@@ -58,6 +67,7 @@ preference.register_tools(mcp, transport)
 shading_control.register_tools(mcp, transport)
 volume_transform.register_tools(mcp, transport)
 communication.register_tools(mcp, transport)
+glyph_editor.register_tools(mcp, transport)
 play_back_control_tool_bar.register_tools(mcp, transport)
 plot_over_line_editor.register_tools(mcp, transport)
 plot_over_time_editor.register_tools(mcp, transport)

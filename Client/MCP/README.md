@@ -10,6 +10,7 @@ PBVRは利用者が手動起動します。通信フォルダーごとにPBVR・
 - `result.connection.initialization` は成功した初期化要求の `mode`、`sampling_type`、`volume_data_file_path`、`transfer_function_file_path`（指定なしは `null`）です。初期化前や要求を特定できない場合は `initialization` が `null` になります。初期化後の伝達関数の編集は反映されません。
 - `result.play_back_control` の `play`、`reverse`、`keep_last`、`loop` は各ボタンのチェック状態です。`operate_play_back_control_tool_bar` では目的の状態と異なるボタンだけを押します（`keep_last` の操作名は `keepLast`）。停止後も `data_request_pending` が `true` ならタイムステップのデータ要求が残っています。
 
+- `set_glyph_parameter` は Glyph Editor の指定項目を Apply します。CS は表示中のステップを更新し、IS は Apply まで待ちます。`get_state` の `result.glyph` で Client の適用済み値と未 Apply の編集の有無を確認できます。
 - `set_plot_over_line_points` は `enabled`、`resolution`、Coords の `start_point` と `end_point`（各 [x, y, z]）の変更分だけを Apply します。GUI に未適用の変更がある場合はエラーになります。OFF 時は省略した値を維持し、差分がなければ送信せずに適用済み設定を返します。CS では別操作でタイムステップを更新し、IS ではシミュレーションへの反映後のステップを表示してください。
 - `set_plot_over_line_points` は、後から接続したクライアントでも初期化時に全設定を受信するまで使用できません。Apply がタイムアウトした場合は、`disconnect` → `connect` → `initialize` の順に再接続・再初期化してください。
   始点・終点の初期座標が GUI の入力範囲外の場合も設定変更はできません。Server 側の初期座標を範囲内に修正してから再接続・再初期化してください。
@@ -398,7 +399,7 @@ Windowsが開いているファイルの削除・置換を拒否する場合、�
 
 1. 両プロセスに同じ既存の絶対通信パスを設定し、PBVR→接続元アプリの順で起動する。
    macOSではMCP受付がWindows専用エラーにならないこと、日本語・空白を含むパスでも接続できることを確認する。
-2. 公開ツールに`get_state`、`get_screenshot`、`list_color_map_presets`、`set_color_map_selector_tool_bar`、`set_color_map_preset`、`set_opacity_map_expression`、`set_opacity_map_control_points`、`set_transfer_function_range`、`set_transfer_function_variable`、`set_repetition_level`、`set_point_size`、`set_shading`、`set_color_map_bar`、`set_orientation_axis`、`set_back_ground_color`、`set_resolution`、`set_label`、`set_font_color`、`set_volume_transform`、`operate_play_back_control_tool_bar`、`operate_time_step_control_tool_bar`、`load_object`、`delete_object`、`set_display`、`set_keep_initial`、`set_keep_final`、`set_focus`、`set_object_color`、`set_object_opacity`、`set_particle_limit`、`set_object_coordinate`、`set_object_export`、`connect`、`initialize`、`disconnect`、`transfer_operator`、`send_chat`、`get_chat_log`、`add_share_view`、`get_share_list`、`apply_share_view`、`set_animation_image_capture`、`set_animation_interpolation`、`get_animation_key_frame`、`delete_animation_key_frame`、`delete_animation_all_key_frames`、`play_animation`、`save_animation_key_frames`、`load_animation_key_frames`が表示されることを確認し、`get_state`を呼び出す。
+2. 公開ツールに`get_state`、`set_glyph_parameter`、`get_screenshot`、`list_color_map_presets`、`set_color_map_selector_tool_bar`、`set_color_map_preset`、`set_opacity_map_expression`、`set_opacity_map_control_points`、`set_transfer_function_range`、`set_transfer_function_variable`、`set_repetition_level`、`set_point_size`、`set_shading`、`set_color_map_bar`、`set_orientation_axis`、`set_back_ground_color`、`set_resolution`、`set_label`、`set_font_color`、`set_volume_transform`、`operate_play_back_control_tool_bar`、`operate_time_step_control_tool_bar`、`load_object`、`delete_object`、`set_display`、`set_keep_initial`、`set_keep_final`、`set_focus`、`set_object_color`、`set_object_opacity`、`set_particle_limit`、`set_object_coordinate`、`set_object_export`、`connect`、`initialize`、`disconnect`、`transfer_operator`、`send_chat`、`get_chat_log`、`add_share_view`、`get_share_list`、`apply_share_view`、`set_animation_image_capture`、`set_animation_interpolation`、`get_animation_key_frame`、`delete_animation_key_frame`、`delete_animation_all_key_frames`、`play_animation`、`save_animation_key_frames`、`load_animation_key_frames`が表示されることを確認し、`get_state`を呼び出す。
    `ok:true`、空データでは`objects:[]`・`current_time_step:null`・`total_particles:0`を確認する。
    空データの状態で `operate_time_step_control_tool_bar` に `{"parameter":"min","value":0}` を渡し、`time_step_range_unavailable` が返り、Min 欄が変わらないことを確認する。
    データ登録後もGUIの適用済み状態と応答を照合し、取得が設定変更やデータ要求を起こさないことを確認する。
@@ -461,6 +462,26 @@ macOSではデバイス番号とinodeで同一性を判定し、書き込み後�
 短い書き込みは未書き込み部分を続け、open/read/write/fsyncの中断（EINTR）は再試行します。
 要求や応答全体の再送はしません。seekやファイル情報取得などの失敗はエラーとして扱います。
 途中の失敗は受付停止として扱い、部分行を成功応答として表示しません。
+
+### Glyph Editor の実機確認
+
+確認前に `get_state().result.glyph` と Display、Current Time Step、Next Time Step、Min、Max、Step Interval を控えます。未 Apply の編集があれば先に GUI で確認してください。以下は物理量が 3 つ以上あり、初期の方向が q1、q2、q3 の場合の例です。
+
+| 確認 | 代表的な MCP 入力と期待結果 |
+| --- | --- |
+| 正常系・部分指定 | `{"type":"Sphere","scale_factor":1.5,"color_map":"Viridis (matplotlib)"}`。指定項目だけが変わり、`glyph` を GUI と `get_state().result.glyph` に照合できる |
+| Direction の入れ替え | 初期の方向から `{"direction1":"q2"}` は拒否、`{"direction1":"q2","direction2":"q1"}` は成功 |
+| モード変更 | `{"size_mode":"Variable Array","size_variables":["q1","q2","q1"],"color_mode":"Variable Array","color_variables":["q3"]}`。配列の順序・重複と個数を確認。`{"distribution_mode":"Every Nth Point","stride":3}` で間引きを設定 |
+| 不正な入力 | `{"distribution_mode":"All Points","seed":1}`、`{"distribution_mode":"Every Nth Point","stride":0}`、`{"scale_factor":1.234}`、`{"type":"Sphere","stride":null}`、存在しない物理量やプリセットを拒否し、設定値を維持 |
+| 未 Apply の編集 | GUI で設定を編集したまま `{"type":"Diamond"}` を送ると拒否。編集中の値を GUI に維持し、`get_state` は適用済み値と `has_unapplied_changes:true` を返す |
+| 変更なし | `{}` または適用済みと同じ値で通常は `changed:false,time_step:null`。Apply と更新の送信も発生しない |
+| CS | Current と Next を異なる値にして変更。返る `time_step` は Current と一致し、Current、Next、Min、Max、Step Interval、Display は確認前の値を維持する。Glyph を非表示にした場合も同様 |
+| IS | 初回表示前または表示中に変更。Apply 成功で `time_step:null` を返し、表示ステップと Display を維持する。シミュレーションへの反映とデータ生成は別途確認 |
+| CS の応答照合 | 2 クライアントで同じステップを要求し、別クライアントの応答だけでは Glyph 更新が完了しないことと、そのクライアントは従来形式でデータを受け取ることを確認 |
+| CS の更新再試行 | Apply 後の更新だけがタイムアウトした場合、`get_state` で適用済み値を確認する。遅い応答を待たずに `{}` を送り、Apply を再送せず、新しい応答で `changed:false` と更新した Current が返ることを確認 |
+| 旧Server | RequestId 付き更新に未対応の Server では、CS の更新を伴う操作が Apply 前に `glyph_refresh_unsupported` で拒否されることを確認 |
+
+確認後は控えた値を `set_glyph_parameter` で戻します。Variable Array の配列、Uniform のサンプル点数とシード、Every Nth Point の Stride は対応モードで指定してください。元のモードで使わない保持値も復元する場合は、先にその値を使用するモードで設定し、最後に元のモードへ戻します。手動編集された Color Map は `color_map_rgb` として取得できますが、MCP の `color_map` はプリセット名のみを受け付けるため、元の色配列は GUI で復元してください。
 
 ## 未対応事項
 

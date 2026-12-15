@@ -41,6 +41,8 @@ public:
 
     enum class ApplyShareViewResult { Applied, NotFound, Failed };
 
+    // CS の Glyph 更新に要求 ID 付き応答が利用できるかを返す。
+    bool supportsGlyphRefresh() const { return m_supports_glyph_refresh; }
     explicit Communication( kvs::qt::jaea::Screen* screen, WebSocketPair* webSockets, Viz::Mode* vizMode, QWidget *parent = nullptr );
     ~Communication();
 
@@ -73,10 +75,12 @@ signals:
 
     // NOTE:バイナリソケット用
     void unpack( const QByteArray& binary );
+    void glyphRefreshData( const QString& requestId, const QByteArray& body );
+    void glyphRefreshFailed( const QString& requestId, const QString& message );
 
     // NOTE:テキストソケット用
     void receiveTimeStepControlParameter ( const QJsonObject& payload );
-    void receiveGlyphParameter           ( const QJsonObject& payload );
+    void receiveGlyphParameter           ( const QJsonObject& payload, bool isInitialization );
     void receiveObjectInfoParameter      ( const QJsonObject& payload );
     void receivePlotOverLineParameter    ( const QJsonObject& payload, bool isInitialization );
     void receivePlotOverTimeParameter    ( const QJsonObject& payload );
@@ -142,6 +146,7 @@ private:
     QJsonObject m_mcp_communication_request;
     QTimer m_mcp_communication_timer;
     bool m_initialized = false;
+    bool m_supports_glyph_refresh = false;
     NetcdfAuxiliaryFileDialog* m_netcdf_auxiliary_dialog = nullptr;
 
     void webSocketConnected();
@@ -200,6 +205,7 @@ private slots:
     void onTextWebSocketConnected();
     void onTextWebSocketDisconnected();
     void onTextWebSocketMessageReceived( const QString& receivedMessage );
+    void onGlyphRefreshFrame( const QByteArray& frame );
 };
 
 #endif // COMMUNICATION_H

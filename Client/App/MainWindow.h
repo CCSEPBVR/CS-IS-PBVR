@@ -172,6 +172,11 @@ private:
     static const QHash<QString, MCPCommandHandler>& mcpCommandHandlers();
     void handleMCPCommand( const QString& requestId, const QString& command, const QJsonObject& arguments );
     MCPCommandResult handleMCPGetState( const QString&, const QJsonObject& );
+    MCPCommandResult handleMCPSetGlyphParameter( const QString& requestId, const QJsonObject& arguments );
+    MCPCommandResult checkMCPGlyphRefresh() const;
+    QVariantMap mcpGlyphResult( bool changed, int timeStep ) const;
+    void startMCPGlyphRefresh();
+    void finishMCPGlyph( const QString& code = {}, const QString& message = {} );
     MCPCommandResult handleMCPGetPlotOverLineResult( const QString&, const QJsonObject& arguments );
     MCPCommandResult handleMCPSetPlotOverLinePoints( const QString& requestId, const QJsonObject& arguments );
     MCPCommandResult handleMCPGetPlotOverTimeResult( const QString&, const QJsonObject& arguments );
@@ -234,6 +239,14 @@ private:
     QString m_mcp_play_back_control_request_id;
     QString m_mcp_play_back_control_button;
     QTimer m_mcp_play_back_control_timer;
+    QTimer m_mcp_glyph_timer;
+    QString m_mcp_glyph_request_id;
+    QVariant m_mcp_glyph_applied;
+    bool m_mcp_glyph_changed = false;
+    int m_mcp_glyph_initial_step = -1;
+    int m_mcp_glyph_time_step = -1;
+    bool m_glyph_refresh_pending = false;
+    QString m_mcp_glyph_refresh_id;
 #endif
 
     void initializeShaderAndFonts();

@@ -1,4 +1,6 @@
 #include "Communication.h"
+#include "../../Shared/GlyphRefreshWire.h"
+#include <QtEndian>
 #include "ui_Communication.h"
 #include "../MCP/MCPState.h"
 
@@ -97,6 +99,7 @@ Communication::Communication( kvs::qt::jaea::Screen* screen, WebSocketPair* webS
     connect( m_web_sockets->binary()               ,&QWebSocket::binaryMessageReceived, this, &Communication::onBinaryWebSocketMessageReceived ); // メッセージ受信(バイナリ)
     connect( m_web_sockets->text()                 ,&QWebSocket::connected            , this, &Communication::onTextWebSocketConnected );         // 接続成功(テキスト)
     connect( m_web_sockets->text()                 ,&QWebSocket::disconnected         , this, &Communication::onTextWebSocketDisconnected );      // 接続切断(テキスト)
+    connect( m_web_sockets->text(), &QWebSocket::binaryMessageReceived, this, &Communication::onGlyphRefreshFrame );
     connect( m_web_sockets->text()                 ,&QWebSocket::textMessageReceived  , this, &Communication::onTextWebSocketMessageReceived );   // メッセージ受信(テキスト)
 
     m_connection_timer.setSingleShot( true );
@@ -330,6 +333,7 @@ void Communication::webSocketDisconnected()
         if ( m_netcdf_auxiliary_dialog ) m_netcdf_auxiliary_dialog->close();
         m_pending_initialize = QJsonObject{};
         m_initialized = false;
+        m_supports_glyph_refresh = false;
         m_initialization_settings.clear();
         finishMCPInitialization( {}, "server_disconnected", "The server disconnected during initialization." );
         *m_viz_mode = Viz::Mode::Local;
@@ -1159,6 +1163,27 @@ void Communication::onBinaryWebSocketMessageReceived( const QByteArray& binary )
     emit unpack( binary );
 }
 
+// 要求 ID と本体を同じメッセージから読み取り、従来の配信データと分けて通知する。
+void Communication::onGlyphRefreshFrame( const QByteArray& frame )
+{
+    using namespace Protocol::GlyphRefresh;
+    if( !m_supports_glyph_refresh || frame.size() < static_cast<qsizetype>( LengthOffset ) ||
+        std::string_view( frame.constData(), Magic.size() ) != Magic ) return;
+
+    const std::string_view id( frame.constData() + RequestIdOffset, RequestIdSize );
+    if( !isRequestId( id ) ) return;
+    const auto requestId = QString::fromLatin1( id.data(), id.size() );
+    if( frame.size() < static_cast<qsizetype>( HeaderSize ) ||
+        static_cast<unsigned char>( frame.at( Magic.size() ) ) != Version ||
+        qFromBigEndian<quint64>( frame.constData() + LengthOffset ) !=
+            static_cast<quint64>( frame.size() - static_cast<qsizetype>( HeaderSize ) ) )
+    {
+        emit glyphRefreshFailed( requestId, "Invalid Glyph refresh frame." );
+        return;
+    }
+    emit glyphRefreshData( requestId, frame.mid( HeaderSize ) );
+}
+
 void Communication::onTextWebSocketConnected()
 {
     webSocketConnected();
@@ -1523,6 +1548,9 @@ void Communication::onTextWebSocketMessageReceived( const QString& receivedMessa
             m_pending_initialize = QJsonObject{};
         }
         m_initialized = true;
+        m_supports_glyph_refresh =
+            obj.value( QString::fromUtf8( Protocol::Key::GlyphRefreshProtocolVersion ) ).toInt() ==
+            Protocol::GlyphRefresh::Version;
         setSettingsEnabled( false );
 
         const QString kGlyphParameter            = QString::fromUtf8( Protocol::Key::GlyphParameter );
@@ -1530,11 +1558,8 @@ void Communication::onTextWebSocketMessageReceived( const QString& receivedMessa
         const QString kPlotOverTimeParameter     = QString::fromUtf8( Protocol::Key::PlotOverTimeParameter );
         const QString kTransferFunctionParameter = QString::fromUtf8( Protocol::Key::TransferFunctionParameter );
         const QString kRepeatLevel               = QString::fromUtf8( Protocol::Key::RepeatLevel );
-        if( obj.contains( kGlyphParameter ) && obj.value( kGlyphParameter ).isObject() )
-        {
-            const QJsonObject glyphParameter = obj.value( kGlyphParameter ).toObject();
-            emit receiveGlyphParameter( glyphParameter );
-        }
+        // 初期値が欠けている場合も前のデータセットの設定を無効にする。
+        emit receiveGlyphParameter( obj.value( kGlyphParameter ).toObject(), true );
         // 初期設定が欠けている場合も、前回の確定状態を引き継がないように通知する。
         emit receivePlotOverLineParameter( obj.value( kPlotOverLineParameter ).toObject(), true );
         if( obj.contains( kPlotOverTimeParameter )     && obj.value( kPlotOverTimeParameter ).isObject() )
@@ -1557,6 +1582,14 @@ void Communication::onTextWebSocketMessageReceived( const QString& receivedMessa
     }
     else if( event == QString::fromUtf8( Protocol::Events::RequestDataAt ) )
     {
+        const auto requestId = obj.value( QString::fromUtf8( Protocol::Key::RequestId ) );
+        if( !requestId.isUndefined() )
+        {
+            const auto status = obj.value( QString::fromUtf8( Protocol::Key::Status ) );
+            if( requestId.isString() && status.isBool() && !status.toBool() )
+                emit glyphRefreshFailed( requestId.toString(), obj.value( QString::fromUtf8( Protocol::Key::Message ) ).toString() );
+            return;
+        }
         const QString kPlotOverLineParameter     = QString::fromUtf8( Protocol::Key::PlotOverLineParameter );
         const QString kPlotOverTimeParameter     = QString::fromUtf8( Protocol::Key::PlotOverTimeParameter );
         const QString kTransferFunctionParameter = QString::fromUtf8( Protocol::Key::TransferFunctionParameter );
@@ -1583,7 +1616,7 @@ void Communication::onTextWebSocketMessageReceived( const QString& receivedMessa
         }
     }
     else if( event == QString::fromUtf8( Protocol::Events::TimeStepControlParameter ) )  emit receiveTimeStepControlParameter( obj );
-    else if( event == QString::fromUtf8( Protocol::Events::GlyphParameter ) )            emit receiveGlyphParameter( obj );
+    else if( event == QString::fromUtf8( Protocol::Events::GlyphParameter ) )            emit receiveGlyphParameter( obj, false );
     else if( event == QString::fromUtf8( Protocol::Events::ObjectInfoParameter ) )       emit receiveObjectInfoParameter( obj );
     else if( event == QString::fromUtf8( Protocol::Events::PlotOverLineParameter ) )     emit receivePlotOverLineParameter( obj, false );
     else if( event == QString::fromUtf8( Protocol::Events::PlotOverTimeParameter ) )     emit receivePlotOverTimeParameter( obj );

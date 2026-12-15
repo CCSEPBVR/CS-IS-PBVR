@@ -6,6 +6,7 @@
 #include <QHash>
 #include <QJsonArray>
 #include <QSet>
+#include <QUuid>
 #include <optional>
 #include <cmath>
 #include <algorithm>
@@ -390,6 +391,63 @@ void MainWindow::initializeMCP()
     connect( m_object_editor, &ObjectEditor::dataRequestDiscarded, this, [this]() {
         finishMCPPlayBackControlToolBarOperation( {}, "data_request_discarded", "The time step data request was discarded." );
     } );
+    connect( m_object_editor, &ObjectEditor::glyphRefreshFinished, this,
+             [this]( const QString& requestId, int timeStep, const QString& code, const QString& message ) {
+        if( requestId != m_mcp_glyph_refresh_id ) return;
+        if( !code.isEmpty() )
+        {
+            finishMCPGlyph( code, message );
+            return;
+        }
+        if( timeStep != m_mcp_glyph_time_step )
+        {
+            finishMCPGlyph( "time_step_mismatch", "The applied step did not match the requested step." );
+            return;
+        }
+        m_glyph_refresh_pending = false;
+        finishMCPGlyph();
+    } );
+    connect( m_glyph_editor, &GlyphEditor::glyphSettingsInvalidated, this, [this]() {
+        m_glyph_refresh_pending = false;
+        if( !m_web_sockets->isConnected() )
+            finishMCPGlyph( "server_disconnected", "The server disconnected during the Glyph operation." );
+        else
+            finishMCPGlyph( "data_request_discarded", "The Glyph dataset changed during the operation." );
+    } );
+    connect( m_object_editor, &ObjectEditor::allDataRemoved, m_glyph_editor, &GlyphEditor::reset );
+    connect( m_glyph_editor, &GlyphEditor::mcpGlyphApplyFinished, this,
+             [this]( const QString& code, const QString& message ) {
+        if( m_mcp_glyph_request_id.isEmpty() ) return;
+        if( !code.isEmpty() )
+        {
+            finishMCPGlyph( code, message );
+            return;
+        }
+        m_mcp_glyph_applied = m_glyph_editor->appliedSettings();
+        if( *m_viz_mode == Viz::Mode::RemoteInSitu )
+        {
+            m_object_editor->onGlyphParameterUpdate();
+            finishMCPGlyph();
+        }
+        else
+        {
+            m_glyph_refresh_pending = true;
+            startMCPGlyphRefresh();
+        }
+    } );
+    m_mcp_glyph_timer.setSingleShot( true );
+    m_mcp_glyph_timer.setTimerType( Qt::PreciseTimer );
+    connect( &m_mcp_glyph_timer, &QTimer::timeout, this, [this]() {
+        if( m_mcp_glyph_time_step >= 0 )
+        {
+            finishMCPGlyph( "time_step_timeout", "Timed out waiting for the requested time step to be applied." );
+        }
+        else
+        {
+            m_glyph_editor->cancelMCPApply( true );
+            finishMCPGlyph( "glyph_apply_timeout", "The server did not acknowledge the Glyph Apply. The server Apply state is unknown." );
+        }
+    } );
     m_mcp_play_back_control_timer.setSingleShot( true );
     // Python 側の既定の応答期限より先に、GUI 側の待機を終了する。
     m_mcp_play_back_control_timer.setInterval( 110000 );
@@ -408,6 +466,7 @@ const QHash<QString, MainWindow::MCPCommandHandler>& MainWindow::mcpCommandHandl
 {
     static const QHash<QString, MCPCommandHandler> handlers{
         { QString::fromUtf8( Protocol::Events::McpGetState ), &MainWindow::handleMCPGetState },
+        { QString::fromUtf8( Protocol::Events::McpSetGlyphParameter ), &MainWindow::handleMCPSetGlyphParameter },
         { QString::fromUtf8( Protocol::Events::McpGetPlotOverLineResult ), &MainWindow::handleMCPGetPlotOverLineResult },
         { QString::fromUtf8( Protocol::Events::McpSetPlotOverLinePoints ), &MainWindow::handleMCPSetPlotOverLinePoints },
         { QString::fromUtf8( Protocol::Events::McpGetPlotOverTimeResult ), &MainWindow::handleMCPGetPlotOverTimeResult },
@@ -589,6 +648,7 @@ MainWindow::MCPCommandResult MainWindow::handleMCPGetState( const QString&, cons
                                      m_object_editor, m_time_step_control_tool_bar,
                                      m_total_particles_tool_bar->totalParticles() );
     result.insert( m_communication->userState() );
+    result.insert( QString::fromUtf8( Protocol::Key::McpGlyph ), m_glyph_editor->appliedSettings() );
     result.insert( QString::fromUtf8( Protocol::Key::McpConnection ), m_communication->connectionState() );
     auto plotOverLine = m_plot_over_line_editor->settings();
     plotOverLine.insert( QString::fromUtf8( Protocol::Key::McpPlotHasUnappliedChanges ), m_plot_over_line_editor->hasUnappliedChanges() );
@@ -627,6 +687,135 @@ MainWindow::MCPCommandResult MainWindow::handleMCPGetPlotOverLineResult( const Q
 {
     if ( !arguments.isEmpty() ) return { {}, "invalid_arguments", "GetPlotOverLineResult takes no arguments." };
     return { m_plot_over_line_editor->plotResult( m_time_step_control_tool_bar->appliedTimeStep() ), {}, {} };
+}
+
+// 引数を検証し、変更がある場合は Apply、必要な場合は CS のデータ更新を待つ。
+MainWindow::MCPCommandResult MainWindow::handleMCPSetGlyphParameter( const QString& requestId, const QJsonObject& arguments )
+{
+    if( !m_mcp_glyph_request_id.isEmpty() )
+        return { {}, "glyph_apply_failed", "Another Glyph operation is still in progress." };
+
+    QJsonObject diff;
+    QString message;
+    const auto code = m_glyph_editor->prepareMCPApply( arguments, diff, message );
+    if( !code.isEmpty() ) return { {}, code, message };
+
+    const bool cs = *m_viz_mode == Viz::Mode::LocalClientAndServer || *m_viz_mode == Viz::Mode::RemoteClientAndServer;
+    if( !cs && *m_viz_mode != Viz::Mode::RemoteInSitu )
+        return { {}, "glyph_unavailable", "Glyph settings are unavailable in the current visualization mode." };
+    if( diff.isEmpty() && !( cs && m_glyph_refresh_pending ) )
+        return { mcpGlyphResult( false, -1 ), {}, {} };
+
+    if( cs )
+    {
+        if( !m_communication->supportsGlyphRefresh() )
+            return { {}, "glyph_refresh_unsupported", "The server does not support correlated CS Glyph refresh." };
+        const auto check = checkMCPGlyphRefresh();
+        if( !check.code.isEmpty() ) return check;
+    }
+
+    m_mcp_glyph_request_id = requestId;
+    m_mcp_glyph_initial_step = cs ? m_time_step_control_tool_bar->appliedTimeStep() : -1;
+    m_mcp_glyph_changed = !diff.isEmpty();
+    if( m_mcp_glyph_changed )
+    {
+        // Apply とデータ更新を合わせて GUI 側の 110 秒の待機時間に収める。
+        m_mcp_glyph_timer.start( 10000 );
+        if( !m_glyph_editor->beginMCPApply( diff ) )
+        {
+            m_mcp_glyph_request_id.clear();
+            m_mcp_glyph_timer.stop();
+            return { {}, "glyph_apply_failed", "Failed to reflect or send the Glyph settings." };
+        }
+    }
+    else
+    {
+        m_mcp_glyph_applied = m_glyph_editor->appliedSettings();
+        startMCPGlyphRefresh();
+    }
+    return { {}, {}, {}, {}, true };
+}
+
+// 現在ステップを更新する場合に限り、単発要求の前提条件を確認する。
+MainWindow::MCPCommandResult MainWindow::checkMCPGlyphRefresh() const
+{
+    if( !m_web_sockets->isConnected() )
+        return { {}, "server_disconnected", "The server is disconnected." };
+    if( m_time_step_control_tool_bar->isDataRequestPending() || m_object_editor->hasInFlightDataRequest() ||
+        !m_mcp_play_back_control_request_id.isEmpty() )
+        return { {}, "data_request_in_progress", "Another time step data request is still in progress." };
+    if( m_time_step_control_tool_bar->appliedTimeStep() < 0 )
+        return { {}, "time_step_unavailable", "Display a time step before updating Glyph data in CS mode." };
+    for( const auto& name : { QStringLiteral( "play" ), QStringLiteral( "reverse" ), QStringLiteral( "keepLast" ) } )
+    {
+        if( m_play_back_control_tool_bar->buttonForControl( name )->isChecked() )
+            return { {}, "button_disabled", "Stop playback before updating Glyph data." };
+    }
+    if( !m_play_back_control_tool_bar->buttonForControl( QStringLiteral( "jump" ) )->isEnabled() )
+        return { {}, "button_disabled", "A single time step update is disabled." };
+    return {};
+}
+
+// 差分と更新ステップを適用済みの Glyph 設定と一緒に返す。
+QVariantMap MainWindow::mcpGlyphResult( bool changed, int timeStep ) const
+{
+    return {
+        { QString::fromUtf8( Protocol::Key::McpChanged ), changed },
+        { QString::fromUtf8( Protocol::Key::TimeStep ), timeStep < 0 ? QVariant() : QVariant( timeStep ) },
+        { QString::fromUtf8( Protocol::Key::McpGlyph ), m_mcp_glyph_applied.isValid() ?
+              m_mcp_glyph_applied : m_glyph_editor->appliedSettings() }
+    };
+}
+
+// 置換を通知してから、表示中のステップを既存の単発要求経路で取得する。
+void MainWindow::startMCPGlyphRefresh()
+{
+    const auto check = checkMCPGlyphRefresh();
+    if( check.code == QStringLiteral( "server_disconnected" ) )
+    {
+        finishMCPGlyph( check.code, check.message );
+        return;
+    }
+    if( !m_object_editor->requestGlyphSameTimeStepReplace() )
+    {
+        finishMCPGlyph( "glyph_apply_failed", "Could not send the Glyph replacement request." );
+        return;
+    }
+    if( !check.code.isEmpty() )
+    {
+        finishMCPGlyph( check.code, check.message );
+        return;
+    }
+
+    if( m_time_step_control_tool_bar->appliedTimeStep() != m_mcp_glyph_initial_step )
+    {
+        finishMCPGlyph( "time_step_mismatch", "The displayed time step changed while waiting for Glyph Apply." );
+        return;
+    }
+    const auto refreshId = QUuid::createUuid().toString( QUuid::WithoutBraces );
+    m_mcp_glyph_refresh_id = refreshId;
+    m_mcp_glyph_time_step = m_mcp_glyph_initial_step;
+    m_mcp_glyph_timer.start( 100000 );
+    if( !m_time_step_control_tool_bar->requestSingleTimeStep( m_mcp_glyph_time_step, refreshId ) )
+        finishMCPGlyph( "data_request_in_progress", "Another time step data request is still in progress." );
+}
+
+// 待機を解除して元の要求に一度だけ通知する。
+void MainWindow::finishMCPGlyph( const QString& code, const QString& message )
+{
+    if( m_mcp_glyph_request_id.isEmpty() ) return;
+    const auto id = m_mcp_glyph_request_id;
+    m_mcp_glyph_request_id.clear();
+    m_mcp_glyph_timer.stop();
+    const auto refreshId = m_mcp_glyph_refresh_id;
+    m_mcp_glyph_refresh_id.clear();
+    m_object_editor->cancelGlyphRefresh( refreshId );
+    const auto result = code.isEmpty() ? mcpGlyphResult( m_mcp_glyph_changed, m_mcp_glyph_time_step ) : QVariantMap{};
+    const auto detail = !code.isEmpty() && m_mcp_glyph_applied.isValid()
+        ? QStringLiteral( "The Glyph settings were applied. " ) + message : message;
+    m_mcp_glyph_time_step = -1;
+    m_mcp_glyph_applied = {};
+    emit mcpCommandCompleted( id, result, code, detail, {} );
 }
 
 // 始点・終点と分割数を検証し、対応する Apply 応答まで要求を保留する。
@@ -1777,6 +1966,13 @@ void MainWindow::stopMCP()
     m_mcp_play_back_control_timer.stop();
     m_mcp_play_back_control_request_id.clear();
     m_mcp_play_back_control_button.clear();
+    m_mcp_glyph_timer.stop();
+    m_mcp_glyph_request_id.clear();
+    m_object_editor->cancelGlyphRefresh( m_mcp_glyph_refresh_id );
+    m_mcp_glyph_refresh_id.clear();
+    m_mcp_glyph_time_step = -1;
+    m_mcp_glyph_applied = {};
+    m_glyph_editor->cancelMCPApply( true );
 #endif
 }
 
@@ -1847,6 +2043,7 @@ void MainWindow::onUpdateNumberOfVector( const int numberOfVector )
         }
         else
         {
+            m_glyph_editor->onUpdateNumberOfVector( numberOfVector );
             m_glyph_editor_action->setEnabled( false );
         }
     }
@@ -1924,6 +2121,7 @@ void MainWindow::initializeToolBar()
     if( m_time_step_control_tool_bar )
     {
         connect( m_time_step_control_tool_bar, &TimeStepControlToolBar::requestDataAt       , m_object_editor             , &ObjectEditor::onRequestDataAt );
+        connect( m_time_step_control_tool_bar, &TimeStepControlToolBar::requestGlyphDataAt, m_object_editor, &ObjectEditor::onRequestDataAtWithId );
         connect( m_time_step_control_tool_bar, &TimeStepControlToolBar::dataRequestCompleted, m_play_back_control_tool_bar, &PlayBackControlToolBar::onDataRequestCompleted );
         connect( m_time_step_control_tool_bar, &TimeStepControlToolBar::dataRequestCompleted, m_total_particles_tool_bar  , &TotalParticlesToolBar::onUpdateTotalParticles );
         connect( m_time_step_control_tool_bar, &TimeStepControlToolBar::dataRequestCompleted, m_preference                , &Preference::onDataRequestCompleted );
@@ -2090,6 +2288,8 @@ void MainWindow::initializeCommunication()
 
         // NOTE:バイナリソケット用
         connect( m_communication, &Communication::unpack, m_object_editor, &ObjectEditor::onUnpack );
+        connect( m_communication, &Communication::glyphRefreshData, m_object_editor, &ObjectEditor::onGlyphRefreshData );
+        connect( m_communication, &Communication::glyphRefreshFailed, m_object_editor, &ObjectEditor::onGlyphRefreshFailed );
 
         // NOTE:テキストソケット用        
         connect( m_communication, &Communication::receiveTimeStepControlParameter , m_time_step_control_tool_bar, &TimeStepControlToolBar::onReceiveTimeStepControlParameter );

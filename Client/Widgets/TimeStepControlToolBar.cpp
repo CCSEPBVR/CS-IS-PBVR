@@ -293,10 +293,17 @@ void TimeStepControlToolBar::onKeepLast( bool isChecked )
 
 void TimeStepControlToolBar::onJump()
 {
-    if( m_is_merging ) return;
+    requestSingleTimeStep( m_next_time_step_spin_box->value() );
+}
 
+// 指定ステップのデータを、次ステップの入力欄を変更せずに要求する。
+bool TimeStepControlToolBar::requestSingleTimeStep( int timeStep, const QString& requestId )
+{
+    if( m_is_merging ) return false;
     m_is_merging = true;
-    emit requestDataAt( m_next_time_step_spin_box->value() );
+    if( requestId.isEmpty() ) emit requestDataAt( timeStep );
+    else emit requestGlyphDataAt( timeStep, requestId );
+    return true;
 }
 
 void TimeStepControlToolBar::onLoop( bool isChecked )
